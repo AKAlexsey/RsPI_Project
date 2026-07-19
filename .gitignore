@@ -1,0 +1,8 @@
+.vscode/
+Notes/
+.env
+config/dietpi.yaml
+__pycache__/
+scripts/__pycache__/
+*.pyc
+.opencode/

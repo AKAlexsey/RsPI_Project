@@ -1,0 +1,14 @@
+files:
+  - name: dietpi.txt configuration
+    file_name: dietpi.txt
+    variables:
+      - name: AUTO_SETUP_NET_WIFI_ENABLED
+        value: 1
+
+  - name: dietpi-wifi.txt configuration
+    file_name: dietpi-wifi.txt
+    variables:
+      - name: aWIFI_SSID[0]
+        value: ${WIFI_SSID}
+      - name: aWIFI_KEY[0]
+        value: ${WIFI_PASSWORD}
