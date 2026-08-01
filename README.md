@@ -88,3 +88,22 @@ The script updates existing `KEY=value` lines only. If a configured variable is 
 
 
 
+### Ignore packages
+
+Ignore the following packages which prevent from update
+
+```bash
+sudo apt-mark hold firmware-atheros firmware-iwlwifi firmware-mediatek
+```
+
+For automation - use boot script `Automation_Custom_PreScript.sh`
+
+It's necesary to put it inside `/boot/` folder 
+
+## Debug
+
+### Ensure that setup finished 
+
+```bash
+cat /boot/dietpi/.install_stage
+```
