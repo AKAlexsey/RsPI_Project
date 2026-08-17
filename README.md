@@ -2,7 +2,18 @@
 
 Minimal tooling for preparing DietPi boot configuration files.
 
-## Setup Python environment
+
+## Setup Python environment and ToF Sensors.
+
+```
+sudo apt update && \
+    sudo apt install python3-venv python3-full && \
+    python3 -m venv .venv && \
+    source .venv/bin/activate && \
+    python -m pip install --upgrade pip && \
+    pip3 install vl53l5cx-ctypes --break-system-packages && \
+    sudo apt install -y i2c-tools
+```
 
 ### Install virtual-environment support
 
@@ -21,89 +32,151 @@ source .venv/bin/activate
 
 python -m pip install --upgrade pip
 
-### Install your project dependencies
+# Install ToF sensors
 
-python -m pip install -r requirements.txt
 
-## Install
+sudo raspi-config
 
-```bash
-python3 -m pip install -r requirements.txt
+Interface Options → I2C → Enable, then reboot.
+
+Bump the I²C speed for the VL53L5CX firmware upload (add to /boot/firmware/config.txt):
+
+dtparam=i2c_arm=on,i2c_arm_baudrate=1000000
+
+
+sudo apt install -y i2c-tools
+i2cdetect -y 1
+
+i2cset -y 1 0x70 0x01    # select channel 0
+i2cdetect -y 1            # expect 0x29 to appear
+
+i2cset -y 1 0x70 0x02    # channel 1
+i2cdetect -y 1
+
+
+pip3 install vl53l5cx-ctypes --break-system-packages
+
+
+## helpful commants
+
+### Fix SD card
+
+```
+# Snow devices. For eample sda2   -    ext4 
+lsblk -f 
+
+# Fix
+sudo e2fsck -f -y /dev/sda2
 ```
 
-## Configure
+## Connect USB ssh
 
-Create your private files from the examples:
+### Find USB
 
-```bash
-cp config/dietpi.example.yaml config/dietpi.yaml
-cp .env.example .env
+```
+ip addr list
 ```
 
-Edit `.env` with sensitive values:
+### Connect dropbear.service
 
-```env
-WIFI_SSID=WLAN-176194
-WIFI_PASSWORD=your-secret-password
+**Run in Root folder**
+
+Add USB network configuration
+
+```
+kate ./etc/network/interfaces
 ```
 
-Use `.env` values inside `config/dietpi.yaml`:
+Add:
 
-```yaml
-files:
-  - name: dietpi-wifi.txt configuration
-    file_name: dietpi-wifi.txt
-    variables:
-      - name: aWIFI_SSID[0]
-        value: ${WIFI_SSID}
-      - name: aWIFI_KEY[0]
-        value: ${WIFI_PASSWORD}
+```
+# Location: /etc/network/interfaces
+# Please modify network settings via: dietpi-config
+# Or create your own drop-ins in: /etc/network/interfaces.d/
+
+source interfaces.d/*
+
+# Ethernet
+# Disabled unless an Ethernet adapter is connected.
+iface eth0 inet dhcp
+
+# Wi-Fi
+allow-hotplug wlan0
+iface wlan0 inet dhcp
+    wireless-power off
+    wpa-conf /etc/wpa_supplicant/wpa_supplicant.conf
+
+# USB Ethernet gadget
+allow-hotplug usb0
+iface usb0 inet static
+    address 10.42.0.2
+    netmask 255.255.255.0
 ```
 
-## Run
+Hardcode configuration for SSH
 
-
-
-Mount the DietPi boot partition.
-
-Select path to the SD card
-
-```bash
-./find_config.sh
+```
+sudo tee ./etc/network/interfaces.d/usb0 >/dev/null <<'EOF'
+allow-hotplug usb0
+iface usb0 inet static
+    address 10.42.0.2
+    netmask 255.255.255.0
+EOF
 ```
 
-It will return "/path/to/boot", then use it it the script:
-
-```bash
-python3 scripts/update_dietpi_config.py config/dietpi.yaml /path/to/boot --env .env
+Check service sonfiguration
+```
+kate  ./usr/lib/systemd/system/dropbear.service  
 ```
 
-Preview changes without writing:
-
-```bash
-python3 scripts/update_dietpi_config.py config/dietpi.yaml  /path/to/boot --env .env --dry-run
+```
+sudo ln -s ./usr/lib/systemd/system/dropbear.service ./etc/systemd/system/multi-user.target.wants/dropbear.service
 ```
 
-The script updates existing `KEY=value` lines only. If a configured variable is missing, it fails instead of silently appending it.
+Configure default values
+
+sudo tee ./etc/default/dropbear >/dev/null <<'EOF'
+DROPBEAR_PORT=22
+DROPBEAR_EXTRA_ARGS=""
+EOF
 
 
+Setup startup service 
 
-### Ignore packages
+```
+sudo tee ./etc/systemd/system/usb-gadget-network.service >/dev/null <<'EOF'
+[Unit]
+Description=Configure Raspberry Pi USB gadget network
+After=systemd-modules-load.service
+Before=dropbear.service
+Wants=dropbear.service
 
-Ignore the following packages which prevent from update
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'for i in $(seq 1 30); do [ -e /sys/class/net/usb0 ] && break; sleep 1; done; /usr/sbin/ip link set usb0 up; /usr/sbin/ip address replace 10.42.0.2/24 dev usb0'
+ExecStop=/usr/sbin/ip link set usb0 down
 
-```bash
-sudo apt-mark hold firmware-atheros firmware-iwlwifi firmware-mediatek
+[Install]
+WantedBy=multi-user.target
+EOF
 ```
 
-For automation - use boot script `Automation_Custom_PreScript.sh`
+Setup service on RSPI
 
-It's necesary to put it inside `/boot/` folder 
+```
+sudo ln -sf \
+  ./etc/systemd/system/usb-gadget-network.service \
+  ./etc/systemd/system/multi-user.target.wants/usb-gadget-network.service
+```
 
-## Debug
+Setup configuration
 
-### Ensure that setup finished 
-
-```bash
-cat /boot/dietpi/.install_stage
+```
+sudo tee ./etc/systemd/syste
+m/dropbear.service.d/usb-network.conf >/dev/null <<'EOF'
+[Unit]
+After=usb-gadget-network.service
+Requires=usb-gadget-network.service
+EOF
 ```

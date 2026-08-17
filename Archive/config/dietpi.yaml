@@ -1,0 +1,18 @@
+files:
+  - name: 'dietpi.txt configuration'
+    file_name: dietpi.txt
+    variables:
+      - name: AUTO_SETUP_NET_WIFI_ENABLED
+        value: ${AUTO_SETUP_NET_WIFI_ENABLED}
+      - name: AUTO_SETUP_NET_ETHERNET_ENABLED
+        value: ${AUTO_SETUP_NET_ETHERNET_ENABLED}
+      - name: AUTO_SETUP_NET_WIFI_COUNTRY_CODE
+        value: ${AUTO_SETUP_NET_WIFI_COUNTRY_CODE}
+
+  - name: 'dietpi-wifi.txt configuration'
+    file_name: dietpi-wifi.txt
+    variables:
+      - name: aWIFI_SSID[0]
+        value: ${WIFI_SSID}
+      - name: aWIFI_KEY[0]
+        value: ${WIFI_PASSWORD}
