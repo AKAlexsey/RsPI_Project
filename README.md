@@ -85,3 +85,33 @@ timeout --signal=SIGKILL 30 python3 scripts/test_tof_4x4.py 700
 
 timeout --signal=SIGKILL 30 python3 scripts/test_tof_4x4_test.py
 ```
+
+### Test servo
+
+Install dependencies
+
+```
+// Install library specific configuration for Python. To compile C packages
+sudo apt update
+
+sudo apt install swig python3-dev python3.13-dev python3-lgpio liblgpio-dev -y 
+
+
+
+// Install library
+
+pip3 install lgpio
+```
+
+### Test ESP 32
+
+Install dependencies
+
+```
+// Install Arduino IDE
+
+// Necessary for running IDE
+sudo apt install libfuse2t64
+
+
+```
