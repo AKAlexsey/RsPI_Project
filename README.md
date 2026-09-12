@@ -112,6 +112,34 @@ Install dependencies
 
 // Necessary for running IDE
 sudo apt install libfuse2t64
+```
 
+Enable UART hardware
 
 ```
+# Check if UART enabled
+sudo raspi-config
+
+# Interface Options
+# → Serial Port
+# → "Would you like login shell over serial?" → NO
+# → "Would you like serial port hardware enabled?" → YES
+# → Finish → Reboot
+
+sudo reboot
+```
+
+Install libraries for testing
+
+```
+# Check if already installed
+python3 -c "import serial; print('pyserial OK!')"
+
+# If not installed:
+pip3 install pyserial
+
+# Or system-wide:
+sudo apt install python3-serial -y
+```
+
+
