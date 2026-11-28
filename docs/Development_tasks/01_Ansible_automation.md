@@ -1,0 +1,526 @@
+# Swarm Drone — Raspberry Pi Provisioning Spec (Ansible)
+
+> **Purpose:** implementation brief for an agent (Claude Code) to build an Ansible project that provisions
+> the Raspberry Pi Zero 2W companion computer on each swarm drone, flashes its ESP32 through the Pi,
+> deploys test scripts, and runs the swarm software as supervised services.
+>
+> **Scope:** iteration 1. UWB ranging is explicitly out of scope; only leave room for it (see §10).
+>
+> **Working mode:** the developer runs the agent locally in the IDE with SSH access to a real drone Pi.
+> Every milestone (§12) must be verified against real hardware before moving on.
+
+---
+
+## 1. System context (what the agent must know)
+
+### 1.1 Per-drone hardware relevant to the Pi
+
+| Device | Connected to | Pi-side interface |
+|---|---|---|
+| Flight controller GEPRC Taker H743 (ArduCopter) | Pi micro-USB **data** port (OTG cable, Pi is USB host) | `/dev/ttyACM0` → stable symlink `/dev/fc`, MAVLink2 |
+| ESP32-DevKitC-32 (ESP-NOW mesh gateway) | Pi hardware UART (PL011) on GPIO14/15 | `/dev/serial0` (→ `ttyAMA0`), 115200 8N1, JSON lines |
+| ESP32 EN (reset) | Pi GPIO23 via 1 kΩ | GPIO line, used by flasher/reset helper |
+| ESP32 GPIO0 (boot strap) | Pi GPIO24 via 1 kΩ | GPIO line, used by flasher |
+| TCA9548A I2C multiplexer @ 0x70 | Pi I2C1 (GPIO2 SDA / GPIO3 SCL) | `/dev/i2c-1` |
+| 6× VL53L5CX ToF | TCA9548A channels 0–5 | via mux |
+| Ground-mode jumper | Pi GPIO26 (pin 37) ↔ GND, internal pull-up | GPIO input |
+| MG92B gripper servo | **Flight controller** (SERVO5) — not the Pi | Pi commands it via MAVLink (`MAV_CMD_DO_GRIPPER`) |
+| GPS, ELRS receiver, VTX | Flight controller only | Pi reads GPS/RC data via MAVLink telemetry |
+
+### 1.2 Pi GPIO allocation (authoritative)
+
+```
+Pin 1/17  3V3        (not used for power)
+Pin 2/4   5V         ← BEC #1
+Pin 3     GPIO2      I2C1 SDA  → TCA9548A
+Pin 5     GPIO3      I2C1 SCL  → TCA9548A
+Pin 6/9/14/20/25/30/34/39  GND  (common ground)
+Pin 8     GPIO14     UART TXD  → ESP32 GPIO3 (RX0)
+Pin 10    GPIO15     UART RXD  ← ESP32 GPIO1 (TX0)
+Pin 12    GPIO18     OPTIONAL bench-only servo PWM (feature flag, default off)
+Pin 16    GPIO23     → ESP32 EN   (1 kΩ series)
+Pin 18    GPIO24     → ESP32 GPIO0 (1 kΩ series)
+Pin 37    GPIO26     ← ground-mode jumper to GND (pull-up)
+
+RESERVED for a future SPI device (do not allocate): GPIO7, 8, 9, 10, 11 (SPI0), GPIO22, GPIO25
+```
+
+### 1.3 Decisions already made (do not re-litigate)
+
+1. **Only one hardware UART is usable on the Zero 2W header** (both PL011 and mini-UART can only be on GPIO14/15).
+   → The ESP32 gets the PL011 on GPIO14/15. The FC moves to **USB** (ArduPilot serves MAVLink on USB/SERIAL0 by default).
+   GPIO17/27 are **not** a UART — older notes mentioning them are obsolete.
+2. **The ESP32 uses its UART0 (GPIO1/3)** for both the application link and ROM-bootloader flashing.
+   Firmware is built with `CORE_DEBUG_LEVEL=0`; the Pi-side parser must ignore any non-JSON line (ROM boot banner).
+   ESP32 USB must not be plugged in while wired to the Pi (shares GPIO1/3).
+3. **Bluetooth disabled** (`dtoverlay=disable-bt`) so the PL011 is on GPIO14/15; serial console removed.
+4. **Python for iteration 1**, in a venv. Hot paths may be ported to Rust later (PyO3/maturin or a separate binary) after profiling — keep module boundaries clean.
+5. **Firmware: ArduPilot.** Obstacle avoidance later via `OBSTACLE_DISTANCE` (body frame) from the Pi, `PRX1_TYPE=2`. FC parameters are *not* managed by this project in iteration 1 (see §10).
+6. **Pi Wi-Fi can be switched OFF while armed** (2.4 GHz coexistence with ELRS/ESP-NOW) by the Wi-Fi guard. It is configurable (`off` / `monitor` / `enforce`, default `off` for development) and always leaves Wi-Fi ON when disarmed, so SSH/Ansible work on the ground (§8).
+7. **Serial devices have exactly one owner process each.** Other processes access the FC through `mavlink-router` UDP endpoints, and the ESP32 through the service that owns `/dev/serial0`.
+8. **Drone identity** comes from the inventory (`drone_id: DRONE_1` …) and is written to `/etc/swarm/drone.env` + `/etc/swarm/drone.yaml`. ESP32 MAC is read automatically and recorded; nothing depends on hard-coded MACs (ESP-NOW auto-discovery).
+
+### 1.4 Target OS
+
+- Raspberry Pi OS Lite 64-bit, Debian 12 (Bookworm) **or** 13 (Trixie). Detect via facts; boot files live in `/boot/firmware/`.
+- Base image flashed with Raspberry Pi Imager customisation: hostname `droneN`, user (variable `swarm_user`, no default `pi` user assumed), SSH public key, Wi-Fi. That is the only manual step.
+
+---
+
+## 2. Repository layout
+
+```
+swarm-pi/
+├── ansible.cfg
+├── Makefile                      # developer entry points (§11)
+├── requirements.yml              # Ansible collections (ansible.posix, community.general)
+├── inventory/
+│   ├── hosts.yml                 # group "drones": drone1..drone5 (ansible_host: droneN.local)
+│   ├── group_vars/
+│   │   └── drones.yml            # shared config + feature flags + service list
+│   ├── host_vars/
+│   │   └── drone1.yml            # drone_id, per-drone overrides
+│   └── collected/                # written BY Ansible: per-host facts (ESP32 MAC etc.) — gitignored
+├── site.yml                      # full provisioning
+├── playbooks/
+│   ├── deploy.yml                # app + scripts only (fast path)
+│   ├── esp32_flash.yml           # flash ESP32 firmware
+│   ├── services.yml              # (re)render + restart services
+│   └── verify.yml                # health checks only
+├── roles/
+│   ├── common/
+│   ├── boot_config/              # shared mechanism for config.txt / cmdline.txt fragments + reboot handler
+│   ├── uart_esp32/
+│   ├── i2c/
+│   ├── fc_usb/
+│   ├── mavlink_router/
+│   ├── python_env/
+│   ├── esp32/
+│   ├── app_deploy/
+│   ├── services/
+│   ├── wifi_guard/
+│   ├── servo_bench_pwm/          # optional, default off
+│   └── verify/
+├── firmware/
+│   └── esp32/                    # merged firmware .bin dropped here from PlatformIO (gitignored)
+├── app/                          # Python code deployed to the Pi
+│   ├── requirements.txt
+│   ├── swarm/                    # package: comm, tof, fc, logic, ...
+│   └── scripts/                  # standalone device test scripts run over SSH
+└── docs/
+    └── ADDING_A_ROLE.md          # extension checklist (§10)
+```
+
+---
+
+## 3. Inventory & variables
+
+### 3.1 `inventory/hosts.yml`
+```yaml
+all:
+  children:
+    drones:
+      hosts:
+        drone1: { ansible_host: drone1.local }
+        drone2: { ansible_host: drone2.local }
+        # drone3..5 added later
+```
+
+### 3.2 `inventory/host_vars/drone1.yml`
+```yaml
+drone_id: DRONE_1
+```
+
+### 3.3 `inventory/group_vars/drones.yml` (shape — names are binding, values are defaults)
+```yaml
+swarm_user: alexsey                 # user created by Pi Imager
+swarm_root: /opt/swarm
+swarm_venv: /opt/swarm/venv
+swarm_app_dir: /opt/swarm/app
+swarm_etc: /etc/swarm
+swarm_state: /var/lib/swarm
+
+# ---- Feature flags: every role after `common` is gated by one of these ----
+features:
+  uart_esp32: true
+  i2c: true
+  fc_usb: true
+  mavlink_router: true
+  python_env: true
+  esp32: true
+  app_deploy: true
+  services: true
+  wifi_guard: true                  # installs the guard; behaviour is set by wifi_guard_mode (§8)
+  servo_bench_pwm: false
+
+# ---- Hardware ----
+esp32_uart_device: /dev/serial0
+esp32_uart_baud: 115200
+esp32_flash_baud: 460800
+esp32_gpio_chip: gpiochip0          # verify on target (Zero 2W: gpiochip0)
+esp32_en_gpio: 23
+esp32_boot_gpio: 24
+esp32_firmware_local: "{{ playbook_dir }}/../firmware/esp32/firmware-merged.bin"
+esp32_force_flash: false
+
+i2c_baudrate: 400000                # may try 1000000 for faster VL53L5CX firmware upload
+i2c_expected_addresses: ["0x70"]
+
+fc_device_symlink: /dev/fc
+fc_usb_vendor_id: "1209"            # ArduPilot default — VERIFY with lsusb on target
+fc_usb_product_id: "5740"           # VERIFY
+fc_baud: 115200                     # nominal for USB CDC
+
+ground_mode_gpio: 26
+
+# ---- Wi-Fi flight guard (§8) ----
+wifi_guard_mode: off                # off | monitor | enforce — default off for local development
+wifi_guard_disarm_delay_s: 10       # disarmed this long → Wi-Fi back on (enforce mode)
+
+# ---- MAVLink router endpoints (local UDP) ----
+mavlink_router_endpoints:
+  - { name: swarm,  port: 14551 }
+  - { name: guard,  port: 14552 }
+  - { name: tools,  port: 14553 }   # for ad-hoc SSH test scripts / mavproxy
+
+# ---- Services (data-driven; see §7) ----
+services_autostart: true            # set false on a bench drone to keep services stopped for manual testing
+swarm_services: [...]               # see §7.2
+```
+
+Rule: **no hard-coded values inside roles**. Each role has `defaults/main.yml`; shared values live in `group_vars`.
+
+---
+
+## 4. Roles — requirements
+
+Every role:
+- is **idempotent** (second run reports `changed=0`),
+- is gated in `site.yml` by `when: features.<flag>` and tagged with its own name,
+- provides `tasks/verify.yml` (read-only checks) that the `verify` role includes,
+- contributes boot-file changes **only** through the `boot_config` mechanism (§4.2).
+
+### 4.1 `common`
+- Assert target: aarch64, Debian 12/13, `/boot/firmware/config.txt` exists, `swarm_user` exists.
+- `apt update` (cache_valid_time), base packages:
+  `git rsync python3-venv python3-dev build-essential i2c-tools gpiod libgpiod-dev python3-numpy python3-zmq jq curl`
+  (package names to be verified per release; keep the list in `defaults` so roles can append).
+- Create `{{ swarm_root }}`, `{{ swarm_etc }}`, `{{ swarm_state }}`, `/var/log/swarm` owned by `swarm_user`.
+- Render `/etc/swarm/drone.env` (`DRONE_ID=...`, `SWARM_ROOT=...`, `FC_UDP_PORT=...`, `ESP32_PORT=...`) and `/etc/swarm/drone.yaml` (same data plus collected facts such as `esp32_mac`).
+- journald: persistent storage, `SystemMaxUse=200M` (post-flight debugging).
+- Add `swarm_user` to groups: `dialout`, `i2c`, `gpio`.
+- Install helper commands into `/usr/local/bin` (§9).
+
+### 4.2 `boot_config` (shared mechanism — key to extensibility)
+- Exposes a handler `reboot required` (uses `ansible.builtin.reboot`, timeout ≥ 300 s) and sets a fact `swarm_reboot_required`.
+- Other roles add config.txt lines with `blockinfile`, **one block per role**, marker
+  `# {mark} ANSIBLE MANAGED: <role_name>`, path `/boot/firmware/config.txt`, notifying `reboot required`.
+- cmdline.txt edits use `replace`/`lineinfile` with regexes that preserve the single-line format.
+- `site.yml` runs `meta: flush_handlers` before the `verify` role, so a reboot happens at most once per run.
+- Removing a role/feature should remove its block (`state: absent` when the flag is false).
+
+### 4.3 `uart_esp32`
+- config.txt block: `enable_uart=1`, `dtoverlay=disable-bt`.
+- Remove `console=serial0,115200` (and `console=ttyAMA0,...`) from `/boot/firmware/cmdline.txt`.
+- Disable + mask `serial-getty@ttyAMA0.service`, `serial-getty@serial0.service`; disable `hciuart.service` and `bluetooth.service` if present.
+- Verify: `/dev/serial0` → `ttyAMA0`; no getty on it; `swarm_user` can open it.
+
+### 4.4 `i2c`
+- config.txt block: `dtparam=i2c_arm=on`, `dtparam=i2c_arm_baudrate={{ i2c_baudrate }}`.
+- `/etc/modules-load.d/i2c.conf` with `i2c-dev`.
+- Verify: `/dev/i2c-1` exists; `i2cdetect -y 1` output contains every address in `i2c_expected_addresses` (warn, don't fail, if the sensor harness is unplugged — controlled by var `i2c_require_devices: false`).
+
+### 4.5 `fc_usb`
+- Do **not** enable `dtoverlay=dwc2` gadget mode (the port must stay in host mode).
+- udev rule `/etc/udev/rules.d/90-swarm-fc.rules`: match `fc_usb_vendor_id`/`fc_usb_product_id`, `SYMLINK+="fc"`, `GROUP="dialout"`, `MODE="0660"`. Reload rules + trigger.
+- Disable ModemManager if installed (it probes ttyACM devices).
+- Verify: `/dev/fc` exists when the FC is plugged in (warn-only if absent, var `fc_require: false`).
+
+### 4.6 `mavlink_router`
+- Install `mavlink-router` (not in Debian repos: build from source with meson/ninja — pin a release tag in defaults; skip build if the installed version matches). Build on the Zero 2W is slow (~10+ min): acceptable once; consider caching the built binary in `{{ swarm_state }}`.
+- Config `/etc/mavlink-router/main.conf`: UART endpoint `{{ fc_device_symlink }}` @ `fc_baud`, one UDP **server** endpoint per entry in `mavlink_router_endpoints` on `127.0.0.1`.
+- systemd unit `mavlink-router.service`, `Restart=always`, `After=dev-fc.device`, `BindsTo=dev-fc.device` is **not** used (router must survive FC replug; rely on restart).
+- Verify: service active; a pymavlink one-shot on `udpout:127.0.0.1:14553` receives a `HEARTBEAT` within 5 s (warn-only without FC).
+
+### 4.7 `python_env`
+- Create venv at `{{ swarm_venv }}` **with `--system-site-packages`** (reuse apt-provided `numpy`, `zmq`).
+- Install `app/requirements.txt` into it. Baseline content:
+  ```
+  pyserial
+  pymavlink
+  smbus2
+  gpiod>=2.0        # libgpiod v2 Python bindings (used by esp32ctl)
+  esptool           # pin a version; note v5 renamed commands to hyphenated form (write-flash, read-mac)
+  pyyaml
+  # ToF driver: wrapper around ST's ULD C driver (e.g. Pimoroni vl53l5cx library) — agent must verify the
+  # correct package name/build on aarch64 Debian 12/13; do NOT implement the 84 KB firmware upload in pure Python.
+  ```
+- Do not use `--break-system-packages`; never pip-install into system Python.
+- Re-run pip only when `requirements.txt` checksum changes (store hash in `{{ swarm_state }}`).
+- Verify: `{{ swarm_venv }}/bin/python -c "import serial, pymavlink, smbus2, gpiod, esptool"`.
+
+### 4.8 `esp32` (flashing + identity)
+Implements reset/boot-mode control and flashing **through the Pi**.
+
+**`esp32ctl`** — Python helper installed to `/usr/local/bin/esp32ctl` (runs with the venv interpreter), using libgpiod v2:
+```
+esp32ctl reset            # pulse EN low 100 ms, release → normal boot
+esp32ctl bootloader       # hold GPIO0 low, pulse EN, keep GPIO0 low until the command exits
+esp32ctl flash <bin>      # stop serial-owning services → bootloader → esptool write → release → reset → restart services
+esp32ctl mac              # bootloader → esptool read-mac → reset → print MAC
+esp32ctl release          # set both lines to input (high-Z) — the normal resting state
+```
+Requirements:
+- Lines are driven only while a command runs; at rest both are **released (input)** so the board's own pull-ups/RC keep the ESP32 running.
+- Flash sequence: hold GPIO0 low → EN low 100 ms → EN high → wait 50 ms → run
+  `esptool --chip esp32 --port {{ esp32_uart_device }} --baud {{ esp32_flash_baud }} --before no-reset --after no-reset write-flash 0x0 <merged.bin>`
+  while still holding GPIO0 → release GPIO0 → pulse EN.
+- Before touching the UART: `systemctl stop` every service whose `devices` includes `esp32_uart` (§7); restart them afterwards, even on failure (`try/finally`).
+- Exit non-zero with a clear message on failure; retry the bootloader entry once at 115200 if the high baud fails.
+
+**Ansible tasks:**
+- Copy `esp32_firmware_local` to `{{ swarm_state }}/esp32/firmware-merged.bin`.
+- Flash only if the SHA-256 differs from `{{ swarm_state }}/esp32/flashed.sha256`, or `esp32_force_flash=true`. Record the hash after success.
+- Read MAC (`esptool read-mac` via `esptool`-style output parse) → set fact → write into `/etc/swarm/drone.yaml` and **fetch to `inventory/collected/<host>.yml`** on the laptop.
+- Skip the whole role gracefully (with a visible warning) if the firmware file doesn't exist locally.
+- Firmware build is **not** done on the Pi. The developer builds on the laptop with PlatformIO and produces one merged binary (`esptool merge-bin` of bootloader @0x1000, partitions @0x8000, app @0x10000 → single image @0x0). One firmware image for all drones; the drone ID is not compiled in.
+
+### 4.9 `app_deploy` (scripts & code — requirement: "load scripts and test over SSH")
+- `ansible.posix.synchronize` (rsync) `app/` → `{{ swarm_app_dir }}`, `delete: true`, excluding `__pycache__`, `.venv`, `*.pyc`.
+- If the sync changed files and `restart_on_deploy: true` (default true), restart `swarm.target`.
+- Must be runnable alone and fast: `make deploy HOST=drone1` (< 15 s for a typical change).
+- Scripts in `app/scripts/` are runnable over SSH with `swarm-run <script> [args]` (§9). Ship at least:
+  `esp32_echo_test.py`, `esp32_monitor.py` (prints JSON events from the ESP32), `i2c_scan.py`, `tof_read.py` (one sensor / all channels, status 13 = valid, 5 = crosstalk), `fc_heartbeat.py` (via UDP 14553), `gripper_test.py` (MAV_CMD_DO_GRIPPER open/close via FC).
+- Scripts must refuse to start (clear message) if the device they need is owned by a running service, e.g. "swarm-comm owns /dev/serial0 — run `swarm-stop` first".
+
+### 4.10 `services` (requirement: "run on startup and restart on failure")
+See §7. Renders units from the `swarm_services` list.
+
+### 4.11 `wifi_guard`
+See §8.
+
+### 4.12 `servo_bench_pwm` (optional, default off)
+- config.txt block `dtoverlay=pwm,pin=18,func=2` for bench-testing the servo from the Pi via sysfs PWM. Final build drives the servo from the FC; keep off by default.
+
+### 4.13 `verify`
+- Includes `tasks/verify.yml` of every enabled role, collects results, prints one summary table (PASS / WARN / FAIL per check), fails the play only on FAIL.
+- Also: services in `swarm_services` with `enabled: true` are active; `NRestarts` per service reported; disk space and CPU temperature reported.
+
+---
+
+## 5. Boot-file end state (with default flags)
+
+`/boot/firmware/config.txt` contains (in managed blocks):
+```
+enable_uart=1
+dtoverlay=disable-bt
+dtparam=i2c_arm=on
+dtparam=i2c_arm_baudrate=400000
+```
+`/boot/firmware/cmdline.txt`: no `console=serial0,...` / `console=ttyAMA0,...`.
+
+---
+
+## 6. Ordering in `site.yml`
+
+```
+common → boot_config → uart_esp32 → i2c → fc_usb → servo_bench_pwm
+→ [flush_handlers: reboot if needed]
+→ python_env → mavlink_router → app_deploy → esp32 → services → wifi_guard
+→ verify
+```
+Each role entry: `when: features.<name> | default(false)` and `tags: [<name>]`.
+
+---
+
+## 7. Services (startup + supervision)
+
+### 7.1 Design
+- One systemd **template file per service**, rendered from data — adding a service = adding a list item, no new role.
+- All swarm services are `PartOf=swarm.target`; `swarm.target` is `WantedBy=multi-user.target` (enabled only if `services_autostart`).
+- `systemctl restart swarm.target` restarts the whole stack; individual services can be restarted alone.
+- Units for services removed from the list (matching `swarm-*.service`) are stopped, disabled and deleted.
+
+### 7.2 Service list shape
+```yaml
+swarm_services:
+  - name: swarm-comm                         # owns /dev/serial0 (ESP32 gateway client)
+    description: ESP32 mesh gateway client
+    exec: "{{ swarm_venv }}/bin/python -m swarm.comm"
+    devices: [esp32_uart]                    # used by esp32ctl to stop/start around flashing
+    enabled: true
+  - name: swarm-tof                          # owns /dev/i2c-1 (ToF array)
+    description: ToF sensor array client
+    exec: "{{ swarm_venv }}/bin/python -m swarm.tof"
+    devices: [i2c1]
+    enabled: true
+  - name: swarm-fc                           # talks to FC through mavlink-router UDP 14551
+    description: Flight controller client
+    exec: "{{ swarm_venv }}/bin/python -m swarm.fc"
+    after: [mavlink-router]
+    enabled: true
+  - name: swarm-logic
+    description: Swarm behaviour
+    exec: "{{ swarm_venv }}/bin/python -m swarm.logic"
+    after: [swarm-comm, swarm-tof, swarm-fc]
+    enabled: false                           # off until logic exists
+```
+(Module names are placeholders; the Python package may start as stubs that log a heartbeat once per second.)
+
+### 7.3 Unit template requirements
+```ini
+[Unit]
+Description=Swarm: {{ item.description }}
+After=network.target {{ item.after | map('regex_replace','$','.service') | join(' ') }}
+PartOf=swarm.target
+StartLimitIntervalSec=0            # never give up restarting
+
+[Service]
+Type=simple
+User={{ swarm_user }}
+EnvironmentFile={{ swarm_etc }}/drone.env
+Environment=PYTHONUNBUFFERED=1
+WorkingDirectory={{ swarm_app_dir }}
+ExecStart={{ item.exec }}
+Restart=always
+RestartSec={{ item.restart_sec | default(2) }}
+# optional per item: Nice, CPUAffinity, WatchdogSec (+ sd_notify in app)
+
+[Install]
+WantedBy=swarm.target
+```
+- Logs go to journald (`journalctl -u swarm-comm -f`).
+- Inter-process data (ToF → logic, comm → logic, fc → logic): ZeroMQ PUB/SUB on `ipc:///run/swarm/<name>.sock` (`RuntimeDirectory=swarm` in units). The agent creates a tiny `swarm/bus.py` helper; topic payloads are JSON.
+
+---
+
+## 8. Wi-Fi flight guard
+
+`swarm-wifi-guard.service` (not part of `swarm.target`) switches the Pi's Wi-Fi off while the drone is armed.
+It is **configurable**, because during local development the developer stays close and debugs over SSH, so Wi-Fi must stay up.
+
+### 8.1 Modes (`wifi_guard_mode`, set in `group_vars` or per drone in `host_vars`)
+
+| Mode | Service | Behaviour | Use for |
+|---|---|---|---|
+| `off` **(default)** | stopped + disabled (unit still installed) | Wi-Fi never touched; always on | local development, bench, SSH debugging |
+| `monitor` | running | reads arm state and **only logs** what it would do (`would block wifi: armed`); never calls rfkill | dry-run before real flights; verifying arm detection |
+| `enforce` | running | full behaviour below | real flights / swarm tests at distance |
+
+Examples:
+```yaml
+# host_vars/drone1.yml — dev drone, keep Wi-Fi always on
+wifi_guard_mode: off
+# group_vars/drones.yml — flight day
+wifi_guard_mode: enforce
+```
+One-off override from the laptop without editing files: `make services HOST=drone1 WIFI_GUARD=enforce`
+(passes `-e wifi_guard_mode=enforce`).
+
+### 8.2 Runtime toggle on the Pi (no Ansible needed)
+`wifi-guard off|monitor|enforce|status` (in `/usr/local/bin`):
+- writes the mode to `{{ swarm_etc }}/wifi_guard.mode` and starts/stops/restarts the service accordingly;
+- `status` prints mode, current arm state, Wi-Fi rfkill state, last transition time;
+- the runtime choice persists across reboots **until the next Ansible run**, which re-applies `wifi_guard_mode` (inventory is the source of truth; Ansible prints a notice when it overwrites a differing runtime mode).
+- `wifi-guard off` also immediately runs `rfkill unblock wifi`.
+
+### 8.3 Behaviour in `enforce` mode
+- Connects to mavlink-router UDP 14552, reads `HEARTBEAT.base_mode & MAV_MODE_FLAG_SAFETY_ARMED`.
+- **Armed** → `rfkill block wifi` immediately.
+- **Disarmed for ≥ `wifi_guard_disarm_delay_s`** → `rfkill unblock wifi`.
+- **No FC heartbeat** (bench, FC unplugged) → Wi-Fi stays **ON** (never lock the developer out).
+- **Ground-mode jumper fitted** (GPIO26 low) → Wi-Fi forced ON regardless of arm state (hardware override; log a warning if armed).
+- **Switching away from `enforce`** (to `monitor` / `off`), and every service stop/crash/start → Wi-Fi unblocked (`ExecStopPost=rfkill unblock wifi`, unblock on start).
+
+### 8.4 Common
+- Reads its mode from `{{ swarm_etc }}/wifi_guard.mode` on start (rendered by Ansible, changed by `wifi-guard`).
+- Runs as root (rfkill) or with `CAP_NET_ADMIN`; prefer a minimal-privilege unit.
+- Every mode change and Wi-Fi state change logged to journald.
+- `swarm-status` shows the current guard mode and Wi-Fi state.
+
+---
+
+## 9. Developer helpers on the Pi (`/usr/local/bin`)
+
+| Command | Action |
+|---|---|
+| `swarm-run <script> [args]` | run `app/scripts/<script>` with the venv Python and `drone.env` loaded |
+| `swarm-stop` / `swarm-start` | stop/start `swarm.target` (free devices for manual tests) |
+| `swarm-status` | one-screen status: services, restarts, `/dev/fc`, `/dev/serial0` owner, Wi-Fi state, temperature |
+| `swarm-logs [service]` | `journalctl -f` for all swarm units or one |
+| `esp32ctl …` | see §4.8 |
+| `wifi-guard off\|monitor\|enforce\|status` | switch/inspect the Wi-Fi flight guard at runtime (§8.2) |
+
+---
+
+## 10. Extensibility contract (`docs/ADDING_A_ROLE.md`)
+
+To add a capability later (e.g. an SPI peripheral):
+1. `roles/<name>/` with `defaults/main.yml`, `tasks/main.yml`, `tasks/verify.yml`, optional `templates/`, `handlers/`.
+2. Add `features.<name>: false` to `group_vars/drones.yml`.
+3. Add the role to `site.yml` at the right position with `when` + `tags`.
+4. Boot-file changes → own `blockinfile` block via `boot_config` conventions; never edit another role's block.
+5. Extra apt packages → role's own task (not by editing `common`). Extra Python deps → `app/requirements.txt`.
+6. New long-running process → new item in `swarm_services` (no new unit-writing code). If it owns a device, add it to `devices`.
+7. Reserve/document any GPIO in §1.2 of this spec.
+
+Known future roles (not now): SPI device enablement (`dtparam=spi=on`, `spi` group), FC parameter deployment (upload a versioned ArduPilot param file via pymavlink), golden-image build.
+
+---
+
+## 11. Makefile targets (laptop)
+
+```
+make deps                      # ansible-galaxy install -r requirements.yml
+make ping                      # ansible drones -m ping
+make setup   [HOST=drone1]     # ansible-playbook site.yml (-l $(HOST))
+make deploy  [HOST=drone1]     # playbooks/deploy.yml — app + scripts only
+make flash   [HOST=drone1] [FORCE=1]   # playbooks/esp32_flash.yml
+make services [HOST=drone1] [WIFI_GUARD=off|monitor|enforce]
+make verify  [HOST=drone1]
+make check   [HOST=drone1]     # site.yml --check --diff
+make lint                      # ansible-lint + yamllint
+```
+`HOST` omitted = all drones in parallel.
+
+---
+
+## 12. Implementation milestones & acceptance criteria
+
+Agent: implement in this order; after each milestone run it against the real drone (`HOST=drone1`), then run it **again** and confirm `changed=0`.
+
+| # | Milestone | Acceptance |
+|---|---|---|
+| M1 | Skeleton: repo layout, ansible.cfg, inventory, Makefile, `common`, `boot_config`, lint clean | `make ping` OK; `make setup` idempotent; `/etc/swarm/drone.env` correct |
+| M2 | `uart_esp32` + `i2c` + reboot handling | after one automatic reboot: `/dev/serial0`→`ttyAMA0`, no getty, `/dev/i2c-1`, `i2cdetect` shows `0x70` |
+| M3 | `python_env` + `app_deploy` + helpers + test scripts | `make deploy` < 15 s; `swarm-run i2c_scan.py`, `swarm-run esp32_echo_test.py` work over SSH |
+| M4 | `esp32` role + `esp32ctl` | `make flash FORCE=1` flashes via Pi; `esp32ctl mac` matches known MAC; second `make flash` skips; MAC in `inventory/collected/` |
+| M5 | `fc_usb` + `mavlink_router` | `/dev/fc` present; `swarm-run fc_heartbeat.py` receives HEARTBEAT via UDP 14553 |
+| M6 | `services` | stub services start on boot; `kill -9` of a service → restarted within ~2 s; `swarm-stop` frees devices; removing a list item removes its unit |
+| M7 | `wifi_guard` | default `off`: service inactive, Wi-Fi untouched. `monitor`: arming (props off!) only logs. `enforce`: arming blocks Wi-Fi; disarm → back after ~10 s; FC unplugged → stays on; jumper → forced on; `wifi-guard off` restores Wi-Fi immediately; next Ansible run re-applies inventory mode |
+| M8 | `verify` | `make verify` prints summary table; deliberately broken check shows FAIL |
+
+Safety for M7 and any FC test: **propellers removed**.
+
+---
+
+## 13. Non-goals for iteration 1
+
+- UWB ranging hardware/software.
+- Building ESP32 firmware on the Pi.
+- Managing ArduPilot parameters.
+- Swarm behaviour logic itself (only stubs/supervision).
+- Golden SD image.
+
+---
+
+## Appendix A — Related decisions from design discussion (context, not Ansible tasks)
+
+- **RF coexistence:** ELRS 2.4 GHz and ESP-NOW share a band → ESP32 and ELRS antennas ≥10–15 cm apart and not parallel; reduce ESP32 TX power in firmware (`esp_wifi_set_max_tx_power`); fixed ESP-NOW channel at a band edge (1 or 13); consider an ESP32 board with u.FL external antenna (ESP32-WROOM-32U). Consider ELRS 868 MHz later.
+- **Placement priorities:** GPS on a mast, far from Pi/VTX/ESC/battery leads; ELRS ↔ ESP32 separated; antennas outside carbon plates. Check GPS satellite count/SNR with Pi+VTX on vs off, and ELRS LQ while the ESP32 broadcasts.
+- **VTX:** Germany licence-free 5.8 GHz limit 25 mW EIRP.
+- **Obstacle avoidance (later iteration):** pilot flies via ELRS; the Pi sends ToF data as `OBSTACLE_DISTANCE` (arbitrary sector spacing, fits 6 sensors at 60°); ArduPilot `PRX1_TYPE=2`, `AVOID_ENABLE` incl. proximity, `AVOID_MARGIN`, `AVOID_BEHAVE`. Works fully in Loiter. Indoors Loiter needs an optical-flow + lidar module (Matek 3901-L0X ≤~2 m, or MicoAir MTF-01 ≤~8 m) on FC UART6 (`SERIAL6_PROTOCOL=32`, `FLOW_TYPE=7`, `RNGFND1_TYPE=32`). Optional Pi emergency layer: switch FC to BRAKE. Avoid RC override.
+- **Swarm awareness (later):** each drone broadcasts its own state (position, velocity, yaw, attitude, altitude) over ESP-NOW at 10–20 Hz; velocity matters more than orientation for collision avoidance.
+- **Power:** BEC (buck) 6S → 5 V, then AMS1117 LDO 5 V → 3.3 V; LDOs never on battery voltage.
+- **Language:** Python is fine for the Pi's 5–20 Hz decision layer; real-time loops are in ArduPilot (C++) and ESP32 firmware (C++). Profile with `py-spy`; port hotspots to Rust only if measured.
+- **ESP32 firmware expectations (developer-owned):** UART0 at 115200 for app + flashing, `CORE_DEBUG_LEVEL=0`, JSON-lines protocol (`cmd`/`evt`), drone ID assignable at runtime from the Pi (e.g. `{"cmd":"set_id","id":"DRONE_1"}`, persisted in NVS), one merged binary for all drones.
