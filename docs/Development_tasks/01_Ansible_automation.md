@@ -1,7 +1,7 @@
 # Swarm Drone — Raspberry Pi Provisioning Spec (Ansible)
 
 > **Purpose:** implementation brief for an agent (Claude Code) to build an Ansible project that provisions
-> the Raspberry Pi Zero 2W companion computer on each swarm drone, flashes its ESP32 through the Pi,
+> the Raspberry Pi Zero 2W companion computer on each swarm drone, updates its ESP32 firmware through the Pi,
 > deploys test scripts, and runs the swarm software as supervised services.
 >
 > **Scope:** iteration 1. UWB ranging is explicitly out of scope; only leave room for it (see §10).
@@ -18,9 +18,9 @@
 | Device | Connected to | Pi-side interface |
 |---|---|---|
 | Flight controller GEPRC Taker H743 (ArduCopter) | Pi micro-USB **data** port (OTG cable, Pi is USB host) | `/dev/ttyACM0` → stable symlink `/dev/fc`, MAVLink2 |
-| ESP32-DevKitC-32 (ESP-NOW mesh gateway) | Pi hardware UART (PL011) on GPIO14/15 | `/dev/serial0` (→ `ttyAMA0`), 115200 8N1, JSON lines |
-| ESP32 EN (reset) | Pi GPIO23 via 1 kΩ | GPIO line, used by flasher/reset helper |
-| ESP32 GPIO0 (boot strap) | Pi GPIO24 via 1 kΩ | GPIO line, used by flasher |
+| ESP32 (ESP-NOW mesh gateway). Now: DOIT DevKit V1 30-pin (no IO0 on header). Later: ESP32-DevKitC V4 with WROOM-32U (IO0 on header, u.FL antenna) | Pi hardware UART (PL011) on GPIO14/15 | `/dev/serial0` (→ `ttyAMA0`), 115200 8N1, JSON lines |
+| ESP32 EN (reset) | Pi GPIO23 via 1 kΩ | GPIO line, used by reset helper and by both flash methods |
+| ESP32 GPIO0 (boot strap) | Pi GPIO24 via 1 kΩ — **only with the DevKitC V4 board** (`esp32_flash_method: bootloader`) | GPIO line, used by bootloader flasher |
 | TCA9548A I2C multiplexer @ 0x70 | Pi I2C1 (GPIO2 SDA / GPIO3 SCL) | `/dev/i2c-1` |
 | 6× VL53L5CX ToF | TCA9548A channels 0–5 | via mux |
 | Ground-mode jumper | Pi GPIO26 (pin 37) ↔ GND, internal pull-up | GPIO input |
@@ -39,7 +39,7 @@ Pin 8     GPIO14     UART TXD  → ESP32 GPIO3 (RX0)
 Pin 10    GPIO15     UART RXD  ← ESP32 GPIO1 (TX0)
 Pin 12    GPIO18     OPTIONAL bench-only servo PWM (feature flag, default off)
 Pin 16    GPIO23     → ESP32 EN   (1 kΩ series)
-Pin 18    GPIO24     → ESP32 GPIO0 (1 kΩ series)
+Pin 18    GPIO24     → ESP32 GPIO0 (1 kΩ series) — only wired with DevKitC V4 (bootloader method); reserved otherwise
 Pin 37    GPIO26     ← ground-mode jumper to GND (pull-up)
 
 RESERVED for a future SPI device (do not allocate): GPIO7, 8, 9, 10, 11 (SPI0), GPIO22, GPIO25
@@ -50,9 +50,17 @@ RESERVED for a future SPI device (do not allocate): GPIO7, 8, 9, 10, 11 (SPI0), 
 1. **Only one hardware UART is usable on the Zero 2W header** (both PL011 and mini-UART can only be on GPIO14/15).
    → The ESP32 gets the PL011 on GPIO14/15. The FC moves to **USB** (ArduPilot serves MAVLink on USB/SERIAL0 by default).
    GPIO17/27 are **not** a UART — older notes mentioning them are obsolete.
-2. **The ESP32 uses its UART0 (GPIO1/3)** for both the application link and ROM-bootloader flashing.
+2. **The ESP32 uses its UART0 (GPIO1/3)** for the application link and for firmware updates.
    Firmware is built with `CORE_DEBUG_LEVEL=0`; the Pi-side parser must ignore any non-JSON line (ROM boot banner).
-   ESP32 USB must not be plugged in while wired to the Pi (shares GPIO1/3).
+   ESP32 USB must not be plugged in while wired to the Pi (the board's USB-serial chip shares GPIO1/3).
+   **Firmware update method is switchable** (`esp32_flash_method`, §4.8):
+   - `uart_ota` (**current**, DOIT DevKit V1 has no IO0 on the header): the running firmware receives the new
+     app image over the normal UART link and writes it to its second OTA partition, with rollback. No GPIO0 wire.
+     The very first flash (OTA-capable firmware) is done once over USB from the laptop.
+   - `bootloader` (when the DevKitC V4 / WROOM-32U boards arrive): ROM bootloader via EN + GPIO0 lines and `esptool`.
+     Works even with broken firmware.
+   GPIO0 is the **only** strapping pin that selects flash mode; GPIO2/5/12/15 are not alternatives
+   (GPIO12 high at boot even breaks booting by selecting 1.8 V flash).
 3. **Bluetooth disabled** (`dtoverlay=disable-bt`) so the PL011 is on GPIO14/15; serial console removed.
 4. **Python for iteration 1**, in a venv. Hot paths may be ported to Rust later (PyO3/maturin or a separate binary) after profiling — keep module boundaries clean.
 5. **Firmware: ArduPilot.** Obstacle avoidance later via `OBSTACLE_DISTANCE` (body frame) from the Pi, `PRX1_TYPE=2`. FC parameters are *not* managed by this project in iteration 1 (see §10).
@@ -133,7 +141,7 @@ drone_id: DRONE_1
 
 ### 3.3 `inventory/group_vars/drones.yml` (shape — names are binding, values are defaults)
 ```yaml
-swarm_user: akalexsey               # user created by Pi Imager; Ansible logs in as this user (ansible_user)
+swarm_user: alexsey                 # user created by Pi Imager
 swarm_root: /opt/swarm
 swarm_venv: /opt/swarm/venv
 swarm_app_dir: /opt/swarm/app
@@ -156,12 +164,18 @@ features:
 # ---- Hardware ----
 esp32_uart_device: /dev/serial0
 esp32_uart_baud: 115200
-esp32_flash_baud: 460800
+esp32_flash_method: uart_ota       # uart_ota (current DOIT V1 boards) | bootloader (DevKitC V4 / WROOM-32U)
 esp32_gpio_chip: gpiochip0          # verify on target (Zero 2W: gpiochip0)
 esp32_en_gpio: 23
-esp32_boot_gpio: 24
-esp32_firmware_local: "{{ inventory_dir }}/../firmware/esp32/firmware-merged.bin"   # inventory_dir, not playbook_dir: site.yml is at repo root, other playbooks in playbooks/
+esp32_boot_gpio: 24                 # used only by the bootloader method
 esp32_force_flash: false
+# uart_ota
+esp32_ota_firmware_local: "{{ playbook_dir }}/../firmware/esp32/firmware.bin"          # app image only
+esp32_ota_baud: 460800              # temporary baud for the transfer; falls back to esp32_uart_baud
+esp32_ota_chunk_size: 1024
+# bootloader
+esp32_flash_baud: 460800
+esp32_merged_firmware_local: "{{ playbook_dir }}/../firmware/esp32/firmware-merged.bin" # bootloader+partitions+app @0x0
 
 i2c_baudrate: 400000                # may try 1000000 for faster VL53L5CX firmware upload
 i2c_expected_addresses: ["0x70"]
@@ -255,38 +269,86 @@ Every role:
   # ToF driver: wrapper around ST's ULD C driver (e.g. Pimoroni vl53l5cx library) — agent must verify the
   # correct package name/build on aarch64 Debian 12/13; do NOT implement the 84 KB firmware upload in pure Python.
   ```
-- `gpiod>=2.0` must not depend on the distro libgpiod: Bookworm ships libgpiod **1.6** (Trixie 2.2). The PyPI `gpiod`
-  2.x package builds its bundled libgpiod v2 sources (or ships an aarch64 wheel), so install it in the venv and do
-  **not** set `LINK_SYSTEM_LIBGPIOD`. The apt `gpiod` CLI tools differ between v1 and v2 syntax — never script against them.
 - Do not use `--break-system-packages`; never pip-install into system Python.
 - Re-run pip only when `requirements.txt` checksum changes (store hash in `{{ swarm_state }}`).
 - Verify: `{{ swarm_venv }}/bin/python -c "import serial, pymavlink, smbus2, gpiod, esptool"`.
 
-### 4.8 `esp32` (flashing + identity)
-Implements reset/boot-mode control and flashing **through the Pi**.
+### 4.8 `esp32` (firmware update + identity)
+Implements ESP32 reset and firmware updates **through the Pi**, with two switchable methods
+(`esp32_flash_method`). Both share the same CLI, the same Ansible flow and the same safety rules.
 
-**`esp32ctl`** — Python helper installed to `/usr/local/bin/esp32ctl` (runs with the venv interpreter), using libgpiod v2:
+#### 4.8.1 `esp32ctl` CLI (installed to `/usr/local/bin/esp32ctl`, venv Python, libgpiod v2)
 ```
-esp32ctl reset            # pulse EN low 100 ms, release → normal boot
-esp32ctl bootloader       # hold GPIO0 low, pulse EN, keep GPIO0 low until the command exits
-esp32ctl flash <bin>      # stop serial-owning services → bootloader → esptool write → release → reset → restart services
-esp32ctl mac              # bootloader → esptool read-mac → reset → print MAC
-esp32ctl release          # set both lines to input (high-Z) — the normal resting state
+esp32ctl reset            # pulse EN low 100 ms, release → normal boot            (both methods)
+esp32ctl release          # set GPIO lines to input (high-Z) — the normal resting state
+esp32ctl info             # {"cmd":"info"} → prints id, mac, fw version, running app sha256   (needs running firmware)
+esp32ctl flash <bin>      # update firmware using the configured method (below)
+esp32ctl mac              # MAC address: via `info` (uart_ota) or esptool read-mac (bootloader)
+esp32ctl bootloader       # bootloader method only: hold GPIO0 low, pulse EN, hold until exit
 ```
-Requirements:
-- Lines are driven only while a command runs; at rest both are **released (input)** so the board's own pull-ups/RC keep the ESP32 running.
-- Flash sequence: hold GPIO0 low → EN low 100 ms → EN high → wait 50 ms → run
+Common rules for `flash`:
+- Before touching the UART: `systemctl stop` every service whose `devices` includes `esp32_uart` (§7);
+  restart them afterwards, **even on failure** (`try/finally`).
+- GPIO lines are driven only while a command runs; at rest they are released (input).
+- Exit non-zero with a clear message on failure. Print progress (%, bytes/s).
+
+#### 4.8.2 Method `uart_ota` (current — DOIT DevKit V1, no IO0)
+The running ESP32 firmware updates itself from an image streamed by the Pi over `/dev/serial0`.
+Requires OTA-capable firmware already on the ESP32 (first flash once over USB from the laptop).
+
+Protocol (Pi = host, ESP32 = device). Control messages are JSON lines; payload is binary frames.
+```
+1. Pi  → {"cmd":"ota_begin","size":<bytes>,"sha256":"<hex>","baud":460800,"chunk":1024}
+2. ESP → {"evt":"ota_ready","baud":460800,"chunk":1024}     # or {"evt":"ota_error","reason":"..."}
+   Both sides switch to the agreed baud (fallback: stay at 115200 if ESP replies baud 115200).
+3. Pi  → binary frame:  0xA5 | seq:u32 LE | len:u16 LE | data[len] | crc32:u32 LE (over seq..data)
+   ESP → {"evt":"ota_ack","seq":n}  or  {"evt":"ota_nak","seq":n,"reason":"crc|seq|write"}
+   Pi resends on NAK or on 1 s timeout; abort after 5 retries of the same seq.
+4. Pi  → {"cmd":"ota_end"}
+   ESP verifies total size + SHA-256, sets the new boot partition, replies {"evt":"ota_ok"} and reboots.
+   (On mismatch: {"evt":"ota_error","reason":"sha256"}, keeps the current firmware.)
+5. Pi waits (≤ 10 s) at 115200 for {"evt":"hello","fw":"<version>","sha256":"<running app sha>"}.
+   Pi replies {"cmd":"ota_confirm"} → ESP marks the app valid (cancel rollback).
+   If no confirm arrives within 30 s after boot, the ESP32 reboots and the bootloader rolls back.
+```
+Abort at any step → Pi sends {"cmd":"ota_abort"}, restores 115200, runs `esp32ctl reset` if the device
+stops responding.
+
+ESP32 firmware requirements for this method (developer-owned, listed here so both sides match):
+- Partition table with two OTA app slots (e.g. default 4 MB layout `app0`/`app1` + `otadata`).
+- App rollback enabled (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`). Note: the stock Arduino-ESP32 bootloader may
+  not have this enabled — build with ESP-IDF, or Arduino-as-IDF-component, in PlatformIO with a custom sdkconfig.
+- Uses `esp_ota_begin / esp_ota_write / esp_ota_end / esp_ota_set_boot_partition`,
+  `esp_ota_mark_app_valid_cancel_rollback()` on `ota_confirm`.
+- Answers `{"cmd":"info"}` with `{"evt":"info","id":"...","mac":"AA:BB:..","fw":"<version>","sha256":"<running app sha>"}`.
+- Sends `hello` once after boot.
+
+Recovery: if the firmware is broken badly enough that it can't receive updates and rollback did not catch it,
+reflash over USB from the laptop (or, with DevKitC V4 boards, switch to the `bootloader` method).
+
+Artifact: **app image only** (`.pio/build/<env>/firmware.bin`) → `esp32_ota_firmware_local`.
+
+#### 4.8.3 Method `bootloader` (later — DevKitC V4 / WROOM-32U with IO0 on header)
+Wiring adds Pi GPIO24 → 1 kΩ → ESP32 IO0.
+- Sequence: hold GPIO0 low → EN low 100 ms → EN high → wait 50 ms → run
   `esptool --chip esp32 --port {{ esp32_uart_device }} --baud {{ esp32_flash_baud }} --before no-reset --after no-reset write-flash 0x0 <merged.bin>`
   while still holding GPIO0 → release GPIO0 → pulse EN.
-- Before touching the UART: `systemctl stop` every service whose `devices` includes `esp32_uart` (§7); restart them afterwards, even on failure (`try/finally`).
-- Exit non-zero with a clear message on failure; retry the bootloader entry once at 115200 if the high baud fails.
+- Retry the bootloader entry once at 115200 if the high baud fails.
+- `esp32ctl mac` uses `esptool read-mac` (works without valid firmware).
+- Artifact: **merged image** (`esptool merge-bin`: bootloader @0x1000, partitions @0x8000, app @0x10000 → single image @0x0)
+  → `esp32_merged_firmware_local`.
+- Pin-version esptool; v5 uses hyphenated commands (`write-flash`, `read-mac`, `merge-bin`).
 
-**Ansible tasks:**
-- Copy `esp32_firmware_local` to `{{ swarm_state }}/esp32/firmware-merged.bin`.
-- Flash only if the SHA-256 differs from `{{ swarm_state }}/esp32/flashed.sha256`, or `esp32_force_flash=true`. Record the hash after success.
-- Read MAC (`esptool read-mac` via `esptool`-style output parse) → set fact → write into `/etc/swarm/drone.yaml` and **fetch to `inventory/collected/<host>.yml`** on the laptop.
-- Skip the whole role gracefully (with a visible warning) if the firmware file doesn't exist locally.
-- Firmware build is **not** done on the Pi. The developer builds on the laptop with PlatformIO and produces one merged binary (`esptool merge-bin` of bootloader @0x1000, partitions @0x8000, app @0x10000 → single image @0x0). One firmware image for all drones; the drone ID is not compiled in.
+#### 4.8.4 Ansible tasks (both methods)
+- Pick the artifact by method; skip the role gracefully (visible warning) if the file doesn't exist locally.
+- Copy it to `{{ swarm_state }}/esp32/`.
+- Flash only if the SHA-256 differs from `{{ swarm_state }}/esp32/flashed.sha256`
+  (for `uart_ota` also compare with the running app sha256 from `esp32ctl info`), or if `esp32_force_flash=true`.
+  Record the hash after success.
+- Read MAC (`esp32ctl mac`) → set fact → write into `/etc/swarm/drone.yaml` and
+  **fetch to `inventory/collected/<host>.yml`** on the laptop (also record `fw` version).
+- Firmware build is **not** done on the Pi: the developer builds on the laptop with PlatformIO.
+  One firmware image for all drones; the drone ID is not compiled in (assigned at runtime via `{"cmd":"set_id",...}`).
 
 ### 4.9 `app_deploy` (scripts & code — requirement: "load scripts and test over SSH")
 - `ansible.posix.synchronize` (rsync) `app/` → `{{ swarm_app_dir }}`, `delete: true`, excluding `__pycache__`, `.venv`, `*.pyc`.
@@ -478,7 +540,7 @@ make deps                      # ansible-galaxy install -r requirements.yml
 make ping                      # ansible drones -m ping
 make setup   [HOST=drone1]     # ansible-playbook site.yml (-l $(HOST))
 make deploy  [HOST=drone1]     # playbooks/deploy.yml — app + scripts only
-make flash   [HOST=drone1] [FORCE=1]   # playbooks/esp32_flash.yml
+make flash   [HOST=drone1] [FORCE=1] [METHOD=uart_ota|bootloader]   # playbooks/esp32_flash.yml
 make services [HOST=drone1] [WIFI_GUARD=off|monitor|enforce]
 make verify  [HOST=drone1]
 make check   [HOST=drone1]     # site.yml --check --diff
@@ -497,7 +559,7 @@ Agent: implement in this order; after each milestone run it against the real dro
 | M1 | Skeleton: repo layout, ansible.cfg, inventory, Makefile, `common`, `boot_config`, lint clean | `make ping` OK; `make setup` idempotent; `/etc/swarm/drone.env` correct |
 | M2 | `uart_esp32` + `i2c` + reboot handling | after one automatic reboot: `/dev/serial0`→`ttyAMA0`, no getty, `/dev/i2c-1`, `i2cdetect` shows `0x70` |
 | M3 | `python_env` + `app_deploy` + helpers + test scripts | `make deploy` < 15 s; `swarm-run i2c_scan.py`, `swarm-run esp32_echo_test.py` work over SSH |
-| M4 | `esp32` role + `esp32ctl` | `make flash FORCE=1` flashes via Pi; `esp32ctl mac` matches known MAC; second `make flash` skips; MAC in `inventory/collected/` |
+| M4 | `esp32` role + `esp32ctl` (method `uart_ota`) | ESP32 pre-flashed once over USB with OTA-capable firmware; `make flash FORCE=1` updates it through the Pi; `esp32ctl info` shows the new fw version; a deliberately corrupted image is rejected (sha256) and the old firmware keeps running; `esp32ctl mac` matches known MAC; second `make flash` skips; MAC in `inventory/collected/`. (Repeat with `bootloader` method once DevKitC V4 boards are installed.) |
 | M5 | `fc_usb` + `mavlink_router` | `/dev/fc` present; `swarm-run fc_heartbeat.py` receives HEARTBEAT via UDP 14553 |
 | M6 | `services` | stub services start on boot; `kill -9` of a service → restarted within ~2 s; `swarm-stop` frees devices; removing a list item removes its unit |
 | M7 | `wifi_guard` | default `off`: service inactive, Wi-Fi untouched. `monitor`: arming (props off!) only logs. `enforce`: arming blocks Wi-Fi; disarm → back after ~10 s; FC unplugged → stays on; jumper → forced on; `wifi-guard off` restores Wi-Fi immediately; next Ansible run re-applies inventory mode |
@@ -526,4 +588,5 @@ Safety for M7 and any FC test: **propellers removed**.
 - **Swarm awareness (later):** each drone broadcasts its own state (position, velocity, yaw, attitude, altitude) over ESP-NOW at 10–20 Hz; velocity matters more than orientation for collision avoidance.
 - **Power:** BEC (buck) 6S → 5 V, then AMS1117 LDO 5 V → 3.3 V; LDOs never on battery voltage.
 - **Language:** Python is fine for the Pi's 5–20 Hz decision layer; real-time loops are in ArduPilot (C++) and ESP32 firmware (C++). Profile with `py-spy`; port hotspots to Rust only if measured.
-- **ESP32 firmware expectations (developer-owned):** UART0 at 115200 for app + flashing, `CORE_DEBUG_LEVEL=0`, JSON-lines protocol (`cmd`/`evt`), drone ID assignable at runtime from the Pi (e.g. `{"cmd":"set_id","id":"DRONE_1"}`, persisted in NVS), one merged binary for all drones.
+- **ESP32 firmware expectations (developer-owned):** UART0 at 115200 for the app link, `CORE_DEBUG_LEVEL=0`, JSON-lines protocol (`cmd`/`evt`), drone ID assignable at runtime from the Pi (e.g. `{"cmd":"set_id","id":"DRONE_1"}`, persisted in NVS), one firmware image for all drones, `info` + `hello` messages and the UART OTA protocol with rollback (§4.8.2).
+- **ESP32 hardware plan:** current DOIT DevKit V1 (30-pin, PCB antenna, no IO0 on header) → `uart_ota`. Replacement: ESP32-DevKitC V4 with WROOM-32U (IO0 on header, u.FL antenna) → `bootloader` method available. In flight use a light IPEX 2.4 GHz antenna (flex PCB or ELRS-style T-antenna) instead of the kit's SMA antennas; secure the u.FL connector; never transmit without an antenna.
