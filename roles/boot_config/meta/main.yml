@@ -1,0 +1,13 @@
+---
+galaxy_info:
+  author: swarm-pi
+  description: Shared mechanism for config.txt blocks, cmdline.txt edits, boot backups and the reboot handler
+  license: proprietary
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Debian
+      versions:
+        - bookworm
+        - trixie
+  galaxy_tags: []
+dependencies: []

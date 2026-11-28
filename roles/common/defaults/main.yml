@@ -1,0 +1,54 @@
+---
+# ---- Target assertions ----
+common_required_architecture: aarch64
+common_supported_debian_majors: [12, 13]
+common_boot_dir: /boot/firmware
+common_config_txt: "{{ common_boot_dir }}/config.txt"
+
+# ---- Packages (spec §4.1). Roles append via common_packages_extra or their own apt task ----
+common_apt_cache_valid_time: 3600
+common_packages:
+  - git
+  - rsync
+  - python3-venv
+  - python3-dev
+  - build-essential
+  - i2c-tools
+  - gpiod
+  - libgpiod-dev
+  - python3-numpy
+  - python3-zmq
+  - jq
+  - curl
+common_packages_extra: []
+
+# ---- Directories ----
+common_owner: "{{ swarm_user }}"
+common_group: "{{ swarm_user }}"
+common_log_dir: /var/log/swarm
+common_directories:
+  - "{{ swarm_root }}"
+  - "{{ swarm_etc }}"
+  - "{{ swarm_state }}"
+  - "{{ common_log_dir }}"
+
+# ---- Identity files ----
+common_drone_env_path: "{{ swarm_etc }}/drone.env"
+common_drone_yaml_path: "{{ swarm_etc }}/drone.yaml"
+common_collected_dir: "{{ inventory_dir }}/collected"
+common_mavlink_endpoint_name: swarm
+common_fc_udp_port: "{{ mavlink_router_endpoints | selectattr('name', 'equalto', common_mavlink_endpoint_name) | map(attribute='port') | first }}"
+
+# ---- User groups (must already exist; never created here) ----
+common_user_groups:
+  - dialout
+  - i2c
+  - gpio
+
+# ---- journald (persistent logs for post-flight debugging) ----
+common_journald_dropin_dir: /etc/systemd/journald.conf.d
+common_journald_dropin: "{{ common_journald_dropin_dir }}/50-swarm.conf"
+common_journald_storage: persistent
+common_journald_system_max_use: 200M
+common_journald_persistent_dir: /var/log/journal
+common_journald_group: systemd-journal

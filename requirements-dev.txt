@@ -1,0 +1,5 @@
+# Laptop tooling for swarm-pi (installed into ./.venv by `make deps`).
+# Pinned versions verified on Python 3.14.
+ansible-core==2.22.0
+ansible-lint==26.11.1
+yamllint==1.38.0

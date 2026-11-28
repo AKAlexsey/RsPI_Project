@@ -1,0 +1,14 @@
+---
+profile: production
+exclude_paths:
+  - .venv/
+  - .ansible/
+  - Archive/
+  - .opencode/
+  - .claude/
+  - .agents/
+  - .vscode/
+  - test_scripts/
+  - docs/
+  - inventory/collected/
+  - firmware/

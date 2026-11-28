@@ -1,0 +1,80 @@
+---
+swarm_user: akalexsey               # Ansible logs in as this user (created by Pi Imager)
+swarm_root: /opt/swarm
+swarm_venv: /opt/swarm/venv
+swarm_app_dir: /opt/swarm/app
+swarm_etc: /etc/swarm
+swarm_state: /var/lib/swarm
+
+ansible_user: "{{ swarm_user }}"
+
+# ---- Feature flags: every role after `common` is gated by one of these ----
+features:
+  uart_esp32: true
+  i2c: true
+  fc_usb: true
+  mavlink_router: true
+  python_env: true
+  esp32: true
+  app_deploy: true
+  services: true
+  wifi_guard: true                  # installs the guard; behaviour is set by wifi_guard_mode (§8)
+  servo_bench_pwm: false
+
+# ---- Hardware ----
+esp32_uart_device: /dev/serial0
+esp32_uart_baud: 115200
+esp32_flash_baud: 460800
+esp32_gpio_chip: gpiochip0          # verify on target (Zero 2W: gpiochip0)
+esp32_en_gpio: 23
+esp32_boot_gpio: 24
+esp32_firmware_local: "{{ inventory_dir }}/../firmware/esp32/firmware-merged.bin"
+esp32_force_flash: false
+
+i2c_baudrate: 400000                # may try 1000000 for faster VL53L5CX firmware upload
+i2c_expected_addresses: ["0x70"]
+i2c_require_devices: false          # warn (not fail) if the sensor harness is unplugged
+
+fc_device_symlink: /dev/fc
+fc_usb_vendor_id: "1209"            # ArduPilot default - VERIFY with lsusb on target
+fc_usb_product_id: "5740"           # VERIFY
+fc_baud: 115200                     # nominal for USB CDC
+fc_require: false                   # warn (not fail) if /dev/fc is absent
+
+ground_mode_gpio: 26
+
+# ---- Wi-Fi flight guard (§8) ----
+# Quoted: an unquoted `off` is a boolean in YAML 1.1.
+wifi_guard_mode: "off"              # off | monitor | enforce - default off for local development
+wifi_guard_disarm_delay_s: 10       # disarmed this long -> Wi-Fi back on (enforce mode)
+
+# ---- MAVLink router endpoints (local UDP) ----
+mavlink_router_endpoints:
+  - { name: swarm, port: 14551 }
+  - { name: guard, port: 14552 }
+  - { name: tools, port: 14553 }    # for ad-hoc SSH test scripts / mavproxy
+
+# ---- Services (data-driven; see §7) ----
+services_autostart: true            # set false on a bench drone to keep services stopped for manual testing
+restart_on_deploy: true             # restart swarm.target after app_deploy changed files
+swarm_services:
+  - name: swarm-comm                # owns /dev/serial0 (ESP32 gateway client)
+    description: ESP32 mesh gateway client
+    exec: "{{ swarm_venv }}/bin/python -m swarm.comm"
+    devices: [esp32_uart]           # used by esp32ctl to stop/start around flashing
+    enabled: true
+  - name: swarm-tof                 # owns /dev/i2c-1 (ToF array)
+    description: ToF sensor array client
+    exec: "{{ swarm_venv }}/bin/python -m swarm.tof"
+    devices: [i2c1]
+    enabled: true
+  - name: swarm-fc                  # talks to FC through mavlink-router UDP 14551
+    description: Flight controller client
+    exec: "{{ swarm_venv }}/bin/python -m swarm.fc"
+    after: [mavlink-router]
+    enabled: true
+  - name: swarm-logic
+    description: Swarm behaviour
+    exec: "{{ swarm_venv }}/bin/python -m swarm.logic"
+    after: [swarm-comm, swarm-tof, swarm-fc]
+    enabled: false                  # off until logic exists

@@ -1,0 +1,40 @@
+---
+- name: Stat the boot files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ boot_config_config_txt }}"
+    - "{{ boot_config_cmdline_txt }}"
+  register: boot_config_stat
+  check_mode: false
+
+- name: Assert config.txt and cmdline.txt exist
+  ansible.builtin.assert:
+    that: item.stat.exists
+    fail_msg: "{{ item.item }} not found - is this Raspberry Pi OS (boot files under {{ boot_config_dir }})?"
+    quiet: true
+  loop: "{{ boot_config_stat.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Create the boot backup directory
+  ansible.builtin.file:
+    path: "{{ boot_config_backup_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# force: false -> the first (pristine) copy is never overwritten
+- name: Back up the pristine boot files once
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ boot_config_backup_dir }}/{{ item | basename }}"
+    remote_src: true
+    force: false
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - "{{ boot_config_config_txt }}"
+    - "{{ boot_config_cmdline_txt }}"

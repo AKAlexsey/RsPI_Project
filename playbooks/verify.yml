@@ -1,0 +1,23 @@
+---
+# Health checks only (read-only). M1: common + boot_config; the summary table and the
+# `verify` role replace the debug output in M8.
+- name: Verify swarm drone
+  hosts: drones
+  become: true
+  tasks:
+    - name: Run the common checks
+      ansible.builtin.include_role:
+        name: common
+        tasks_from: verify
+
+    - name: Run the boot_config checks
+      ansible.builtin.include_role:
+        name: boot_config
+        tasks_from: verify
+
+    - name: Print verification results
+      ansible.builtin.debug:
+        msg: "[{{ item.status }}] {{ item.role }}: {{ item.check }} - {{ item.detail }}"
+      loop: "{{ verify_results | default([]) }}"
+      loop_control:
+        label: "{{ item.role }}: {{ item.check }}"

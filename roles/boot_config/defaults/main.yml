@@ -1,0 +1,21 @@
+---
+boot_config_dir: /boot/firmware
+boot_config_config_txt: "{{ boot_config_dir }}/config.txt"
+boot_config_cmdline_txt: "{{ boot_config_dir }}/cmdline.txt"
+
+# One-time copies of the pristine boot files (recovery path)
+boot_config_backup_dir: "{{ swarm_state }}/boot-backup"
+
+# Reboot handling: when false, the play only prints a "reboot pending" warning
+boot_config_reboot_allowed: true
+boot_config_reboot_timeout: 600
+boot_config_post_reboot_delay: 10
+
+# Inputs of tasks/block.yml (include_role ... tasks_from: block)
+boot_config_block_name: ""
+boot_config_block_lines: []
+boot_config_block_state: present
+
+# Inputs of tasks/cmdline.yml (include_role ... tasks_from: cmdline)
+# List of regexes, each matching one whole cmdline token, e.g. 'console=(serial0|ttyAMA0),[0-9]+'
+boot_config_cmdline_remove: []

@@ -1,0 +1,96 @@
+---
+- name: Look up the swarm user
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ swarm_user }}"
+    fail_key: false
+  check_mode: false
+
+- name: Check config.txt presence
+  ansible.builtin.stat:
+    path: "{{ common_config_txt }}"
+  register: common_config_txt_stat
+  check_mode: false
+
+- name: Assert the target is a supported Raspberry Pi OS install
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['architecture'] == common_required_architecture
+      - ansible_facts['os_family'] == 'Debian'
+      - ansible_facts['distribution_major_version'] | int in common_supported_debian_majors
+      - common_config_txt_stat.stat.exists
+      - ansible_facts['getent_passwd'].get(swarm_user) is not none
+      - drone_id is defined
+      - drone_id | length > 0
+    fail_msg: >-
+      Unsupported target or missing prerequisite on {{ inventory_hostname }}:
+      need {{ common_required_architecture }}, Debian {{ common_supported_debian_majors }}, {{ common_config_txt }},
+      user '{{ swarm_user }}' and drone_id (found arch={{ ansible_facts['architecture'] }},
+      distribution={{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_major_version'] }})
+    quiet: true
+
+- name: Install base packages
+  ansible.builtin.apt:
+    name: "{{ common_packages + common_packages_extra }}"
+    state: present
+    update_cache: true
+    cache_valid_time: "{{ common_apt_cache_valid_time }}"
+
+- name: Read all groups
+  ansible.builtin.getent:
+    database: group
+  check_mode: false
+
+- name: Assert the groups of the swarm user already exist
+  ansible.builtin.assert:
+    that: common_user_groups | difference(ansible_facts['getent_group'].keys() | list) | length == 0
+    fail_msg: >-
+      Missing groups on {{ inventory_hostname }}:
+      {{ common_user_groups | difference(ansible_facts['getent_group'].keys() | list) }} (not created automatically)
+    quiet: true
+
+- name: Add the swarm user to the device groups
+  ansible.builtin.user:
+    name: "{{ swarm_user }}"
+    groups: "{{ common_user_groups }}"
+    append: true
+
+- name: Create the swarm directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ common_owner }}"
+    group: "{{ common_group }}"
+    mode: "0755"
+  loop: "{{ common_directories }}"
+
+- name: Render the drone identity files
+  ansible.builtin.import_tasks: identity.yml
+
+- name: Create the journald drop-in directory
+  ansible.builtin.file:
+    path: "{{ common_journald_dropin_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Configure persistent journald storage
+  ansible.builtin.template:
+    src: journald-swarm.conf.j2
+    dest: "{{ common_journald_dropin }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart journald
+
+- name: Ensure the persistent journal directory exists
+  ansible.builtin.file:
+    path: "{{ common_journald_persistent_dir }}"
+    state: directory
+    owner: root
+    group: "{{ common_journald_group }}"
+    mode: "2755"
+  notify: Restart journald
+
+# helpers: M3

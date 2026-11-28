@@ -1,0 +1,55 @@
+---
+# Read-only checks. Records results in verify_results (convention C4); never fails.
+- name: Stat boot files and backups
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ boot_config_config_txt }}"
+    - "{{ boot_config_cmdline_txt }}"
+    - "{{ boot_config_backup_dir }}/config.txt"
+    - "{{ boot_config_backup_dir }}/cmdline.txt"
+  register: boot_config_verify_stat
+  check_mode: false
+  changed_when: false
+
+- name: Read cmdline.txt for verification
+  ansible.builtin.slurp:
+    src: "{{ boot_config_cmdline_txt }}"
+  register: boot_config_verify_cmdline
+  check_mode: false
+  failed_when: false
+
+- name: Record boot file presence checks
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'boot_config',
+        'check': item.item | basename + (' present' if 'backup' not in item.item else ' backup present'),
+        'status': 'PASS' if item.stat.exists else 'FAIL',
+        'detail': item.item
+      }] }}
+  loop: "{{ boot_config_verify_stat.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Record cmdline.txt single-line check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'boot_config',
+        'check': 'cmdline.txt is a single line',
+        'status': 'PASS' if (boot_config_verify_cmdline.content is defined and
+                             (boot_config_verify_cmdline.content | b64decode | trim).split('\n') | length == 1 and
+                             (boot_config_verify_cmdline.content | b64decode | trim) | length > 0) else 'FAIL',
+        'detail': boot_config_verify_cmdline.content | default('') | b64decode | trim
+      }] }}
+
+- name: Record reboot-pending check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'boot_config',
+        'check': 'no reboot pending',
+        'status': 'WARN' if (swarm_reboot_required | default(false) | bool) else 'PASS',
+        'detail': 'swarm_reboot_required=' + (swarm_reboot_required | default(false) | string)
+      }] }}

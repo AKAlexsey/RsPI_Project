@@ -133,7 +133,7 @@ drone_id: DRONE_1
 
 ### 3.3 `inventory/group_vars/drones.yml` (shape — names are binding, values are defaults)
 ```yaml
-swarm_user: alexsey                 # user created by Pi Imager
+swarm_user: akalexsey               # user created by Pi Imager; Ansible logs in as this user (ansible_user)
 swarm_root: /opt/swarm
 swarm_venv: /opt/swarm/venv
 swarm_app_dir: /opt/swarm/app
@@ -160,7 +160,7 @@ esp32_flash_baud: 460800
 esp32_gpio_chip: gpiochip0          # verify on target (Zero 2W: gpiochip0)
 esp32_en_gpio: 23
 esp32_boot_gpio: 24
-esp32_firmware_local: "{{ playbook_dir }}/../firmware/esp32/firmware-merged.bin"
+esp32_firmware_local: "{{ inventory_dir }}/../firmware/esp32/firmware-merged.bin"   # inventory_dir, not playbook_dir: site.yml is at repo root, other playbooks in playbooks/
 esp32_force_flash: false
 
 i2c_baudrate: 400000                # may try 1000000 for faster VL53L5CX firmware upload
@@ -255,6 +255,9 @@ Every role:
   # ToF driver: wrapper around ST's ULD C driver (e.g. Pimoroni vl53l5cx library) — agent must verify the
   # correct package name/build on aarch64 Debian 12/13; do NOT implement the 84 KB firmware upload in pure Python.
   ```
+- `gpiod>=2.0` must not depend on the distro libgpiod: Bookworm ships libgpiod **1.6** (Trixie 2.2). The PyPI `gpiod`
+  2.x package builds its bundled libgpiod v2 sources (or ships an aarch64 wheel), so install it in the venv and do
+  **not** set `LINK_SYSTEM_LIBGPIOD`. The apt `gpiod` CLI tools differ between v1 and v2 syntax — never script against them.
 - Do not use `--break-system-packages`; never pip-install into system Python.
 - Re-run pip only when `requirements.txt` checksum changes (store hash in `{{ swarm_state }}`).
 - Verify: `{{ swarm_venv }}/bin/python -c "import serial, pymavlink, smbus2, gpiod, esptool"`.

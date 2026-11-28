@@ -6,3 +6,9 @@ __pycache__/
 scripts/__pycache__/
 *.pyc
 .opencode/
+# swarm-pi
+.venv/
+.ansible/
+inventory/collected/*
+!inventory/collected/.gitkeep
+firmware/esp32/*.bin

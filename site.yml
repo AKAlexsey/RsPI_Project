@@ -1,0 +1,80 @@
+---
+# Order follows spec §6. Every role after `common` / `boot_config` is gated by features.<name>.
+- name: Provision swarm drone
+  hosts: drones
+  become: true
+  tasks:
+    - name: Apply role common
+      ansible.builtin.import_role:
+        name: common
+      tags: [common]
+
+    # `always` keeps the `reboot required` handlers defined in every tag-limited run.
+    - name: Apply role boot_config
+      ansible.builtin.import_role:
+        name: boot_config
+      tags: [boot_config, always]
+
+    # Boot-touching roles (M2+): when a feature flag is false its config.txt block is removed with a second call:
+    #   - name: Remove the <role> boot block when the feature is off
+    #     ansible.builtin.include_role:
+    #       name: boot_config
+    #       tasks_from: block
+    #     vars:
+    #       boot_config_block_name: <role>
+    #       boot_config_block_state: absent
+    #     when: not (features.<role> | default(false))
+    #     tags: [<role>]
+
+    # - name: Apply role uart_esp32            # M2
+    #   ansible.builtin.import_role: { name: uart_esp32 }
+    #   when: features.uart_esp32 | default(false)
+    #   tags: [uart_esp32]
+    # - name: Apply role i2c                   # M2
+    #   ansible.builtin.import_role: { name: i2c }
+    #   when: features.i2c | default(false)
+    #   tags: [i2c]
+    # - name: Apply role fc_usb                # M5
+    #   ansible.builtin.import_role: { name: fc_usb }
+    #   when: features.fc_usb | default(false)
+    #   tags: [fc_usb]
+    # - name: Apply role servo_bench_pwm       # optional
+    #   ansible.builtin.import_role: { name: servo_bench_pwm }
+    #   when: features.servo_bench_pwm | default(false)
+    #   tags: [servo_bench_pwm]
+
+    - name: Flush handlers so a pending reboot happens before the roles that need the new boot config
+      ansible.builtin.meta: flush_handlers
+      tags: [always]
+
+    # - name: Apply role python_env            # M3
+    #   ansible.builtin.import_role: { name: python_env }
+    #   when: features.python_env | default(false)
+    #   tags: [python_env]
+    # - name: Apply role mavlink_router        # M5
+    #   ansible.builtin.import_role: { name: mavlink_router }
+    #   when: features.mavlink_router | default(false)
+    #   tags: [mavlink_router]
+    # - name: Apply role app_deploy            # M3
+    #   ansible.builtin.import_role: { name: app_deploy }
+    #   when: features.app_deploy | default(false)
+    #   tags: [app_deploy]
+    # - name: Apply role esp32                 # M4
+    #   ansible.builtin.import_role: { name: esp32 }
+    #   when: features.esp32 | default(false)
+    #   tags: [esp32]
+    # - name: Apply role services              # M6
+    #   ansible.builtin.import_role: { name: services }
+    #   when: features.services | default(false)
+    #   tags: [services]
+    # - name: Apply role wifi_guard            # M7
+    #   ansible.builtin.import_role: { name: wifi_guard }
+    #   when: features.wifi_guard | default(false)
+    #   tags: [wifi_guard]
+
+    # - name: Flush handlers before verify     # M8
+    #   ansible.builtin.meta: flush_handlers
+    #   tags: [always]
+    # - name: Apply role verify                # M8
+    #   ansible.builtin.import_role: { name: verify }
+    #   tags: [verify]

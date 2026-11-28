@@ -1,0 +1,25 @@
+---
+# Entry point for other roles:
+#   ansible.builtin.include_role:
+#     name: boot_config
+#     tasks_from: block
+#   vars:
+#     boot_config_block_name: <role>
+#     boot_config_block_lines: [...]
+#     boot_config_block_state: present|absent
+- name: Validate boot block parameters
+  ansible.builtin.assert:
+    that:
+      - boot_config_block_name | length > 0
+      - boot_config_block_state in ['present', 'absent']
+      - boot_config_block_state == 'absent' or boot_config_block_lines | length > 0
+    fail_msg: "boot_config block needs a name, state present|absent and, for present, a non-empty line list"
+    quiet: true
+
+- name: Manage the config.txt block of this role
+  ansible.builtin.blockinfile:
+    path: "{{ boot_config_config_txt }}"
+    marker: "# {mark} ANSIBLE MANAGED: {{ boot_config_block_name }}"
+    block: "{{ boot_config_block_lines | join('\n') }}"
+    state: "{{ boot_config_block_state }}"
+  notify: reboot required

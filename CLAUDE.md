@@ -17,7 +17,7 @@ Default workflow per milestone (spec §12):
 4. fixes → milestone done → next milestone.
 
 ## Environment
-- Test drone: `drone1` (`drone1.local`), reachable via SSH key from this machine.
+- Test drone: `drone1` (`drone1.local`), SSH as `akalexsey@drone1.local` (key auth). Ansible uses `ansible_user: "{{ swarm_user }}"` = `akalexsey`; manual commands: `ssh akalexsey@drone1.local …`.
 - Entry points: `make deps | ping | setup | deploy | flash | services | verify | check | lint` with optional `HOST=droneN`.
 - Target OS: Raspberry Pi OS Lite 64-bit (Debian 12 or 13); boot files under `/boot/firmware/`.
 

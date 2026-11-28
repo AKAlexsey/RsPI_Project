@@ -1,0 +1,73 @@
+---
+# Read-only checks. Records results in verify_results (convention C4); never fails.
+- name: Stat the paths owned by common
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: "{{ common_directories + [common_drone_env_path, common_drone_yaml_path, common_journald_dropin, common_journald_persistent_dir] }}"
+  register: common_verify_stat
+  check_mode: false
+
+- name: Read drone.env
+  ansible.builtin.slurp:
+    src: "{{ common_drone_env_path }}"
+  register: common_verify_env
+  check_mode: false
+  failed_when: false
+
+- name: Read the groups of the swarm user
+  ansible.builtin.command: id -nG {{ swarm_user }}
+  register: common_verify_groups
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Gather package facts
+  ansible.builtin.package_facts:
+    manager: apt
+  check_mode: false
+
+- name: Record path checks
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'common',
+        'check': item.item + ' present',
+        'status': 'PASS' if item.stat.exists else 'FAIL',
+        'detail': ('owner=' + item.stat.pw_name + ' mode=' + item.stat.mode) if item.stat.exists else 'missing'
+      }] }}
+  loop: "{{ common_verify_stat.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Record drone.env content check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'common',
+        'check': 'drone.env has DRONE_ID=' + drone_id,
+        'status': 'PASS' if (common_verify_env.content is defined and
+                             ('DRONE_ID=' + drone_id) in (common_verify_env.content | b64decode).splitlines()) else 'FAIL',
+        'detail': (common_verify_env.content | default('') | b64decode).replace('\n', ' ')
+      }] }}
+
+- name: Record group membership check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'common',
+        'check': swarm_user + ' in ' + common_user_groups | join(','),
+        'status': 'PASS' if (common_verify_groups.rc == 0 and
+                             common_user_groups | difference(common_verify_groups.stdout.split()) | length == 0) else 'FAIL',
+        'detail': common_verify_groups.stdout | default('')
+      }] }}
+
+- name: Record base package check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'common',
+        'check': 'base packages installed',
+        'status': 'PASS' if (common_packages + common_packages_extra) | difference(ansible_facts['packages'].keys() | list) | length == 0
+                  else 'FAIL',
+        'detail': 'missing: ' + ((common_packages + common_packages_extra) | difference(ansible_facts['packages'].keys() | list) | join(' '))
+      }] }}

@@ -1,0 +1,31 @@
+---
+# Single writer of /etc/swarm/drone.env and drone.yaml. Re-included by the esp32 role (M4):
+#   ansible.builtin.include_role: { name: common, tasks_from: identity }
+- name: Check for a collected-facts file on the control node
+  ansible.builtin.stat:
+    path: "{{ common_collected_dir }}/{{ inventory_hostname }}.yml"
+  delegate_to: localhost
+  become: false
+  register: common_collected_stat
+  check_mode: false
+
+- name: Load collected facts such as esp32_mac
+  ansible.builtin.include_vars:
+    file: "{{ common_collected_dir }}/{{ inventory_hostname }}.yml"
+  when: common_collected_stat.stat.exists
+
+- name: Render drone.env
+  ansible.builtin.template:
+    src: drone.env.j2
+    dest: "{{ common_drone_env_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Render drone.yaml
+  ansible.builtin.template:
+    src: drone.yaml.j2
+    dest: "{{ common_drone_yaml_path }}"
+    owner: root
+    group: root
+    mode: "0644"

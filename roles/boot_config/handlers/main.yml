@@ -1,0 +1,29 @@
+---
+# Handlers are triggered through the lowercase topic `reboot required` (spec §4.2, `notify: reboot required`);
+# the handler names themselves are capitalised to satisfy ansible-lint.
+- name: Mark reboot as required
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    swarm_reboot_required: true
+  listen: reboot required
+
+- name: Reboot the drone to apply boot configuration
+  ansible.builtin.reboot:
+    reboot_timeout: "{{ boot_config_reboot_timeout }}"
+    post_reboot_delay: "{{ boot_config_post_reboot_delay }}"
+    msg: "Reboot initiated by Ansible (swarm-pi boot_config)"
+  when: boot_config_reboot_allowed | bool
+  listen: reboot required
+
+- name: Clear the reboot required flag after reboot
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    swarm_reboot_required: false
+  when:
+    - boot_config_reboot_allowed | bool
+    - not ansible_check_mode
+  listen: reboot required
+
+- name: Warn that a reboot is pending
+  ansible.builtin.debug:
+    msg: "REBOOT PENDING on {{ inventory_hostname }}: boot files changed, boot_config_reboot_allowed is false - reboot manually."
+  when: not (boot_config_reboot_allowed | bool)
+  listen: reboot required
