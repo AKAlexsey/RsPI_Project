@@ -1,0 +1,29 @@
+{
+  "agent": "architect",
+  "permissions": {
+    "allow": [
+      "Bash(make:*)",
+      "Bash(ansible:*)",
+      "Bash(ansible-playbook:*)",
+      "Bash(ansible-lint:*)",
+      "Bash(ansible-inventory:*)",
+      "Bash(ansible-galaxy:*)",
+      "Bash(yamllint:*)",
+      "Bash(ssh drone1.local:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)"
+    ],
+    "ask": [
+      "Bash(git push:*)",
+      "Bash(ssh:*)"
+    ],
+    "deny": [
+      "Bash(rm -rf /*)",
+      "Read(./.env)",
+      "Read(./**/*.key)"
+    ]
+  }
+}
