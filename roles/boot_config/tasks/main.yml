@@ -25,7 +25,14 @@
     group: root
     mode: "0755"
 
-# force: false -> the first (pristine) copy is never overwritten
+- name: Check that the boot backup directory exists
+  ansible.builtin.stat:
+    path: "{{ boot_config_backup_dir }}"
+  register: boot_config_backup_dir_stat
+  check_mode: false
+
+# force: false -> the first (pristine) copy is never overwritten.
+# In --check mode on a fresh drone the directory above is not created yet, so the copy is skipped.
 - name: Back up the pristine boot files once
   ansible.builtin.copy:
     src: "{{ item }}"
@@ -38,3 +45,4 @@
   loop:
     - "{{ boot_config_config_txt }}"
     - "{{ boot_config_cmdline_txt }}"
+  when: boot_config_backup_dir_stat.stat.exists
