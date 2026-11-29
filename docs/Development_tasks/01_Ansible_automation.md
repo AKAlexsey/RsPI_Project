@@ -384,7 +384,7 @@ Wiring adds Pi GPIO24 → 1 kΩ → ESP32 IO0.
 - If the sync changed files and `restart_on_deploy: true` (default true), restart `swarm.target`.
 - Must be runnable alone and fast: `make deploy HOST=drone1` (< 15 s for a typical change).
 - Scripts in `app/scripts/` are runnable over SSH with `swarm-run <script> [args]` (§9). Ship at least:
-  `esp32_echo_test.py`, `esp32_monitor.py` (prints JSON events from the ESP32), `i2c_scan.py`, `tof_read.py` (one sensor / all channels, status 13 = valid, 5 = crosstalk), `fc_heartbeat.py` (via UDP 14553), `gripper_test.py` (MAV_CMD_DO_GRIPPER open/close via FC).
+  `esp32_echo_test.py`, `esp32_monitor.py` (prints JSON events from the ESP32), `i2c_scan.py`, `tof_read.py` (one sensor / all channels; ST UM2884 target_status: 5 = valid, 6/9 = valid with lower confidence, 13 = inconsistent (e.g. crosstalk/reflection), 255 = no target), `fc_heartbeat.py` (via UDP 14553), `gripper_test.py` (MAV_CMD_DO_GRIPPER open/close via FC).
 - Scripts must refuse to start (clear message) if the device they need is owned by a running service, e.g. "swarm-comm owns /dev/serial0 — run `swarm-stop` first".
 
 ### 4.10 `services` (requirement: "run on startup and restart on failure")
@@ -459,7 +459,7 @@ swarm_services:
     after: [swarm-comm, swarm-tof, swarm-fc]
     enabled: false                           # off until logic exists
 ```
-(Module names are placeholders; the Python package may start as stubs that log a heartbeat once per second.)
+(Module names are placeholders; the Python package may start as stubs that log a heartbeat every 10 s (keeps journald volume and SD wear low).)
 
 ### 7.3 Unit template requirements
 ```ini
