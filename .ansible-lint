@@ -12,3 +12,4 @@ exclude_paths:
   - docs/
   - inventory/collected/
   - firmware/
+  - '**/vault.yml'     # encrypted; make vault-check verifies it

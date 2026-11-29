@@ -26,3 +26,4 @@ ignore: |
   .claude/
   .agents/
   test_scripts/
+  vault.yml

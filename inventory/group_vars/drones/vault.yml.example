@@ -1,0 +1,9 @@
+---
+# Template for inventory/group_vars/drones/vault.yml (encrypted with ansible-vault).
+# Do not edit the real vault by hand: run `make vault-init` (first time) or `make vault-edit`.
+# The real vault.yml must always be encrypted; `make lint` fails if it is plaintext.
+# Ansible ignores this file (the .example extension is not a vars-file extension).
+
+# sudo password of swarm_user on the drones (same on all drones).
+# Unused when the drone has passwordless sudo (/etc/sudoers.d/010_<user>-nopasswd).
+vault_swarm_become_password: change-me
