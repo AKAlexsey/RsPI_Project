@@ -59,18 +59,20 @@
       ansible.builtin.meta: flush_handlers
       tags: [always]
 
-    # - name: Apply role python_env            # M3
-    #   ansible.builtin.import_role: { name: python_env }
-    #   when: features.python_env | default(false)
-    #   tags: [python_env]
+    - name: Apply role python_env
+      ansible.builtin.import_role:
+        name: python_env
+      when: features.python_env | default(false)
+      tags: [python_env]
     # - name: Apply role mavlink_router        # M5
     #   ansible.builtin.import_role: { name: mavlink_router }
     #   when: features.mavlink_router | default(false)
     #   tags: [mavlink_router]
-    # - name: Apply role app_deploy            # M3
-    #   ansible.builtin.import_role: { name: app_deploy }
-    #   when: features.app_deploy | default(false)
-    #   tags: [app_deploy]
+    - name: Apply role app_deploy
+      ansible.builtin.import_role:
+        name: app_deploy
+      when: features.app_deploy | default(false)
+      tags: [app_deploy]
     # - name: Apply role esp32                 # M4
     #   ansible.builtin.import_role: { name: esp32 }
     #   when: features.esp32 | default(false)

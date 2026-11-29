@@ -12,7 +12,7 @@ VAULT_FILES      = $(wildcard inventory/group_vars/*/vault.yml inventory/host_va
 VAULT           := $(if $(wildcard $(VAULT_PASS_FILE)),--vault-password-file $(VAULT_PASS_FILE),$(if $(VAULT_FILES),--ask-vault-pass,))
 
 .DEFAULT_GOAL := help
-.PHONY: help deps ping setup deploy flash services verify check lint vault-check vault-init vault-edit
+.PHONY: help deps ping setup deploy flash services verify check lint test vault-check vault-init vault-edit
 
 # $(call need,<playbook>,<milestone>) - fail with a clear message for playbooks not written yet
 define need
@@ -20,7 +20,7 @@ define need
 endef
 
 help:
-	@echo "Targets: deps ping setup deploy flash services verify check lint vault-init vault-edit"
+	@echo "Targets: deps ping setup deploy flash services verify check lint test vault-init vault-edit"
 	@echo "Options: HOST=droneN  FORCE=1 (flash)  WIFI_GUARD=off|monitor|enforce (services)"
 	@echo "         VAULT_PASS_FILE=path (default ~/.config/swarm-pi/vault-pass)"
 
@@ -36,7 +36,6 @@ setup:
 	$(PLAY) site.yml $(LIMIT) $(EXTRA) $(VAULT)
 
 deploy:
-	$(call need,playbooks/deploy.yml,M3)
 	$(PLAY) playbooks/deploy.yml $(LIMIT) $(EXTRA) $(VAULT)
 
 flash:
@@ -56,6 +55,10 @@ check:
 lint: vault-check
 	$(VENV)/yamllint .
 	$(VENV)/ansible-lint
+
+# Unit tests of the Pi app (app/swarm), run on the laptop. Needs pytest + pyzmq in .venv (make deps).
+test:
+	$(VENV)/python -m pytest
 
 # Fail when any vault.yml is not encrypted (a plaintext secret must never be committed).
 vault-check:
