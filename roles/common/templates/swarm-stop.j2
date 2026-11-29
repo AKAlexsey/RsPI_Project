@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+# swarm-stop: stop {{ common_swarm_target }} (every swarm service) so manual tests can use the serial/I2C devices.
+set -euo pipefail
+
+TARGET="{{ common_swarm_target }}"
+
+if ! systemctl cat "${TARGET}" >/dev/null 2>&1; then
+    echo "swarm-stop: ${TARGET} is not installed on this drone (the services role is not applied yet): nothing to stop."
+    exit 0
+fi
+if [ "$(id -u)" -ne 0 ]; then
+    exec sudo systemctl stop "${TARGET}"
+fi
+systemctl stop "${TARGET}"
+echo "stopped ${TARGET}"

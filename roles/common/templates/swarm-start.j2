@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+# swarm-start: start {{ common_swarm_target }} (every swarm service).
+set -euo pipefail
+
+TARGET="{{ common_swarm_target }}"
+
+if ! systemctl cat "${TARGET}" >/dev/null 2>&1; then
+    echo "swarm-start: ${TARGET} is not installed on this drone (the services role is not applied yet): nothing to start." >&2
+    exit 1
+fi
+if [ "$(id -u)" -ne 0 ]; then
+    exec sudo systemctl start "${TARGET}"
+fi
+systemctl start "${TARGET}"
+echo "started ${TARGET}"

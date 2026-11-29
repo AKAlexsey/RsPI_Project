@@ -62,3 +62,25 @@ common_nm_conf_dir: /etc/NetworkManager/conf.d
 common_wifi_powersave_conf: "{{ common_nm_conf_dir }}/50-swarm-wifi-powersave.conf"
 common_wifi_powersave_value: 2      # NetworkManager: 2 = disable, 3 = enable
 common_iw_binary: /sbin/iw          # used by verify only (informational)
+
+# ---- Developer helpers installed to common_helpers_dir (spec 9). esp32ctl (M4) and wifi-guard (M7) come with their roles ----
+common_helpers_dir: /usr/local/bin
+common_helpers:
+  - swarm-run
+  - swarm-stop
+  - swarm-start
+  - swarm-status
+  - swarm-logs
+common_swarm_target: swarm.target
+common_scripts_subdir: scripts
+common_logs_tail_lines: 50
+# journalctl -u patterns followed by `swarm-logs` without an argument
+common_log_units:
+  - swarm-*
+  - "{{ common_swarm_target }}"
+  - mavlink-router.service
+# Devices whose owner `swarm-status` shows (looked up with swarm.devices)
+common_status_devices:
+  - "{{ esp32_uart_device }}"
+  - "{{ fc_device_symlink }}"
+  - /dev/i2c-1

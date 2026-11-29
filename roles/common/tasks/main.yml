@@ -110,4 +110,12 @@
   when: not (common_wifi_powersave_disable | bool)
   notify: Reload NetworkManager configuration
 
-# helpers: M3
+- name: Install the developer helper commands
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ common_helpers_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+    validate: bash -n %s
+  loop: "{{ common_helpers }}"

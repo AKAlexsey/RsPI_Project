@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+# swarm-logs [service] [journalctl options]: follow the journal of all swarm units, or of one (`comm` = swarm-comm).
+set -euo pipefail
+
+if [ "$#" -ge 1 ] && [ "${1#-}" = "$1" ]; then
+    unit="$1"
+    shift
+    case "${unit}" in
+        swarm* | mavlink-router*) ;;
+        *) unit="swarm-${unit}" ;;
+    esac
+    exec journalctl -f -n {{ common_logs_tail_lines }} -u "${unit}" "$@"
+fi
+exec journalctl -f -n {{ common_logs_tail_lines }} {% for unit in common_log_units %}-u '{{ unit }}' {% endfor %} "$@"

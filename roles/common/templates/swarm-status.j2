@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+# swarm-status: one-screen status of this drone. Pieces that arrive in later milestones are shown as "not installed".
+set -uo pipefail
+
+SWARM_VENV="{{ swarm_venv }}"
+SWARM_APP_DIR="{{ swarm_app_dir }}"
+SWARM_ENV_FILE="{{ common_drone_env_path }}"
+SWARM_ETC="{{ swarm_etc }}"
+TARGET="{{ common_swarm_target }}"
+STATUS_DEVICES=({% for device in common_status_devices %}"{{ device }}" {% endfor %})
+
+[ -r "${SWARM_ENV_FILE}" ] && { set -a; . "${SWARM_ENV_FILE}"; set +a; }
+
+section() { printf '\n== %s ==\n' "$1"; }
+
+section "drone"
+echo "id:      ${DRONE_ID:-unknown}   host: $(hostname)   $(uptime -p)"
+echo "load:    $(cut -d' ' -f1-3 /proc/loadavg)   mem free: $(awk '/MemAvailable/ {printf "%d MiB", $2/1024}' /proc/meminfo)"
+echo "disk /:  $(df -h --output=used,size,pcent / | tail -n 1 | awk '{print $1" of "$2" ("$3")"}')"
+
+section "services (${TARGET})"
+if systemctl cat "${TARGET}" >/dev/null 2>&1; then
+    printf '%-24s %s\n' "${TARGET}" "$(systemctl is-active "${TARGET}" 2>&1)"
+else
+    echo "${TARGET}: not installed (services role, M6)"
+fi
+units="$(systemctl list-unit-files 'swarm-*.service' mavlink-router.service --no-legend --plain 2>/dev/null | awk '{print $1}')"
+if [ -z "${units}" ]; then
+    echo "no swarm-*.service or mavlink-router.service units installed yet"
+else
+    printf '%-26s %-10s %-10s %-9s %s\n' UNIT ACTIVE SUB RESTARTS PID
+    for unit in ${units}; do
+        active="$(systemctl show -p ActiveState --value "${unit}")"
+        sub="$(systemctl show -p SubState --value "${unit}")"
+        restarts="$(systemctl show -p NRestarts --value "${unit}")"
+        pid="$(systemctl show -p MainPID --value "${unit}")"
+        printf '%-26s %-10s %-10s %-9s %s\n' "${unit}" "${active}" "${sub}" "${restarts:--}" "${pid}"
+    done
+fi
+
+section "devices (who has them open)"
+if [ -x "${SWARM_VENV}/bin/python" ]; then py="${SWARM_VENV}/bin/python"; else py="$(command -v python3)"; fi
+if [ -d "${SWARM_APP_DIR}/swarm" ] && [ -n "${py}" ]; then
+    PYTHONPATH="${SWARM_APP_DIR}" "${py}" -m swarm.devices "${STATUS_DEVICES[@]}"
+else
+    echo "app not deployed yet (make deploy): cannot look up device owners"
+    for dev in "${STATUS_DEVICES[@]}"; do [ -e "${dev}" ] && echo "${dev}: present" || echo "${dev}: absent"; done
+fi
+
+section "wifi"
+found=0
+for rf in /sys/class/rfkill/rfkill*; do
+    [ -e "${rf}/type" ] || continue
+    [ "$(cat "${rf}/type")" = "wlan" ] || continue
+    found=1
+    soft="$(cat "${rf}/soft")"; hard="$(cat "${rf}/hard")"
+    state="on"; [ "${soft}" = "1" ] && state="BLOCKED (soft)"; [ "${hard}" = "1" ] && state="BLOCKED (hard)"
+    echo "rfkill $(cat "${rf}/name"): ${state}"
+done
+[ "${found}" = 0 ] && echo "no wlan rfkill device"
+if [ -r "${SWARM_ETC}/wifi_guard.mode" ]; then
+    echo "wifi-guard mode: $(cat "${SWARM_ETC}/wifi_guard.mode")"
+else
+    echo "wifi-guard: not installed (M7)"
+fi
+if command -v iw >/dev/null 2>&1; then iw dev wlan0 get power_save 2>/dev/null | sed 's/^/wlan0 /'; fi
+
+section "power / temperature"
+if command -v vcgencmd >/dev/null 2>&1; then
+    echo "temp:      $(vcgencmd measure_temp 2>/dev/null | cut -d= -f2)"
+    throttled="$(vcgencmd get_throttled 2>/dev/null | cut -d= -f2)"
+    if [ -n "${throttled}" ]; then
+        value=$((throttled))
+        flags=""
+        for bit in "0:under-voltage now" "1:arm freq capped now" "2:throttled now" "3:soft temp limit now" \
+                   "16:under-voltage occurred" "17:freq cap occurred" "18:throttling occurred" "19:soft temp limit occurred"; do
+            [ $(( (value >> ${bit%%:*}) & 1 )) -eq 1 ] && flags="${flags} [${bit#*:}]"
+        done
+        echo "throttled: ${throttled}${flags:- (none)}"
+    else
+        echo "throttled: unknown (vcgencmd get_throttled failed)"
+    fi
+elif [ -r /sys/class/thermal/thermal_zone0/temp ]; then
+    echo "temp:      $(awk '{printf "%.1f C", $1/1000}' /sys/class/thermal/thermal_zone0/temp)"
+fi

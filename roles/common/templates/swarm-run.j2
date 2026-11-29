@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+# swarm-run <script> [args...]: run app/scripts/<script> with the venv Python, drone.env loaded and `import swarm` working.
+set -euo pipefail
+
+SWARM_VENV="{{ swarm_venv }}"
+SWARM_APP_DIR="{{ swarm_app_dir }}"
+SWARM_ENV_FILE="{{ common_drone_env_path }}"
+SCRIPTS_DIR="${SWARM_APP_DIR}/{{ common_scripts_subdir }}"
+
+usage() {
+    echo "usage: swarm-run <script>[.py] [args...]   (scripts live in ${SCRIPTS_DIR})" >&2
+    if [ -d "${SCRIPTS_DIR}" ]; then
+        echo "available:" >&2
+        for f in "${SCRIPTS_DIR}"/*.py; do
+            [ -e "${f}" ] && echo "  $(basename "${f}")" >&2
+        done
+    else
+        echo "no scripts deployed yet: run 'make deploy' on the laptop" >&2
+    fi
+}
+
+if [ "$#" -lt 1 ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
+    usage
+    exit 2
+fi
+
+script="$1"
+shift
+case "${script}" in
+    */*) path="${script}" ;;
+    *.py) path="${SCRIPTS_DIR}/${script}" ;;
+    *) path="${SCRIPTS_DIR}/${script}.py" ;;
+esac
+if [ ! -f "${path}" ]; then
+    echo "swarm-run: ${path} not found" >&2
+    usage
+    exit 2
+fi
+if [ ! -x "${SWARM_VENV}/bin/python" ]; then
+    echo "swarm-run: ${SWARM_VENV} does not exist: run 'make setup' (python_env role)" >&2
+    exit 1
+fi
+
+if [ -r "${SWARM_ENV_FILE}" ]; then
+    set -a
+    # shellcheck disable=SC1090
+    . "${SWARM_ENV_FILE}"
+    set +a
+fi
+export SWARM_ENV_FILE
+export PYTHONPATH="${SWARM_APP_DIR}${PYTHONPATH:+:${PYTHONPATH}}"
+cd "${SWARM_APP_DIR}"
+exec "${SWARM_VENV}/bin/python" "${path}" "$@"

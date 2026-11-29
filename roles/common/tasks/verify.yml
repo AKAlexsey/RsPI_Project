@@ -7,6 +7,13 @@
   register: common_verify_stat
   check_mode: false
 
+- name: Stat the helper commands
+  ansible.builtin.stat:
+    path: "{{ common_helpers_dir }}/{{ item }}"
+  loop: "{{ common_helpers }}"
+  register: common_verify_helpers
+  check_mode: false
+
 - name: Read drone.env
   ansible.builtin.slurp:
     src: "{{ common_drone_env_path }}"
@@ -60,6 +67,19 @@
         'detail': ('owner=' + item.stat.pw_name + ' mode=' + item.stat.mode) if item.stat.exists else 'missing'
       }] }}
   loop: "{{ common_verify_stat.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Record the helper command checks
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'common',
+        'check': 'helper ' + item.item + ' installed and executable',
+        'status': 'PASS' if (item.stat.exists and item.stat.executable) else 'FAIL',
+        'detail': common_helpers_dir + '/' + item.item
+      }] }}
+  loop: "{{ common_verify_helpers.results }}"
   loop_control:
     label: "{{ item.item }}"
 
