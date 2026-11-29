@@ -1,0 +1,25 @@
+---
+# Runs as the connecting user (become: false): swarm_user owns /opt/swarm and the app dir, so rsync needs no sudo
+# and the files land owned by swarm_user. Only the restart handler escalates.
+- name: Create the app directory
+  ansible.builtin.file:
+    path: "{{ swarm_app_dir }}"
+    state: directory
+    mode: "0755"
+  become: false
+
+- name: Sync the app and scripts to the drone
+  ansible.posix.synchronize:
+    src: "{{ app_deploy_src }}"
+    dest: "{{ app_deploy_dest }}"
+    delete: true
+    recursive: true
+    archive: false
+    links: true
+    perms: true
+    times: true
+    owner: false
+    group: false
+    rsync_opts: "{{ app_deploy_excludes | map('regex_replace', '^', '--exclude=') | list + app_deploy_rsync_opts }}"
+  become: false
+  notify: Restart swarm target

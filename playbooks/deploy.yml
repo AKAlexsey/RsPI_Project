@@ -1,0 +1,11 @@
+---
+# Fast path: app + scripts only (spec 4.9). No fact gathering; the app_deploy role needs none.
+- name: Deploy the swarm app and test scripts
+  hosts: drones
+  gather_facts: false
+  tasks:
+    - name: Apply role app_deploy
+      ansible.builtin.import_role:
+        name: app_deploy
+      when: features.app_deploy | default(false)
+      tags: [app_deploy]

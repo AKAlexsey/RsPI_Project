@@ -1,0 +1,21 @@
+---
+# Two handlers on one topic run in order: first look for the unit, then restart it only if it exists
+# (swarm.target arrives with the services role in M6).
+- name: Look up the swarm target
+  ansible.builtin.command:
+    argv: [systemctl, cat, "{{ app_deploy_target }}"]
+  become: true
+  register: app_deploy_target_probe
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: restart_on_deploy | bool
+  listen: Restart swarm target
+
+- name: Restart the swarm target
+  ansible.builtin.systemd_service:
+    name: "{{ app_deploy_target }}"
+    state: restarted
+  become: true
+  when: restart_on_deploy | bool and app_deploy_target_probe.rc | default(1) == 0
+  listen: Restart swarm target

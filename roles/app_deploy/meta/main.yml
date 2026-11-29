@@ -1,0 +1,13 @@
+---
+galaxy_info:
+  author: swarm-pi
+  description: Push the swarm app and the device test scripts to the drone with rsync
+  license: proprietary
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Debian
+      versions:
+        - bookworm
+        - trixie
+  galaxy_tags: []
+dependencies: []

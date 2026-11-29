@@ -1,0 +1,41 @@
+---
+# swarm_app_dir and restart_on_deploy are shared variables from inventory/group_vars/drones/main.yml.
+
+# Control-node tree to push; the trailing slash makes rsync copy its CONTENTS into swarm_app_dir.
+# inventory_dir (not playbook_dir) so the path resolves the same from site.yml and playbooks/*.yml
+app_deploy_src: "{{ inventory_dir }}/../app/"
+app_deploy_dest: "{{ swarm_app_dir }}/"
+
+# rsync excludes: caches and local virtualenvs never go to the drone. Excluded paths on the drone are also
+# protected from `delete`, so the __pycache__ dirs created by running scripts there survive a deploy.
+app_deploy_excludes:
+  - __pycache__/
+  - "*.pyc"
+  - .venv/
+  - .pytest_cache/
+# D0755: directories always 0755 on the drone, whatever the control-node umask (775 vs 755). Without it rsync
+# (perms: true) resets the directory mode to the source mode after the `file` task set 0755 -> changed on every run.
+# Files keep their source mode (scripts stay executable).
+app_deploy_rsync_opts:
+  - --chmod=D0755
+
+# `swarm.target` is rendered by the services role (M6). It is restarted after a deploy only if it exists.
+app_deploy_target: swarm.target
+
+# ---- verify ----
+# Paths (relative to swarm_app_dir) that must exist after a deploy
+app_deploy_expected_files:
+  - requirements.txt
+  - swarm/__init__.py
+  - swarm/bus.py
+  - swarm/devices.py
+  - swarm/comm.py
+  - swarm/tof.py
+  - swarm/fc.py
+  - swarm/logic.py
+  - scripts/esp32_echo_test.py
+  - scripts/esp32_monitor.py
+  - scripts/i2c_scan.py
+  - scripts/tof_read.py
+  - scripts/fc_heartbeat.py
+  - scripts/gripper_test.py
