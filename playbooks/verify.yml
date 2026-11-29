@@ -1,5 +1,5 @@
 ---
-# Health checks only (read-only). M1: common + boot_config; the summary table and the
+# Health checks only (read-only). M2: common + boot_config + uart_esp32 + i2c; the summary table and the
 # `verify` role replace the debug output in M8.
 - name: Verify swarm drone
   hosts: drones
@@ -14,6 +14,18 @@
       ansible.builtin.include_role:
         name: boot_config
         tasks_from: verify
+
+    - name: Run the uart_esp32 checks
+      ansible.builtin.include_role:
+        name: uart_esp32
+        tasks_from: verify
+      when: features.uart_esp32 | default(false)
+
+    - name: Run the i2c checks
+      ansible.builtin.include_role:
+        name: i2c
+        tasks_from: verify
+      when: features.i2c | default(false)
 
     - name: Print verification results
       ansible.builtin.debug:

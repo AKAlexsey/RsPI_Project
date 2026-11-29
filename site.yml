@@ -15,25 +15,37 @@
         name: boot_config
       tags: [boot_config, always]
 
-    # Boot-touching roles (M2+): when a feature flag is false its config.txt block is removed with a second call:
-    #   - name: Remove the <role> boot block when the feature is off
-    #     ansible.builtin.include_role:
-    #       name: boot_config
-    #       tasks_from: block
-    #     vars:
-    #       boot_config_block_name: <role>
-    #       boot_config_block_state: absent
-    #     when: not (features.<role> | default(false))
-    #     tags: [<role>]
+    # Boot-touching roles: when the feature flag is false, its config.txt block is removed (spec 4.2).
+    - name: Apply role uart_esp32
+      ansible.builtin.import_role:
+        name: uart_esp32
+      when: features.uart_esp32 | default(false)
+      tags: [uart_esp32]
+    - name: Remove the uart_esp32 boot block when the feature is off
+      ansible.builtin.include_role:
+        name: boot_config
+        tasks_from: block
+      vars:
+        boot_config_block_name: uart_esp32
+        boot_config_block_state: absent
+      when: not (features.uart_esp32 | default(false))
+      tags: [uart_esp32]
 
-    # - name: Apply role uart_esp32            # M2
-    #   ansible.builtin.import_role: { name: uart_esp32 }
-    #   when: features.uart_esp32 | default(false)
-    #   tags: [uart_esp32]
-    # - name: Apply role i2c                   # M2
-    #   ansible.builtin.import_role: { name: i2c }
-    #   when: features.i2c | default(false)
-    #   tags: [i2c]
+    - name: Apply role i2c
+      ansible.builtin.import_role:
+        name: i2c
+      when: features.i2c | default(false)
+      tags: [i2c]
+    - name: Remove the i2c boot block when the feature is off
+      ansible.builtin.include_role:
+        name: boot_config
+        tasks_from: block
+      vars:
+        boot_config_block_name: i2c
+        boot_config_block_state: absent
+      when: not (features.i2c | default(false))
+      tags: [i2c]
+
     # - name: Apply role fc_usb                # M5
     #   ansible.builtin.import_role: { name: fc_usb }
     #   when: features.fc_usb | default(false)
