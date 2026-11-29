@@ -1,0 +1,96 @@
+---
+# Read-only checks. Records results in verify_results (convention C4); never fails.
+- name: Stat the serial alias
+  ansible.builtin.stat:
+    path: "{{ uart_esp32_alias_device }}"
+    follow: false
+  register: uart_esp32_verify_alias
+  check_mode: false
+
+- name: Read the kernel command line
+  ansible.builtin.slurp:
+    src: "{{ uart_esp32_proc_cmdline }}"
+  register: uart_esp32_verify_cmdline
+  check_mode: false
+  failed_when: false
+
+- name: Check the getty units on the ESP32 link
+  ansible.builtin.command:
+    argv: "{{ ['systemctl', 'is-active'] + uart_esp32_masked_units }}"
+  register: uart_esp32_verify_getty
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Check that the swarm user can open the UART
+  ansible.builtin.command:
+    argv: [test, -r, "{{ uart_esp32_uart_device }}", -a, -w, "{{ uart_esp32_uart_device }}"]
+  become: true
+  become_user: "{{ swarm_user }}"
+  register: uart_esp32_verify_access
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Check the bluetooth service
+  ansible.builtin.command:
+    argv: "{{ ['systemctl', 'is-active'] + uart_esp32_disabled_units }}"
+  register: uart_esp32_verify_bluetooth
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Record the serial alias check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'uart_esp32',
+        'check': uart_esp32_alias_device + ' -> ' + uart_esp32_uart_device,
+        'status': 'PASS' if (uart_esp32_verify_alias.stat.islnk | default(false) and
+                             uart_esp32_verify_alias.stat.lnk_target | default('') | basename == uart_esp32_uart_device | basename)
+                  else 'FAIL',
+        'detail': (uart_esp32_verify_alias.stat.lnk_target | default('not a symlink')) if uart_esp32_verify_alias.stat.exists else 'missing'
+      }] }}
+
+- name: Record the kernel command line check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'uart_esp32',
+        'check': 'no serial console in /proc/cmdline',
+        'status': 'PASS' if (uart_esp32_verify_cmdline.content is defined and
+                             (uart_esp32_verify_cmdline.content | b64decode | trim).split() |
+                             select('match', '^(?:' ~ (uart_esp32_cmdline_remove | join('|')) ~ ')$') | list | length == 0)
+                  else 'FAIL',
+        'detail': uart_esp32_verify_cmdline.content | default('') | b64decode | trim
+      }] }}
+
+- name: Record the getty check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'uart_esp32',
+        'check': 'no serial-getty active on the ESP32 link',
+        'status': 'PASS' if 'active' not in uart_esp32_verify_getty.stdout_lines else 'FAIL',
+        'detail': (uart_esp32_masked_units | zip(uart_esp32_verify_getty.stdout_lines) | map('join', '=') | list) | join(' ')
+      }] }}
+
+- name: Record the UART access check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'uart_esp32',
+        'check': swarm_user + ' can read/write ' + uart_esp32_uart_device,
+        'status': 'PASS' if uart_esp32_verify_access.rc == 0 else 'FAIL',
+        'detail': 'test -r -a -w rc=' + uart_esp32_verify_access.rc | string
+      }] }}
+
+- name: Record the bluetooth check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'uart_esp32',
+        'check': 'bluetooth units inactive',
+        'status': 'WARN' if 'active' in uart_esp32_verify_bluetooth.stdout_lines else 'PASS',
+        'detail': (uart_esp32_disabled_units | zip(uart_esp32_verify_bluetooth.stdout_lines) | map('join', '=') | list) | join(' ')
+      }] }}

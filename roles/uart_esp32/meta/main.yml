@@ -1,0 +1,13 @@
+---
+galaxy_info:
+  author: swarm-pi
+  description: Dedicate the PL011 UART on GPIO14/15 to the ESP32 link - disable-bt, no serial console, no getty, no bluetooth
+  license: proprietary
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Debian
+      versions:
+        - bookworm
+        - trixie
+  galaxy_tags: []
+dependencies: []

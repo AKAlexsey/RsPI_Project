@@ -1,0 +1,26 @@
+---
+# config.txt block (spec 4.3); the first line is [all] so the block applies regardless of
+# the [cm4]/[cm5]/[pi5] filter sections of the stock file.
+uart_esp32_config_lines:
+  - "[all]"
+  - enable_uart=1
+  - dtoverlay=disable-bt
+
+# cmdline.txt tokens to remove: regexes, each matching one whole token. console=tty1 is never touched.
+uart_esp32_cmdline_remove:
+  - 'console=(serial0|ttyAMA0|ttyS0),[0-9]+'
+
+# Serial getty instances that must never run on the ESP32 link
+uart_esp32_masked_units:
+  - serial-getty@ttyAMA0.service
+  - serial-getty@serial0.service
+
+# Disabled + stopped only when the unit exists (hciuart.service is absent on trixie)
+uart_esp32_disabled_units:
+  - hciuart.service
+  - bluetooth.service
+
+# ---- verify ----
+uart_esp32_alias_device: /dev/serial0
+uart_esp32_uart_device: /dev/ttyAMA0
+uart_esp32_proc_cmdline: /proc/cmdline

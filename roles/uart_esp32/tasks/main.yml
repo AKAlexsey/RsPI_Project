@@ -1,0 +1,35 @@
+---
+- name: Manage the uart_esp32 config.txt block
+  ansible.builtin.include_role:
+    name: boot_config
+    tasks_from: block
+  vars:
+    boot_config_block_name: uart_esp32
+    boot_config_block_lines: "{{ uart_esp32_config_lines }}"
+    boot_config_block_state: present
+
+- name: Remove the serial console from cmdline.txt
+  ansible.builtin.include_role:
+    name: boot_config
+    tasks_from: cmdline
+  vars:
+    boot_config_cmdline_remove: "{{ uart_esp32_cmdline_remove }}"
+
+- name: Mask the serial getty units on the ESP32 link
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    masked: true
+    daemon_reload: true
+  loop: "{{ uart_esp32_masked_units }}"
+
+- name: Gather service facts
+  ansible.builtin.service_facts:
+  check_mode: false
+
+- name: Disable and stop the units that own the PL011 (only those that exist)
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: false
+    state: stopped
+  loop: "{{ uart_esp32_disabled_units }}"
+  when: item in ansible_facts['services']
