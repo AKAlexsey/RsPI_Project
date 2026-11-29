@@ -72,6 +72,9 @@ RESERVED for a future SPI device (do not allocate): GPIO7, 8, 9, 10, 11 (SPI0), 
 
 - Raspberry Pi OS Lite 64-bit, Debian 12 (Bookworm) **or** 13 (Trixie). Detect via facts; boot files live in `/boot/firmware/`.
 - Base image flashed with Raspberry Pi Imager customisation: hostname `droneN`, user (variable `swarm_user`, no default `pi` user assumed), SSH public key, Wi-Fi. That is the only manual step.
+- The Imager-created user gets **sudo with a password** (no `NOPASSWD` entry). Ansible becomes root with the
+  password stored in Ansible Vault (§3.4), so no manual sudoers edit is needed. A hand-made
+  `/etc/sudoers.d/010_<user>-nopasswd` (as on `drone1`) also works; the vaulted password is then simply unused.
 
 ---
 
@@ -85,9 +88,12 @@ swarm-pi/
 ├── inventory/
 │   ├── hosts.yml                 # group "drones": drone1..drone5 (ansible_host: droneN.local)
 │   ├── group_vars/
-│   │   └── drones.yml            # shared config + feature flags + service list
+│   │   └── drones/
+│   │       ├── main.yml          # shared config + feature flags + service list
+│   │       ├── vault.yml         # ansible-vault encrypted secrets (§3.4) — committed, encrypted only
+│   │       └── vault.yml.example # plaintext template with dummy values
 │   ├── host_vars/
-│   │   └── drone1.yml            # drone_id, per-drone overrides
+│   │   └── drone1.yml            # drone_id, per-drone overrides (use host_vars/droneN/{main,vault}.yml for a per-drone secret)
 │   └── collected/                # written BY Ansible: per-host facts (ESP32 MAC etc.) — gitignored
 ├── site.yml                      # full provisioning
 ├── playbooks/
@@ -139,9 +145,11 @@ all:
 drone_id: DRONE_1
 ```
 
-### 3.3 `inventory/group_vars/drones.yml` (shape — names are binding, values are defaults)
+### 3.3 `inventory/group_vars/drones/main.yml` (shape — names are binding, values are defaults)
 ```yaml
 swarm_user: alexsey                 # user created by Pi Imager
+ansible_user: "{{ swarm_user }}"
+ansible_become_password: "{{ vault_swarm_become_password | default(omit) }}"   # §3.4; unset → passwordless sudo assumed
 swarm_root: /opt/swarm
 swarm_venv: /opt/swarm/venv
 swarm_app_dir: /opt/swarm/app
@@ -170,12 +178,12 @@ esp32_en_gpio: 23
 esp32_boot_gpio: 24                 # used only by the bootloader method
 esp32_force_flash: false
 # uart_ota
-esp32_ota_firmware_local: "{{ playbook_dir }}/../firmware/esp32/firmware.bin"          # app image only
+esp32_ota_firmware_local: "{{ inventory_dir }}/../firmware/esp32/firmware.bin"         # app image only (inventory_dir: playbook_dir differs between site.yml and playbooks/)
 esp32_ota_baud: 460800              # temporary baud for the transfer; falls back to esp32_uart_baud
 esp32_ota_chunk_size: 1024
 # bootloader
 esp32_flash_baud: 460800
-esp32_merged_firmware_local: "{{ playbook_dir }}/../firmware/esp32/firmware-merged.bin" # bootloader+partitions+app @0x0
+esp32_merged_firmware_local: "{{ inventory_dir }}/../firmware/esp32/firmware-merged.bin" # bootloader+partitions+app @0x0
 
 i2c_baudrate: 400000                # may try 1000000 for faster VL53L5CX firmware upload
 i2c_expected_addresses: ["0x70"]
@@ -204,6 +212,19 @@ swarm_services: [...]               # see §7.2
 
 Rule: **no hard-coded values inside roles**. Each role has `defaults/main.yml`; shared values live in `group_vars`.
 
+### 3.4 Secrets (Ansible Vault)
+- Secrets live in `inventory/group_vars/drones/vault.yml`, encrypted with `ansible-vault`. Every secret variable
+  is prefixed `vault_` and referenced from `main.yml` (indirection, so `grep` shows where a secret is used).
+  Iteration 1 has one secret: `vault_swarm_become_password` (sudo password of `swarm_user`, same on all drones).
+- Per-drone value: `inventory/host_vars/droneN/vault.yml` (host vars win over group vars).
+- `vault.yml.example` (plaintext, dummy values, committed) documents the keys. A plaintext `vault.yml` must never be
+  committed: `make lint` fails if `vault.yml` doesn't start with `$ANSIBLE_VAULT;`.
+- Vault password: a file on the laptop **outside the repo**, default `~/.config/swarm-pi/vault-pass` (mode 0600),
+  overridable with `VAULT_PASS_FILE=...`. The Makefile passes `--vault-password-file` if the file exists,
+  otherwise `--ask-vault-pass` if `vault.yml` exists, otherwise nothing.
+- Missing vault (fresh clone, or drones with passwordless sudo): playbooks still run; become then relies on
+  passwordless sudo. The password must never appear in logs (`no_log` on any task that handles it; never `debug` it).
+
 ---
 
 ## 4. Roles — requirements
@@ -229,6 +250,8 @@ Every role:
 - Exposes a handler `reboot required` (uses `ansible.builtin.reboot`, timeout ≥ 300 s) and sets a fact `swarm_reboot_required`.
 - Other roles add config.txt lines with `blockinfile`, **one block per role**, marker
   `# {mark} ANSIBLE MANAGED: <role_name>`, path `/boot/firmware/config.txt`, notifying `reboot required`.
+  Each block's first line is `[all]` (the stock file has `[cm4]`/`[cm5]`/`[pi5]` filter sections; this guarantees
+  the lines apply to the Zero 2W regardless of where the block ends up).
 - cmdline.txt edits use `replace`/`lineinfile` with regexes that preserve the single-line format.
 - `site.yml` runs `meta: flush_handlers` before the `verify` role, so a reboot happens at most once per run.
 - Removing a role/feature should remove its block (`state: absent` when the flag is false).
@@ -476,7 +499,7 @@ Examples:
 ```yaml
 # host_vars/drone1.yml — dev drone, keep Wi-Fi always on
 wifi_guard_mode: off
-# group_vars/drones.yml — flight day
+# group_vars/drones/main.yml — flight day
 wifi_guard_mode: enforce
 ```
 One-off override from the laptop without editing files: `make services HOST=drone1 WIFI_GUARD=enforce`
@@ -522,7 +545,7 @@ One-off override from the laptop without editing files: `make services HOST=dron
 
 To add a capability later (e.g. an SPI peripheral):
 1. `roles/<name>/` with `defaults/main.yml`, `tasks/main.yml`, `tasks/verify.yml`, optional `templates/`, `handlers/`.
-2. Add `features.<name>: false` to `group_vars/drones.yml`.
+2. Add `features.<name>: false` to `group_vars/drones/main.yml`.
 3. Add the role to `site.yml` at the right position with `when` + `tags`.
 4. Boot-file changes → own `blockinfile` block via `boot_config` conventions; never edit another role's block.
 5. Extra apt packages → role's own task (not by editing `common`). Extra Python deps → `app/requirements.txt`.
@@ -544,8 +567,11 @@ make flash   [HOST=drone1] [FORCE=1] [METHOD=uart_ota|bootloader]   # playbooks/
 make services [HOST=drone1] [WIFI_GUARD=off|monitor|enforce]
 make verify  [HOST=drone1]
 make check   [HOST=drone1]     # site.yml --check --diff
-make lint                      # ansible-lint + yamllint
+make lint                      # ansible-lint + yamllint + "vault.yml is encrypted" check
+make vault-init                # create the vault password file (if missing) and an encrypted vault.yml from the example
+make vault-edit                # ansible-vault edit inventory/group_vars/drones/vault.yml
 ```
+Optional on every playbook target: `VAULT_PASS_FILE=/path` (default `~/.config/swarm-pi/vault-pass`, §3.4).
 `HOST` omitted = all drones in parallel.
 
 ---
@@ -556,7 +582,7 @@ Agent: implement in this order; after each milestone run it against the real dro
 
 | # | Milestone | Acceptance |
 |---|---|---|
-| M1 | Skeleton: repo layout, ansible.cfg, inventory, Makefile, `common`, `boot_config`, lint clean | `make ping` OK; `make setup` idempotent; `/etc/swarm/drone.env` correct |
+| M1 | Skeleton: repo layout, ansible.cfg, inventory + vault (§3.4), Makefile, `common`, `boot_config`, lint clean | `make ping` OK; `make setup` idempotent; `/etc/swarm/drone.env` correct; runs both with and without `vault.yml`; lint rejects a plaintext `vault.yml` |
 | M2 | `uart_esp32` + `i2c` + reboot handling | after one automatic reboot: `/dev/serial0`→`ttyAMA0`, no getty, `/dev/i2c-1`, `i2cdetect` shows `0x70` |
 | M3 | `python_env` + `app_deploy` + helpers + test scripts | `make deploy` < 15 s; `swarm-run i2c_scan.py`, `swarm-run esp32_echo_test.py` work over SSH |
 | M4 | `esp32` role + `esp32ctl` (method `uart_ota`) | ESP32 pre-flashed once over USB with OTA-capable firmware; `make flash FORCE=1` updates it through the Pi; `esp32ctl info` shows the new fw version; a deliberately corrupted image is rejected (sha256) and the old firmware keeps running; `esp32ctl mac` matches known MAC; second `make flash` skips; MAC in `inventory/collected/`. (Repeat with `bootloader` method once DevKitC V4 boards are installed.) |

@@ -1,57 +1,114 @@
-# Adding a role (extensibility contract)
+# Adding a role to swarm-pi
 
-Binding source: spec §10 in `docs/Development_tasks/01_Ansible_automation.md`; conventions C1–C6 in
-`docs/plans/M1_skeleton.md`. Example used below: an SPI peripheral role `spi_device`.
+This checklist is for adding a new capability to the drone Pi, for example an SPI peripheral.
+It puts spec §10 into practice. The binding spec is
+[01_Ansible_automation.md](Development_tasks/01_Ansible_automation.md).
 
-## Checklist
+## 1. Create the role
 
-1. **Scaffold** `roles/spi_device/`:
-   - `defaults/main.yml`: every knob, prefixed `spi_device_` (no hard-coded values in tasks).
-   - `tasks/main.yml`: idempotent, FQCN modules; `command`/`shell` only with `changed_when`/`creates`.
-   - `tasks/verify.yml`: read-only checks that append to `verify_results` (see below). Never `fail`.
-   - Optional: `templates/` (start with `# {{ ansible_managed }}`), `handlers/`.
-2. **Feature flag**: add `spi_device: false` under `features:` in `inventory/group_vars/drones.yml`.
-3. **Wire into `site.yml`** at the right position (spec §6). Roles that change boot files go **before** the
-   first `flush_handlers`:
-   ```yaml
-   - name: SPI device
-     ansible.builtin.import_role:
-       name: spi_device
-     when: features.spi_device | default(false)
-     tags: [spi_device]
-   ```
-   Add the role's verify file to the `verify` role list.
-4. **Boot files** — only through `boot_config`, own block, never another role's block:
-   ```yaml
-   - name: Enable SPI in config.txt
-     ansible.builtin.include_role:
-       name: boot_config
-       tasks_from: block
-     vars:
-       boot_config_block_name: spi_device
-       boot_config_block_lines: "{{ spi_device_config_lines }}"   # e.g. ["dtparam=spi=on"]
-       boot_config_block_state: present
-   ```
-   Also add the matching `state: absent` entry, so turning the flag off removes the block (spec §4.2).
-   cmdline.txt: `tasks_from: cmdline` only (it keeps the file to a single line). The `reboot required`
-   handler reboots at most once per run.
-5. **Packages**: extra apt packages are installed by the role's own task (`spi_device_packages`), not by editing
-   `common`. Extra Python deps go in `app/requirements.txt` (the `python_env` role re-installs when its hash changes).
-6. **Long-running process**: add an item to `swarm_services` (spec §7.2). Don't write unit-file code.
-   If it owns a device, list it in `devices` (e.g. `[spi0]`) so tools and scripts can find the owner.
-7. **GPIO**: reserve and document any pin in spec §1.2 first (architect approves). Check it against the
-   strapping and reserved-SPI notes. GPIO access: libgpiod v2 only.
-8. **Done when**: `make lint` clean; `make setup HOST=drone1` runs, and a second run gives `changed=0`;
-   `make verify HOST=drone1` shows the new checks; flag false → block/unit removed on the next run.
+```
+roles/<name>/
+├── defaults/main.yml   # required: every knob, named <name>_<knob>
+├── tasks/main.yml      # required: idempotent; prefer modules over shell/command
+├── tasks/verify.yml    # required: read-only checks (see §5 below)
+├── handlers/main.yml   # optional
+├── templates/          # optional
+└── meta/main.yml       # galaxy_info; platforms Debian bookworm + trixie
+```
 
-## Verify result format
+- Don't hard-code values in tasks. Use your own `<name>_*` defaults, or the shared names from
+  `inventory/group_vars/drones/main.yml` (spec §3.3).
+- Use FQCN modules (`ansible.builtin.*`, `ansible.posix.*`, `community.general.*`).
+- When `command`/`shell` can't be avoided, set `changed_when`, plus `creates` where it applies.
+- Install extra apt packages in your own role's task. Don't edit `common`.
+- Add extra Python dependencies to `app/requirements.txt`. Never pip-install into the system Python.
+- Anything that handles a secret gets `no_log: true`. Secrets live in the vault (spec §3.4) as `vault_*` variables.
+
+## 2. Feature flag
+
+Add `features.<name>: false` to `inventory/group_vars/drones/main.yml`. Switch it to `true` only after
+the role has been verified on hardware.
+
+## 3. Hook it into `site.yml`
+
+Place it at the right point in the order from spec §6. Roles that change boot files go **before** the first
+`flush_handlers`.
 
 ```yaml
-- name: Record SPI device check
-  ansible.builtin.set_fact:
-    verify_results: "{{ verify_results | default([]) + [{
-      'role': 'spi_device', 'check': '/dev/spidev0.0 present',
-      'status': ('PASS' if spi_dev.stat.exists else 'FAIL'), 'detail': '' }] }}"
+- name: Apply role <name>
+  ansible.builtin.import_role:
+    name: <name>
+  when: features.<name> | default(false)
+  tags: [<name>]
 ```
-`status` ∈ `PASS | WARN | FAIL`. Use `WARN` for hardware that may legitimately be unplugged on the bench
-(the pattern is the `*_require: false` vars).
+
+## 4. Boot files: only through `boot_config`
+
+Never edit `/boot/firmware/config.txt` or `cmdline.txt` directly.
+
+```yaml
+# config.txt: one block per role, marker "# {mark} ANSIBLE MANAGED: <name>"
+- name: Manage the <name> config.txt block
+  ansible.builtin.include_role:
+    name: boot_config
+    tasks_from: block
+  vars:
+    boot_config_block_name: <name>
+    boot_config_block_lines: "{{ <name>_config_lines }}"   # first line "[all]" so no model filter applies
+    boot_config_block_state: present
+
+# cmdline.txt: remove whole tokens by regex; the helper asserts the file stays a single line
+- name: Remove <name> cmdline tokens
+  ansible.builtin.include_role:
+    name: boot_config
+    tasks_from: cmdline
+  vars:
+    boot_config_cmdline_remove: ['console=(serial0|ttyAMA0),[0-9]+']
+```
+
+- Both helpers notify `reboot required`. The reboot runs once, at the `flush_handlers` before the
+  post-boot roles.
+- Never touch another role's block.
+- **Flag off ⇒ block removed.** Add the matching `state: absent` call to `site.yml`, guarded by
+  `when: not (features.<name> | default(false))` and tagged `[<name>]`.
+
+## 5. `tasks/verify.yml`
+
+- Keep it read-only: `changed_when: false`, and `check_mode: false` on probes.
+- It must **never fail**. Record each check by appending to `verify_results`:
+
+```yaml
+- name: Record <check>
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: "{{ verify_results | default([]) + [{'role': '<name>', 'check': '...', 'status': 'PASS', 'detail': '...'}] }}"
+```
+
+- `status` is `PASS`, `WARN` or `FAIL`. Use `WARN` for hardware that may legitimately be unplugged on the
+  bench, and control it with a `<name>_require` knob (for example `i2c_require_devices`, `fc_require`).
+- Register the file with the `verify` role so `make verify` includes it.
+
+## 6. Long-running processes
+
+Add an item to `swarm_services` (spec §7.2). Don't write unit-file code. If the process owns a device
+(serial, I2C, SPI…), list that device in `devices` so `esp32ctl` and the test scripts can find its owner.
+
+## 7. GPIO
+
+Reserve and document every pin in spec §1.2 **before** wiring. Keep these rules:
+- The GPIO7–11 (SPI0), GPIO22 and GPIO25 pins are reserved for the future SPI device.
+- Never use ESP32 strapping pins as control lines.
+- Pi-side GPIO uses libgpiod v2 only (no RPi.GPIO or pigpio).
+
+## 8. Done means verified
+
+1. `make lint` is clean.
+2. `make check HOST=drone1`.
+3. `make setup HOST=drone1` twice: the second run must report **`changed=0`**.
+4. `make verify HOST=drone1`: the new checks report PASS.
+5. Paste the command output into the review. Then make one conventional commit per task. Don't push.
+
+## Known future roles
+
+- SPI device enablement (`dtparam=spi=on`, `spi` group).
+- FC parameter deployment (versioned ArduPilot param file via pymavlink).
+- Golden-image build.
