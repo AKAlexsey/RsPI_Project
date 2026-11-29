@@ -5,7 +5,8 @@
     swarm-run i2c_scan.py --channels 0-5  # only the six ToF channels
 
 Expected on a drone: 0x70 (mux) on the bare bus, and 0x29 (VL53L5CX) behind every channel that has a sensor.
-All mux channels are switched off again when the scan ends.
+All mux channels are switched off before the bare-bus scan (a leftover channel would show its devices there) and
+again when the scan ends.
 """
 
 from __future__ import annotations
@@ -32,6 +33,43 @@ def fmt(addrs: list[int]) -> str:
     return " ".join(f"0x{a:02x}" for a in addrs) if addrs else "-"
 
 
+def mux_off(bus, mux_addr: int) -> bool:
+    """Disable all mux channels; False when no mux answers at `mux_addr`."""
+    try:
+        i2c.disable_all(bus, mux_addr)
+    except OSError:
+        return False
+    return True
+
+
+def run_scan(bus, args: argparse.Namespace) -> int:
+    mux_present = mux_off(bus, args.mux)  # start from a clean bus: no channel may leak into the root scan
+    try:
+        found = i2c.scan(bus)
+        print(f"/dev/i2c-{args.bus} (no channel selected): {fmt(found)}")
+        for addr in found:
+            print(f"    0x{addr:02x}  {i2c.label(addr)}")
+        if args.no_mux:
+            return 0
+        if not mux_present or args.mux not in found:
+            print(f"WARN: mux 0x{args.mux:02x} not found - cannot scan channels", file=sys.stderr)
+            return 1
+
+        total = 0
+        for channel in i2c.parse_channels(args.channels):
+            i2c.select_channel(bus, args.mux, channel)
+            behind = i2c.scan(bus, skip=[args.mux])
+            total += len(behind)
+            print(f"mux 0x{args.mux:02x} channel {channel}: {fmt(behind)}")
+            for addr in behind:
+                print(f"    0x{addr:02x}  {i2c.label(addr)}")
+        print(f"{total} device(s) behind the mux; all channels switched off")
+        return 0
+    finally:
+        if mux_present:
+            mux_off(bus, args.mux)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     device = f"/dev/i2c-{args.bus}"
@@ -46,29 +84,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     with bus:
-        found = i2c.scan(bus)
-        print(f"{device} (no channel selected): {fmt(found)}")
-        for addr in found:
-            print(f"    0x{addr:02x}  {i2c.label(addr)}")
-        if args.no_mux:
-            return 0
-        if args.mux not in found:
-            print(f"WARN: mux 0x{args.mux:02x} not found - cannot scan channels", file=sys.stderr)
-            return 1
-
-        total = 0
-        try:
-            for channel in i2c.parse_channels(args.channels):
-                i2c.select_channel(bus, args.mux, channel)
-                behind = i2c.scan(bus, skip=[args.mux])
-                total += len(behind)
-                print(f"mux 0x{args.mux:02x} channel {channel}: {fmt(behind)}")
-                for addr in behind:
-                    print(f"    0x{addr:02x}  {i2c.label(addr)}")
-        finally:
-            i2c.disable_all(bus, args.mux)
-        print(f"{total} device(s) behind the mux; all channels switched off")
-    return 0
+        return run_scan(bus, args)
 
 
 if __name__ == "__main__":
