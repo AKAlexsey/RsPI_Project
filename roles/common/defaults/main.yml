@@ -50,5 +50,15 @@ common_journald_dropin_dir: /etc/systemd/journald.conf.d
 common_journald_dropin: "{{ common_journald_dropin_dir }}/50-swarm.conf"
 common_journald_storage: persistent
 common_journald_system_max_use: 200M
+# Flush non-critical logs to disk at most this often (journald default 5 min loses too much on a power cut)
+common_journald_sync_interval: 10s
 common_journald_persistent_dir: /var/log/journal
 common_journald_group: systemd-journal
+
+# ---- Wi-Fi power-save off (BCM43430 power-save stalls SSH). Never restart NetworkManager from Ansible ----
+common_wifi_powersave_disable: true
+common_wifi_interface: wlan0
+common_nm_conf_dir: /etc/NetworkManager/conf.d
+common_wifi_powersave_conf: "{{ common_nm_conf_dir }}/50-swarm-wifi-powersave.conf"
+common_wifi_powersave_value: 2      # NetworkManager: 2 = disable, 3 = enable
+common_iw_binary: /sbin/iw          # used by verify only (informational)

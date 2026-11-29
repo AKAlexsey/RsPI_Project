@@ -9,3 +9,9 @@
   ansible.builtin.command: journalctl --flush
   changed_when: false
   listen: Restart journald
+
+# `reload conf` re-reads the NetworkManager config files only; it does not touch the active connection.
+- name: Reload NetworkManager configuration
+  ansible.builtin.command: nmcli general reload conf
+  changed_when: false
+  listen: Reload NetworkManager configuration

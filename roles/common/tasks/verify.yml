@@ -14,6 +14,30 @@
   check_mode: false
   failed_when: false
 
+- name: Read the journald drop-in
+  ansible.builtin.slurp:
+    src: "{{ common_journald_dropin }}"
+  register: common_verify_journald
+  check_mode: false
+  failed_when: false
+
+- name: Read the Wi-Fi power-save drop-in
+  ansible.builtin.slurp:
+    src: "{{ common_wifi_powersave_conf }}"
+  register: common_verify_nm_dropin
+  check_mode: false
+  failed_when: false
+  when: common_wifi_powersave_disable | bool
+
+- name: Read the current Wi-Fi power-save state
+  ansible.builtin.command:
+    argv: ["{{ common_iw_binary }}", dev, "{{ common_wifi_interface }}", get, power_save]
+  register: common_verify_iw
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: common_wifi_powersave_disable | bool
+
 - name: Read the groups of the swarm user
   ansible.builtin.command: id -nG {{ swarm_user }}
   register: common_verify_groups
@@ -71,3 +95,41 @@
                   else 'FAIL',
         'detail': 'missing: ' + ((common_packages + common_packages_extra) | difference(ansible_facts['packages'].keys() | list) | join(' '))
       }] }}
+
+- name: Record journald SyncIntervalSec check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'common',
+        'check': 'journald drop-in has SyncIntervalSec=' + common_journald_sync_interval,
+        'status': 'PASS' if (common_verify_journald.content is defined and
+                             ('SyncIntervalSec=' + common_journald_sync_interval) in
+                             (common_verify_journald.content | b64decode).splitlines()) else 'FAIL',
+        'detail': common_journald_dropin
+      }] }}
+
+- name: Record Wi-Fi power-save drop-in check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'common',
+        'check': 'Wi-Fi power-save drop-in present',
+        'status': 'PASS' if (common_verify_nm_dropin.content is defined and
+                             ('wifi.powersave = ' + common_wifi_powersave_value | string) in
+                             (common_verify_nm_dropin.content | b64decode).splitlines()) else 'FAIL',
+        'detail': common_wifi_powersave_conf
+      }] }}
+  when: common_wifi_powersave_disable | bool
+
+# Informational: the drop-in only takes effect on the next (re)connection, so a reboot may be pending.
+- name: Record the current Wi-Fi power-save state
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'common',
+        'check': common_wifi_interface + ' power_save is off (informational)',
+        'status': 'PASS' if (common_verify_iw.rc == 0 and 'off' in common_verify_iw.stdout) else 'WARN',
+        'detail': (common_verify_iw.stdout | default('') | trim) if common_verify_iw.rc == 0
+                  else ('iw unavailable: ' + (common_verify_iw.msg | default(common_verify_iw.stderr | default(''))))
+      }] }}
+  when: common_wifi_powersave_disable | bool

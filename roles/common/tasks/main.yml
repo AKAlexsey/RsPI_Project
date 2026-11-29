@@ -93,4 +93,21 @@
     mode: "2755"
   notify: Restart journald
 
+- name: Disable Wi-Fi power-save through a NetworkManager drop-in
+  ansible.builtin.template:
+    src: nm-wifi-powersave.conf.j2
+    dest: "{{ common_wifi_powersave_conf }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: common_wifi_powersave_disable | bool
+  notify: Reload NetworkManager configuration
+
+- name: Remove the Wi-Fi power-save drop-in when the knob is off
+  ansible.builtin.file:
+    path: "{{ common_wifi_powersave_conf }}"
+    state: absent
+  when: not (common_wifi_powersave_disable | bool)
+  notify: Reload NetworkManager configuration
+
 # helpers: M3
