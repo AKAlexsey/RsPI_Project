@@ -1,0 +1,81 @@
+---
+# Read-only checks. Records results in verify_results (convention C4); never fails.
+- name: Stat the venv interpreter
+  ansible.builtin.stat:
+    path: "{{ swarm_venv }}/bin/python"
+  register: python_env_verify_python
+  check_mode: false
+
+- name: Read pyvenv.cfg
+  ansible.builtin.slurp:
+    src: "{{ swarm_venv }}/pyvenv.cfg"
+  register: python_env_verify_cfg
+  check_mode: false
+  failed_when: false
+
+# One interpreter start prints a JSON object {module: version | "ERROR ..."} so the import check costs a single process.
+- name: Import the required modules inside the venv
+  ansible.builtin.command:
+    argv: "{{ [swarm_venv ~ '/bin/python', '-c', python_env_verify_script] + python_env_verify_modules }}"
+  become: true
+  become_user: "{{ swarm_user }}"
+  register: python_env_verify_imports
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: python_env_verify_python.stat.exists
+
+- name: Read the stored requirements checksum
+  ansible.builtin.slurp:
+    src: "{{ python_env_hash_path }}"
+  register: python_env_verify_hash
+  check_mode: false
+  failed_when: false
+
+- name: Checksum requirements.txt on the control node
+  ansible.builtin.stat:
+    path: "{{ python_env_requirements_local }}"
+    checksum_algorithm: sha256
+  delegate_to: localhost
+  become: false
+  register: python_env_verify_local
+  check_mode: false
+
+- name: Parse the import results
+  ansible.builtin.set_fact:
+    python_env_verify_versions: "{{ (python_env_verify_imports.stdout | default('{}') | from_json) if python_env_verify_imports.rc | default(1) == 0 else {} }}"
+
+- name: Record the venv check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'python_env',
+        'check': swarm_venv + ' exists and sees system site-packages',
+        'status': 'PASS' if (python_env_verify_python.stat.exists and python_env_verify_cfg.content is defined and
+                             'include-system-site-packages = true' in (python_env_verify_cfg.content | b64decode)) else 'FAIL',
+        'detail': ('owner=' + python_env_verify_python.stat.pw_name) if python_env_verify_python.stat.exists else 'missing'
+      }] }}
+
+- name: Record the module import checks
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'python_env',
+        'check': 'import ' + item + ' in the venv',
+        'status': 'PASS' if (python_env_verify_versions[item] is defined and not python_env_verify_versions[item].startswith('ERROR')) else 'FAIL',
+        'detail': python_env_verify_versions[item] | default('venv missing or interpreter failed')
+      }] }}
+  loop: "{{ python_env_verify_modules }}"
+
+- name: Record the requirements checksum check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'python_env',
+        'check': 'installed requirements.txt matches the one in the repo',
+        'status': 'PASS' if (python_env_verify_hash.content is defined and
+                             (python_env_verify_hash.content | b64decode).split() | first | default('') == python_env_verify_local.stat.checksum)
+                  else 'FAIL',
+        'detail': 'repo ' + python_env_verify_local.stat.checksum[:12] + ' installed ' +
+                  ((python_env_verify_hash.content | default('') | b64decode).split() | first | default('none'))[:12]
+      }] }}

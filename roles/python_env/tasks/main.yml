@@ -1,0 +1,74 @@
+---
+- name: Install the apt packages the Python environment needs
+  ansible.builtin.apt:
+    name: "{{ python_env_apt_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: "{{ python_env_apt_cache_valid_time }}"
+  when: python_env_apt_packages | length > 0
+
+- name: Create the state directory for the requirements checksum
+  ansible.builtin.file:
+    path: "{{ python_env_state_dir }}"
+    state: directory
+    owner: "{{ swarm_user }}"
+    group: "{{ swarm_user }}"
+    mode: "0755"
+
+- name: Copy requirements.txt from the control node
+  ansible.builtin.copy:
+    src: "{{ python_env_requirements_local }}"
+    dest: "{{ python_env_requirements_path }}"
+    owner: "{{ swarm_user }}"
+    group: "{{ swarm_user }}"
+    mode: "0644"
+
+- name: Checksum the copied requirements.txt
+  ansible.builtin.stat:
+    path: "{{ python_env_requirements_path }}"
+    checksum_algorithm: sha256
+  register: python_env_requirements_stat
+  check_mode: false
+
+- name: Read the checksum of the last successful install
+  ansible.builtin.slurp:
+    src: "{{ python_env_hash_path }}"
+  register: python_env_hash_stored
+  check_mode: false
+  failed_when: false
+
+- name: Check that the virtualenv exists
+  ansible.builtin.stat:
+    path: "{{ swarm_venv }}/bin/python"
+  register: python_env_venv_stat
+  check_mode: false
+
+# `install needed` is true on a fresh drone (no venv, no hash file) and whenever requirements.txt changed.
+- name: Decide whether pip has to run
+  ansible.builtin.set_fact:
+    python_env_install_needed: >-
+      {{ not python_env_venv_stat.stat.exists or
+         (python_env_hash_stored.content | default('') | b64decode).split() | first | default('') !=
+         python_env_requirements_stat.stat.checksum }}
+
+# The pip module creates the venv first (`python3 -m venv --system-site-packages`), as swarm_user, so the venv is theirs.
+- name: Create the virtualenv and install requirements.txt (only when the checksum changed)
+  ansible.builtin.pip:
+    requirements: "{{ python_env_requirements_path }}"
+    virtualenv: "{{ swarm_venv }}"
+    virtualenv_command: "{{ python_env_python }} -m venv"
+    virtualenv_site_packages: "{{ python_env_site_packages }}"
+    extra_args: "{{ python_env_pip_extra_args }}"
+  become: true
+  become_user: "{{ swarm_user }}"
+  when: python_env_install_needed | bool
+  register: python_env_pip
+
+- name: Record the installed requirements checksum
+  ansible.builtin.copy:
+    content: "{{ python_env_requirements_stat.stat.checksum }}  requirements.txt\n"
+    dest: "{{ python_env_hash_path }}"
+    owner: "{{ swarm_user }}"
+    group: "{{ swarm_user }}"
+    mode: "0644"
+  when: python_env_install_needed | bool and not ansible_check_mode

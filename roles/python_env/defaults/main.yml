@@ -1,0 +1,49 @@
+---
+# swarm_venv, swarm_state and swarm_user are shared variables from inventory/group_vars/drones/main.yml.
+
+# Control-node file. inventory_dir (not playbook_dir) so the path resolves the same from site.yml and playbooks/*.yml
+python_env_requirements_local: "{{ inventory_dir }}/../app/requirements.txt"
+
+# Where the copy and its checksum live on the drone: pip re-runs only when the checksum changes (spec 4.7)
+python_env_state_dir: "{{ swarm_state }}/python_env"
+python_env_requirements_path: "{{ python_env_state_dir }}/requirements.txt"
+python_env_hash_path: "{{ python_env_state_dir }}/requirements.sha256"
+
+# apt packages this role needs itself (python3-venv/python3-dev/build-essential come from `common`).
+# python3-libgpiod: libgpiod v2 bindings (trixie: 2.2.x). They satisfy `gpiod>=2.0` through --system-site-packages,
+# so pip builds nothing for it. Debian 12 ships 1.6 only: there the PyPI sdist would be built instead.
+# python3-packaging: ansible.builtin.pip imports it with the system Python on the drone.
+python_env_apt_packages:
+  - python3-libgpiod
+  - python3-packaging
+python_env_apt_cache_valid_time: 3600
+
+# The venv sees the apt-installed numpy/zmq (spec 4.7). Never pip into the system Python, never --break-system-packages.
+python_env_python: python3
+python_env_site_packages: true
+python_env_pip_extra_args: --disable-pip-version-check
+
+# ---- verify ----
+# Modules that must import inside the venv (import names, not package names)
+python_env_verify_modules:
+  - serial
+  - pymavlink
+  - smbus2
+  - gpiod
+  - esptool
+  - yaml
+  - zmq
+  - numpy
+  - vl53l5cx_ctypes
+
+# One interpreter start prints a JSON object {module: version | "ERROR ..."}; the module names are argv
+python_env_verify_script: |
+  import importlib, json, sys
+  out = {}
+  for name in sys.argv[1:]:
+      try:
+          module = importlib.import_module(name)
+          out[name] = str(getattr(module, "__version__", "ok"))
+      except Exception as exc:
+          out[name] = "ERROR " + type(exc).__name__ + ": " + str(exc)
+  print(json.dumps(out))
