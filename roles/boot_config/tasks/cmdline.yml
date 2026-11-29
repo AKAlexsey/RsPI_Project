@@ -5,22 +5,15 @@
 #     tasks_from: cmdline
 #   vars:
 #     boot_config_cmdline_remove: ['console=(serial0|ttyAMA0),[0-9]+']
-# Each regex must match one whole cmdline token. The surrounding whitespace is handled here
-# so the file stays a single line, which is asserted at the end (hard fail).
+# Each regex must match one whole cmdline token. The whitespace next to the removed token is consumed here
+# (trailing whitespace for the first token, leading whitespace otherwise) so the file stays a single line
+# without stray spaces, which is asserted at the end (hard fail).
 - name: Remove unwanted tokens from cmdline.txt
   ansible.builtin.replace:
     path: "{{ boot_config_cmdline_txt }}"
-    regexp: '(?:^|[ \t]+)(?:{{ item }})(?=[ \t]|$)'
+    regexp: '^(?:{{ item }})(?:[ \t]+|$)|[ \t]+(?:{{ item }})(?=[ \t]|$)'
     replace: ""
   loop: "{{ boot_config_cmdline_remove }}"
-  notify: reboot required
-
-- name: Strip leading whitespace left behind by a removed first token
-  ansible.builtin.replace:
-    path: "{{ boot_config_cmdline_txt }}"
-    regexp: '^[ \t]+'
-    replace: ""
-  when: boot_config_cmdline_remove | length > 0
   notify: reboot required
 
 - name: Read cmdline.txt back
