@@ -66,3 +66,11 @@
       }] }}
   loop: "{{ i2c_expected_addresses }}"
   when: i2c_verify_device.stat.exists
+
+- name: Check config.txt for lines outside the managed block that set the same keys
+  ansible.builtin.include_role:
+    name: boot_config
+    tasks_from: drift
+  vars:
+    boot_config_drift_role: i2c
+    boot_config_drift_patterns: "{{ i2c_drift_patterns }}"

@@ -1,0 +1,49 @@
+---
+# Read-only drift detection, called from a role's verify.yml:
+#   ansible.builtin.include_role:
+#     name: boot_config
+#     tasks_from: drift
+#   vars:
+#     boot_config_drift_role: i2c
+#     boot_config_drift_patterns: ['^dtparam=(?:.*,)?i2c_arm']
+# WARNs (never FAILs) when config.txt has an ACTIVE (uncommented) line OUTSIDE the role's managed block that
+# matches one of the regexes (the keys the block sets). Such a line (for example added by raspi-config) can
+# override or duplicate the managed value. Ansible never edits lines outside its own blocks.
+- name: Read config.txt for drift detection
+  ansible.builtin.slurp:
+    src: "{{ boot_config_config_txt }}"
+  register: boot_config_drift_content
+  check_mode: false
+  failed_when: false
+
+- name: Find active lines outside the managed block
+  ansible.builtin.set_fact:
+    boot_config_drift_found: >-
+      {%- set ns = namespace(inside=false, hits=[]) -%}
+      {%- for line in (boot_config_drift_content.content | default('') | b64decode).splitlines() -%}
+      {%- set text = line | trim -%}
+      {%- set idx = loop.index -%}
+      {%- if text == '# BEGIN ANSIBLE MANAGED: ' ~ boot_config_drift_role -%}
+      {%- set ns.inside = true -%}
+      {%- elif text == '# END ANSIBLE MANAGED: ' ~ boot_config_drift_role -%}
+      {%- set ns.inside = false -%}
+      {%- elif not ns.inside and text != '' and not text.startswith('#') -%}
+      {%- for pattern in boot_config_drift_patterns -%}
+      {%- if text is match(pattern) and (idx ~ ': ' ~ text) not in ns.hits -%}
+      {%- set ns.hits = ns.hits + [idx ~ ': ' ~ text] -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ ns.hits }}
+
+- name: Record the drift check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': boot_config_drift_role,
+        'check': 'no config.txt line outside the managed block overrides it',
+        'status': 'WARN' if boot_config_drift_found | length > 0 else 'PASS',
+        'detail': ('active line outside the block (line ' ~ (boot_config_drift_found | join('; ')) ~ ') - remove it by hand, Ansible does not edit it')
+                  if boot_config_drift_found | length > 0 else 'none'
+      }] }}

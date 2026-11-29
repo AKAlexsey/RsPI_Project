@@ -94,3 +94,11 @@
         'status': 'WARN' if 'active' in uart_esp32_verify_bluetooth.stdout_lines else 'PASS',
         'detail': (uart_esp32_disabled_units | zip(uart_esp32_verify_bluetooth.stdout_lines) | map('join', '=') | list) | join(' ')
       }] }}
+
+- name: Check config.txt for lines outside the managed block that set the same keys
+  ansible.builtin.include_role:
+    name: boot_config
+    tasks_from: drift
+  vars:
+    boot_config_drift_role: uart_esp32
+    boot_config_drift_patterns: "{{ uart_esp32_drift_patterns }}"

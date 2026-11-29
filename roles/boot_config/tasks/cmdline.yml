@@ -4,7 +4,7 @@
 #     name: boot_config
 #     tasks_from: cmdline
 #   vars:
-#     boot_config_cmdline_remove: ['console=(serial0|ttyAMA0),[0-9]+']
+#     boot_config_cmdline_remove: ['console=(serial0|ttyAMA0|ttyS0),[0-9]+']
 # Each regex must match one whole cmdline token. The whitespace next to the removed token is consumed here
 # (trailing whitespace for the first token, leading whitespace otherwise) so the file stays a single line
 # without stray spaces, which is asserted at the end (hard fail).

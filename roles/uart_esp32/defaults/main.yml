@@ -24,3 +24,9 @@ uart_esp32_disabled_units:
 uart_esp32_alias_device: /dev/serial0
 uart_esp32_uart_device: /dev/ttyAMA0
 uart_esp32_proc_cmdline: /proc/cmdline
+
+# Drift detection (verify): active config.txt lines outside the managed block that set the same keys.
+# Regexes matched against the start of a stripped line.
+uart_esp32_drift_patterns:
+  - '^enable_uart\s*='
+  - '^dtoverlay\s*=\s*disable-bt(?:,|$)'

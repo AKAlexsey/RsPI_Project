@@ -19,3 +19,7 @@ boot_config_block_state: present
 # Inputs of tasks/cmdline.yml (include_role ... tasks_from: cmdline)
 # List of regexes, each matching one whole cmdline token, e.g. 'console=(serial0|ttyAMA0),[0-9]+'
 boot_config_cmdline_remove: []
+
+# Inputs of tasks/drift.yml (include_role ... tasks_from: drift), used by other roles' verify.yml
+boot_config_drift_role: ""
+boot_config_drift_patterns: []

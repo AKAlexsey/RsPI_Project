@@ -1,5 +1,4 @@
 {
-  "agent": "architect",
   "permissions": {
     "allow": [
       "Bash(make:*)",
@@ -14,16 +13,18 @@
       "Bash(git diff:*)",
       "Bash(git log:*)",
       "Bash(git add:*)",
-      "Bash(git commit:*)"
-    ],
-    "ask": [
-      "Bash(git push:*)",
-      "Bash(ssh:*)"
+      "Bash(git commit:*)",
+      "Read(//dev/**)"
     ],
     "deny": [
       "Bash(rm -rf /*)",
       "Read(./.env)",
       "Read(./**/*.key)"
+    ],
+    "ask": [
+      "Bash(git push:*)",
+      "Bash(ssh:*)"
     ]
-  }
+  },
+  "agent": "architect"
 }

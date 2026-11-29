@@ -12,3 +12,8 @@ i2c_module: i2c-dev
 
 i2c_bus: 1
 i2c_device: "/dev/i2c-{{ i2c_bus }}"
+
+# Drift detection (verify): active config.txt lines outside the managed block that set the same keys.
+# Regexes matched against the start of a stripped line.
+i2c_drift_patterns:
+  - '^dtparam=(?:[^#]*,)?i2c_arm(?:_baudrate)?(?:=|,|$)'

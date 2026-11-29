@@ -1,0 +1,14 @@
+# Python dependencies of the swarm app, installed into /opt/swarm/venv by the python_env role
+# (the venv uses --system-site-packages, so numpy and pyzmq come from apt and are NOT listed here).
+# Pinned versions verified on drone1: Raspberry Pi OS trixie, Python 3.13, aarch64.
+pyserial==3.5
+pymavlink==2.4.50
+smbus2==0.6.1
+# libgpiod v2 bindings. trixie ships python3-libgpiod 2.2.x (installed by python_env), which satisfies this.
+gpiod>=2.0,<3
+# esptool v5: hyphenated commands (write-flash, read-mac, merge-bin)
+esptool==5.7.0
+pyyaml>=6.0
+# VL53L5CX ToF driver (Pimoroni): ctypes wrapper around ST's ULD C driver, built from the sdist on install
+# (needs build-essential + python3-dev from `common`). The 84 KB firmware upload runs inside the C driver.
+vl53l5cx-ctypes==0.0.3
