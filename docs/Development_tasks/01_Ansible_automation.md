@@ -242,7 +242,13 @@ Every role:
   (package names to be verified per release; keep the list in `defaults` so roles can append).
 - Create `{{ swarm_root }}`, `{{ swarm_etc }}`, `{{ swarm_state }}`, `/var/log/swarm` owned by `swarm_user`.
 - Render `/etc/swarm/drone.env` (`DRONE_ID=...`, `SWARM_ROOT=...`, `FC_UDP_PORT=...`, `ESP32_PORT=...`) and `/etc/swarm/drone.yaml` (same data plus collected facts such as `esp32_mac`).
-- journald: persistent storage, `SystemMaxUse=200M` (post-flight debugging).
+- journald: persistent storage, `SystemMaxUse=200M`, `SyncIntervalSec=10s` (knob `common_journald_sync_interval`)
+  for post-flight debugging: at most ~10 s of non-critical logs are lost on a power cut or hang
+  (default 5 min lost too much context on `drone1`). CRIT and above are synced immediately by journald anyway.
+- Wi-Fi power-save **off** (BCM43430 power-save causes SSH stalls): NetworkManager drop-in
+  `/etc/NetworkManager/conf.d/50-swarm-wifi-powersave.conf` with `[connection]` `wifi.powersave = 2`, knob
+  `common_wifi_powersave_disable: true`. Apply without bouncing the link (`nmcli general reload conf`); it takes
+  full effect on the next connection/boot. Never restart NetworkManager or the Wi-Fi connection from Ansible.
 - Add `swarm_user` to groups: `dialout`, `i2c`, `gpio`.
 - Install helper commands into `/usr/local/bin` (§9).
 
@@ -250,8 +256,6 @@ Every role:
 - Exposes a handler `reboot required` (uses `ansible.builtin.reboot`, timeout ≥ 300 s) and sets a fact `swarm_reboot_required`.
 - Other roles add config.txt lines with `blockinfile`, **one block per role**, marker
   `# {mark} ANSIBLE MANAGED: <role_name>`, path `/boot/firmware/config.txt`, notifying `reboot required`.
-  Each block's first line is `[all]` (the stock file has `[cm4]`/`[cm5]`/`[pi5]` filter sections; this guarantees
-  the lines apply to the Zero 2W regardless of where the block ends up).
 - cmdline.txt edits use `replace`/`lineinfile` with regexes that preserve the single-line format.
 - `site.yml` runs `meta: flush_handlers` before the `verify` role, so a reboot happens at most once per run.
 - Removing a role/feature should remove its block (`state: absent` when the flag is false).
@@ -582,7 +586,7 @@ Agent: implement in this order; after each milestone run it against the real dro
 
 | # | Milestone | Acceptance |
 |---|---|---|
-| M1 | Skeleton: repo layout, ansible.cfg, inventory + vault (§3.4), Makefile, `common`, `boot_config`, lint clean | `make ping` OK; `make setup` idempotent; `/etc/swarm/drone.env` correct; runs both with and without `vault.yml`; lint rejects a plaintext `vault.yml` |
+| M1 | Skeleton: repo layout, ansible.cfg, inventory, Makefile, `common`, `boot_config`, lint clean | `make ping` OK; `make setup` idempotent; `/etc/swarm/drone.env` correct |
 | M2 | `uart_esp32` + `i2c` + reboot handling | after one automatic reboot: `/dev/serial0`→`ttyAMA0`, no getty, `/dev/i2c-1`, `i2cdetect` shows `0x70` |
 | M3 | `python_env` + `app_deploy` + helpers + test scripts | `make deploy` < 15 s; `swarm-run i2c_scan.py`, `swarm-run esp32_echo_test.py` work over SSH |
 | M4 | `esp32` role + `esp32ctl` (method `uart_ota`) | ESP32 pre-flashed once over USB with OTA-capable firmware; `make flash FORCE=1` updates it through the Pi; `esp32ctl info` shows the new fw version; a deliberately corrupted image is rejected (sha256) and the old firmware keeps running; `esp32ctl mac` matches known MAC; second `make flash` skips; MAC in `inventory/collected/`. (Repeat with `bootloader` method once DevKitC V4 boards are installed.) |
