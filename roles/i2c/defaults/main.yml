@@ -1,0 +1,14 @@
+---
+# config.txt block (spec 4.4); i2c_baudrate, i2c_expected_addresses and i2c_require_devices
+# are shared variables from inventory/group_vars/drones/main.yml.
+i2c_config_lines:
+  - "[all]"
+  - dtparam=i2c_arm=on
+  - dtparam=i2c_arm_baudrate={{ i2c_baudrate }}
+
+# Loads i2c-dev at every boot; the module is also loaded right away by tasks/main.yml
+i2c_modules_load_path: /etc/modules-load.d/i2c.conf
+i2c_module: i2c-dev
+
+i2c_bus: 1
+i2c_device: "/dev/i2c-{{ i2c_bus }}"

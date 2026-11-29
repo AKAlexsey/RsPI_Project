@@ -1,0 +1,68 @@
+---
+# Read-only checks. Records results in verify_results (convention C4); never fails.
+- name: Stat the I2C bus device
+  ansible.builtin.stat:
+    path: "{{ i2c_device }}"
+  register: i2c_verify_device
+  check_mode: false
+
+- name: Scan the I2C bus
+  ansible.builtin.command:
+    argv: [i2cdetect, -y, "{{ i2c_bus }}"]
+  register: i2c_verify_scan
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: i2c_verify_device.stat.exists
+
+# i2cdetect prints a header row, then rows like "70: 70 -- -- ..." with fixed 3-character cells after the "NN:" prefix
+# (the first row has blank cells for 0x00-0x02, so split() would shift addresses; hence fixed-width parsing).
+# "--" = no ACK, "UU" = claimed by a kernel driver, anything else = the detected address.
+- name: Parse the detected addresses
+  ansible.builtin.set_fact:
+    i2c_verify_found: >-
+      {%- set ns = namespace(found=[]) -%}
+      {%- for line in (i2c_verify_scan.stdout_lines | default([]))[1:] -%}
+      {%- if line[2:3] == ':' -%}
+      {%- for col in range(16) -%}
+      {%- set cell = line[3 + col * 3 : 6 + col * 3] | trim -%}
+      {%- if cell != '' and cell != '--' -%}
+      {%- set ns.found = ns.found + ['0x%02x' | format(line[0:2] | int(0, 16) + col)] -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ ns.found }}
+
+- name: Record the I2C bus device check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'i2c',
+        'check': i2c_device + ' exists',
+        'status': 'PASS' if i2c_verify_device.stat.exists else 'FAIL',
+        'detail': 'present' if i2c_verify_device.stat.exists else 'missing (reboot pending or dtparam=i2c_arm not applied)'
+      }] }}
+
+- name: Record the I2C scan result
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'i2c',
+        'check': 'i2cdetect -y ' ~ i2c_bus ~ ' ran',
+        'status': 'PASS' if (i2c_verify_scan.rc | default(1) == 0) else 'FAIL',
+        'detail': 'found: ' ~ (i2c_verify_found | join(' ') if i2c_verify_found else 'none')
+      }] }}
+  when: i2c_verify_device.stat.exists
+
+- name: Record the expected I2C addresses
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'i2c',
+        'check': 'I2C address ' ~ item ~ ' present',
+        'status': 'PASS' if (('0x%02x' | format(item | int(0, 16))) in i2c_verify_found) else ('FAIL' if (i2c_require_devices | bool) else 'WARN'),
+        'detail': 'found: ' ~ (i2c_verify_found | join(' ') if i2c_verify_found else 'none')
+      }] }}
+  loop: "{{ i2c_expected_addresses }}"
+  when: i2c_verify_device.stat.exists

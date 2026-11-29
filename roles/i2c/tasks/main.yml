@@ -1,0 +1,22 @@
+---
+- name: Manage the i2c config.txt block
+  ansible.builtin.include_role:
+    name: boot_config
+    tasks_from: block
+  vars:
+    boot_config_block_name: i2c
+    boot_config_block_lines: "{{ i2c_config_lines }}"
+    boot_config_block_state: present
+
+- name: Load the I2C userspace module at every boot
+  ansible.builtin.template:
+    src: modules-load.conf.j2
+    dest: "{{ i2c_modules_load_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Load the I2C userspace module now
+  community.general.modprobe:
+    name: "{{ i2c_module }}"
+    state: present
