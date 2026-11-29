@@ -249,6 +249,11 @@ Every role:
   `/etc/NetworkManager/conf.d/50-swarm-wifi-powersave.conf` with `[connection]` `wifi.powersave = 2`, knob
   `common_wifi_powersave_disable: true`. Apply without bouncing the link (`nmcli general reload conf`); it takes
   full effect on the next connection/boot. Never restart NetworkManager or the Wi-Fi connection from Ansible.
+- Wi-Fi link heartbeat (diagnostic, tells a Wi-Fi stall from a system freeze): `swarm-linkmon.timer` (not part of
+  `swarm.target`) runs a oneshot every `common_linkmon_interval` (default `60s`) that logs **one** journald line
+  (identifier `swarm-linkmon`): uptime, wlan0 signal/bitrate (`iw dev wlan0 link`), default-gateway ping
+  (`ping -c1 -W2`, ok/fail + rtt), throttled flags. Read-only: never touches the link. Knob `common_linkmon_enable: true`.
+  After an outage: lines continue with ping failing → Wi-Fi stall; lines stop → system freeze.
 - Add `swarm_user` to groups: `dialout`, `i2c`, `gpio`.
 - Install helper commands into `/usr/local/bin` (§9).
 
