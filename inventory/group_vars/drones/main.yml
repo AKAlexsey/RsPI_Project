@@ -7,6 +7,7 @@ swarm_etc: /etc/swarm
 swarm_state: /var/lib/swarm
 
 ansible_user: "{{ swarm_user }}"
+ansible_become_password: "{{ vault_swarm_become_password | default(omit) }}"   # vault.yml (sec 3.4); unset -> passwordless sudo assumed
 
 # ---- Feature flags: every role after `common` is gated by one of these ----
 features:
@@ -24,12 +25,19 @@ features:
 # ---- Hardware ----
 esp32_uart_device: /dev/serial0
 esp32_uart_baud: 115200
-esp32_flash_baud: 460800
+esp32_flash_method: uart_ota        # uart_ota (current DOIT V1 boards) | bootloader (DevKitC V4 / WROOM-32U)
 esp32_gpio_chip: gpiochip0          # verify on target (Zero 2W: gpiochip0)
 esp32_en_gpio: 23
-esp32_boot_gpio: 24
-esp32_firmware_local: "{{ inventory_dir }}/../firmware/esp32/firmware-merged.bin"
+esp32_boot_gpio: 24                 # used only by the bootloader method
 esp32_force_flash: false
+# uart_ota
+# inventory_dir (not playbook_dir) so the path resolves the same from site.yml and playbooks/*.yml
+esp32_ota_firmware_local: "{{ inventory_dir }}/../firmware/esp32/firmware.bin"          # app image only
+esp32_ota_baud: 460800              # temporary baud for the transfer; falls back to esp32_uart_baud
+esp32_ota_chunk_size: 1024
+# bootloader
+esp32_flash_baud: 460800
+esp32_merged_firmware_local: "{{ inventory_dir }}/../firmware/esp32/firmware-merged.bin"  # bootloader+partitions+app @0x0
 
 i2c_baudrate: 400000                # may try 1000000 for faster VL53L5CX firmware upload
 i2c_expected_addresses: ["0x70"]
