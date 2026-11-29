@@ -63,7 +63,7 @@ Never edit `/boot/firmware/config.txt` or `cmdline.txt` directly.
     name: boot_config
     tasks_from: cmdline
   vars:
-    boot_config_cmdline_remove: ['console=(serial0|ttyAMA0),[0-9]+']
+    boot_config_cmdline_remove: ['console=(serial0|ttyAMA0|ttyS0),[0-9]+']
 ```
 
 - Both helpers notify `reboot required`. The reboot runs once, at the `flush_handlers` before the
