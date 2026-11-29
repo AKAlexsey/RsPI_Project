@@ -23,11 +23,13 @@ This file records where we stopped and how to resume.
      Sensor, kernel, driver, venv and power are fine.
    - Through the mux (channel 0): EIO on the first long write, at both 400 and 100 kHz.
      The mux ran at 3.9 V earlier and is a generic clone.
-   - **Next test:** put the mux back (VCC→Pi pin 1, SDA/SCL→pins 3/5) and move the sensor to **channel 1**, then run
-     `swarm-run tof_read.py --channel 1`.
-     - Works on channel 1: the channel-0 wiring or channel 0 itself is bad.
-     - Fails on channel 1 too: replace the TCA9548A (another module or a genuine Adafruit #2717), then retest.
-   - Current wiring: the sensor is **direct** on Pi pins 3/5 (SDA/SCL), 4 (5V) and GND. The mux is disconnected.
+   - Channel 1 test (same evening): the sensor is detected at 0x29 on channel 1, but init never finishes
+     (100 s timeout; I/O errors are intermittent, not consecutive like on channel 0).
+     **Conclusion: the mux itself is faulty or unsuitable**, since both channels fail and direct wiring works.
+   - **Next:** replace the TCA9548A (another module, ideally a genuine Adafruit #2717 or SparkFun) and retest
+     on channels 0 and 1. Until then, develop with the sensor wired directly. Decide later whether 6 sensors use
+     a mux, or LPn-based address reassignment (6 GPIOs, would need spec §1.2 changes).
+   - Current wiring: the sensor is on **mux channel 1** (mux VCC→Pi pin 1, SDA/SCL→pins 3/5, sensor VIN→pin 4).
 2. **The ESP32 is disconnected.** It ran on a faulty AMS1117 rail at **3.9 V** on its 3V3 pin (absolute max 3.6 V).
    Reconnect it via **5 V → its VIN pin**, never 3V3, and never from the Pi's 3.3 V.
    Before M4: run a UART loopback test (jumper GPIO14↔GPIO15) to confirm Pi GPIO15 survived 3.9 V logic.
@@ -36,8 +38,7 @@ This file records where we stopped and how to resume.
 
 ## Current bench wiring (drone1, temporary)
 
-- ToF breakout wired **directly**: SDA→pin 3, SCL→pin 5, VIN→pin 4 (5V), GND. TCA9548A **disconnected**
-  (when used: VCC→Pi pin 1 (3V3)).
+- TCA9548A VCC→Pi pin 1 (3V3), SDA/SCL→pins 3/5. ToF breakout on **mux channel 1**, VIN→Pi pin 4 (5V). Common GND.
 - ESP32 disconnected.
 - Spec changes to the power wiring (§1.1, §1.2 pin 1/17 powering the mux, Appendix A "no separate 3.3 V rail")
   are **on hold** until the final drone wiring is decided.
@@ -72,6 +73,6 @@ This file records where we stopped and how to resume.
 ## How to resume
 
 1. `make ping HOST=drone1`, then `make verify HOST=drone1` (expect 0 FAIL).
-2. Mux channel-1 test (above). With the mux back in, `make verify` expects 0x70 again; while the sensor is
-   direct, verify WARNs that 0x70 is missing. That is expected.
+2. Replace the mux and retest (above). Alternatively, wire the sensor directly to keep developing ToF code
+   (verify then WARNs that 0x70 is missing, which is expected).
 3. Start M3b (heartbeat + watchdog switch), then M4 once the ESP32 is on 5 V.
