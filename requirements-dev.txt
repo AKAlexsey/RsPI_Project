@@ -7,3 +7,6 @@ pytest==9.2.0
 pyzmq==27.3.0
 # numpy: only for the tof_web / tof_read frame tests (on the Pi it comes from apt).
 numpy==2.5.5
+
+# track B: esp32ctl tests drive a real pty through pyserial
+pyserial==3.5
