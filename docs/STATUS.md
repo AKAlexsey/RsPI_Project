@@ -12,8 +12,8 @@ This file records where we stopped and how to resume.
 | M1 skeleton, `common`, `boot_config`, vault | **Done** | Verified on drone1: 2nd run `changed=0`, verify all PASS |
 | M2 `uart_esp32` + `i2c` + reboot | **Done** | One automatic reboot. `/dev/serial0`→`ttyAMA0`, no getty, `/dev/i2c-1`, `0x70` PASS |
 | M3 `python_env`, `app_deploy`, helpers, scripts | **Software done**, ToF OK, ESP32 echo open | Deploy 3–5 s, `i2c_scan` OK, owner-refusal OK, verify 60 PASS / 1 WARN / 0 FAIL. ToF through the mux verified 2026-12-02 |
-| M3b-1 `common`: Wi-Fi link heartbeat (`swarm-linkmon`) | **In progress** (developer) | Spec §4.1 |
-| M3b-2 `common`: watchdog knob | **Planned, after M3b-1** | Decided 2026-12-02 (option A): on by default, managed explicitly, can be switched off. Spec §4.1 |
+| M3b-1 `common`: Wi-Fi link heartbeat (`swarm-linkmon`) | **Done** (`19acf9e`) | 2nd run `changed=0`, off/on toggle idempotent, verify 0 FAIL, lines every 60 s |
+| M3b-2 `common`: watchdog knob | **In progress** (developer) | Decided 2026-12-02 (option A): on by default, managed explicitly, can be switched off. Spec §4.1 |
 | M4 `esp32` + `esp32ctl` (uart_ota) | Not started | Needs the ESP32 on 5 V VIN and an OTA-capable sketch first |
 | M5–M8 | Not started | |
 
@@ -28,7 +28,12 @@ This file records where we stopped and how to resume.
 2. **ESP32 now powered via VIN at 4.8 V** (2026-12-02). Earlier it ran at **3.9 V** on its 3V3 pin (absolute max 3.6 V).
    Before M4: run a UART loopback test (jumper GPIO14↔GPIO15) to confirm Pi GPIO15 survived 3.9 V logic.
    Find out which sketch is on the ESP32: it was silent at 115200.
-3. **The power distribution board's AMS1117 3.3 V output is faulty** (3.9 V under load). Don't use it.
+3. **Drone1 unreachable for ~2–4 min on 2026-12-02 ~12:26** during an Ansible run (ping + SSH failed; the user power-cycled).
+   Journal: gap 12:26:31→12:27:57, no NetworkManager/wpa/kernel messages, watchdog did not fire (so not a kernel/PID 1
+   freeze); the Pi still received a TCP disconnect at 12:27:57. Likely a network-level stall; unproven, because the heartbeat
+   was switched off for a test at that moment. Next time: note the ACT LED, `ping 192.168.2.169` (IP, not `.local`), wait 3 min,
+   then read `journalctl -b -1 -t swarm-linkmon`.
+4. **The power distribution board's AMS1117 3.3 V output is faulty** (3.9 V under load). Don't use it.
 
 ## Current bench wiring (drone1, temporary)
 
