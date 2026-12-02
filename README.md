@@ -86,6 +86,96 @@ timeout --signal=SIGKILL 30 python3 scripts/test_tof_4x4.py 700
 timeout --signal=SIGKILL 30 python3 scripts/test_tof_4x4_test.py
 ```
 
+### Debug ToF sensors
+
+`tof_web.py` shows the live distance grid of every VL53L5CX sensor behind the TCA9548A mux in a browser.
+It is a bench tool that you start by hand over SSH. It is not a systemd service and doesn't start on boot.
+
+Prerequisites:
+
+- The drone is provisioned (`make setup HOST=drone1`) and the app is deployed (`make deploy HOST=drone1`).
+- No other process holds `/dev/i2c-1`. Stop the swarm services with `swarm-stop` and close any running `tof_read.py`.
+  Otherwise the tool refuses to start and names the process that holds the bus.
+
+Start (from the laptop):
+
+```
+ssh -t akalexsey@drone1.local 'swarm-run tof_web.py --channels 0-2'
+```
+
+Use `ssh -t` so that Ctrl-C reaches the drone. Without it, the tool can keep running and hold the I2C bus after you
+disconnect.
+
+The tool starts the sensors one after another (about 3 s each), then prints the URL. Open it in a browser on the
+same network, a phone included:
+
+```
+http://drone1.local:8080
+```
+
+Stop it with Ctrl-C in the SSH session. It stops every sensor and switches the mux off.
+
+Parameters:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--channels` | `0-5` | Mux channels to show, e.g. `0-2`, `0,3`, `0-7` |
+| `--res` | `4` | Grid size: `4` (4×4) or `8` (8×8) |
+| `--freq` | `15` | Ranging frequency in Hz. Allowed: 1–60 at 4×4, 1–15 at 8×8 |
+| `--port` | `8080` | HTTP port |
+| `--bind` | `0.0.0.0` | Listen address (`0.0.0.0` = all interfaces) |
+| `--bus` | `1` | I2C bus number (`/dev/i2c-N`) |
+| `--mux` | `0x70` | TCA9548A address |
+| `--raw` | off | Show the sensor buffer order (no left-right mirroring to scene orientation) |
+| `--init-timeout` | `30` | Give up on one sensor if it isn't started within this many seconds |
+| `--max-i2c-errors` | `5` | Give up on one sensor after this many I2C errors in a row |
+
+Examples:
+
+```
+swarm-run tof_web.py                                # channels 0-5, 4x4 @ 15 Hz
+swarm-run tof_web.py --channels 0-2 --res 8         # 8x8 detail
+swarm-run tof_web.py --channels 0-5 --freq 8        # many sensors: lower, steadier rate
+swarm-run tof_web.py --port 8081                    # if 8080 is taken
+```
+
+What the page shows:
+
+- One card per channel. The header shows the channel, state, fps, sensor die temperature, I2C errors and the age of
+  the last frame.
+- Card states:
+  - `ok`: frames arrive.
+  - `absent`: no sensor answers at 0x29 on that channel.
+  - `init_failed`: the sensor didn't start. The reason is shown.
+  - `stale`: no frame for more than 1 s.
+- Cell colour shows distance: red is near, blue is far. The scale is 0–2000 mm by default and can be changed at the
+  top of the page.
+- Cell styling by target status:
+  - `5`: plain cell, valid reading.
+  - `6` / `9`: small marker, valid with lower confidence.
+  - `4` / `13`: hatched and dimmed with `?`, suspect reading (crosstalk or a reflection).
+  - `255`: grey `----`, no target.
+- A "Disconnected" banner appears if the drone stops answering. The page reconnects by itself.
+
+Data for scripts and debugging (from the laptop):
+
+```
+curl -s http://drone1.local:8080/api/frames | jq '.[] | {channel,state,fps,i2c_errors}'   # one snapshot
+curl -sN http://drone1.local:8080/events                                                  # live stream (SSE)
+```
+
+Notes:
+
+- Sensors are detected only at start. After you connect more sensors, restart the tool. Connect sensors with the power
+  off. Channels 6–7 need `--channels 0-7`.
+- All sensors share one 400 kHz I2C bus. With many sensors or `--res 8`, fps per sensor drops. Lower `--freq` to get
+  a steady rate. Keep `i2c_errors` at 0 and check `vcgencmd get_throttled` (`0x0` = power OK).
+- Exit codes:
+  - `0`: stopped with Ctrl-C.
+  - `1`: no sensor could be started.
+  - `2`: bad arguments, or the port is in use.
+  - `3`: the I2C bus is held by another process, or a sensor hung during start.
+
 ### Test servo
 
 Install dependencies

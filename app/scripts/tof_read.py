@@ -117,19 +117,24 @@ def init_sensor(bus, skip_init: bool, resolution: int, freq: int):
         except (OSError, RuntimeError) as exc:
             last = exc
             print(f"  init attempt {attempt}/{INIT_RETRIES} failed: {exc}")
+            aborted = getattr(bus, "aborted", None)
+            if aborted is not None and aborted.is_set():
+                break  # the watchdog gave up: do not spend the remaining retries on a dead bus
             time.sleep(1.0)
-    raise RuntimeError(f"sensor init failed after {INIT_RETRIES} attempts: {last}")
+    raise RuntimeError(f"sensor init failed after {attempt} attempt{'s' if attempt != 1 else ''}: {last}")
 
 
-def init_with_watchdog(bus, args: argparse.Namespace, freq: int, on_abort=None):
+def init_with_watchdog(bus, args: argparse.Namespace, freq: int, on_abort=None, guard: CountingBus | None = None):
     """Run init_sensor under a watchdog thread; `on_abort(message)` fires on timeout or repeated I2C errors.
 
     init_sensor must stay in the main thread: the ctypes driver declares no restype for its C functions, and in any
     other thread malloc hands out 64-bit addresses that get truncated to int (segfault in is_alive). A call stuck in
     the C driver cannot be interrupted, so the default on_abort ends the process with os._exit.
+    A caller that keeps using the sensor afterwards (tof_web) passes its own `guard` (a CountingBus around `bus`) so it
+    can read the error counters later.
     """
     on_abort = on_abort or (lambda message: hard_abort(bus, args.mux, message))
-    guard = CountingBus(bus, args.max_i2c_errors)
+    guard = guard or CountingBus(bus, args.max_i2c_errors)
     stop = threading.Event()
 
     def watch() -> None:
@@ -167,12 +172,18 @@ def hard_abort(bus, mux_addr: int, message: str) -> None:
     os._exit(EXIT_INIT_ABORTED)
 
 
-def print_frame(np, data, res: int, raw: bool, number: int, total: int) -> collections.Counter:
+def frame_arrays(np, data, res: int, raw: bool):
+    """(distance_mm, target_status) of one frame as res x res arrays; mirrored to scene orientation unless `raw`."""
     n = res * res
     dist = np.array(data.distance_mm).flatten()[:n].reshape(res, res)
     status = np.array(data.target_status).flatten()[:n].reshape(res, res)
     if not raw:
         dist, status = np.fliplr(dist), np.fliplr(status)
+    return dist, status
+
+
+def print_frame(np, data, res: int, raw: bool, number: int, total: int) -> collections.Counter:
+    dist, status = frame_arrays(np, data, res, raw)
     print(f"  frame {number}/{total}  (distance mm / status; '----' = no target; die temp {int(data.silicon_temp_degc)} C)")
     for r in range(res):
         cells = []
