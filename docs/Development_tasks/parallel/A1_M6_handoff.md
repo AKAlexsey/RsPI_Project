@@ -4,7 +4,7 @@ You are the **developer** taking over Track A, task A1, of the swarm-pi project.
 job is to finish the acceptance on `drone1` and hand it to the architect for review.
 
 - Work only in `/home/akalexsey/AI_Projects/swarm-wt-A` (git worktree, branch `track/A`). Use absolute paths.
-- The facts below are a snapshot from **2026-12-02 18:05**. Other agents work in parallel, so run §2 before you act.
+- The facts below are a snapshot from **2026-12-02 18:06**. Other agents work in parallel, so run §2 before you act.
 - If this file disagrees with the spec or the task file, they win. Tell the user about the difference.
 
 ## 1. Read first
@@ -34,13 +34,12 @@ ssh drone1.local 'uptime; systemctl is-active swarm.target swarm-comm swarm-tof 
 ```
 
 **The previous developer may still be running.** It is a subagent of the architect session, in this same worktree, and was
-active at 18:04, about to do step h. Two developers here would collide. Start only once the user confirms it has finished
-or was stopped. Signs of it: a held lock, a running play, uncommitted changes (step h edits a comment in an app file, such as
-`app/swarm/logic.py`) or commits after `bf230ca`. If it finished more than this file says, trust the board and the git log.
+active at 18:05, after step h, probably about to do step i. Two developers here would collide. Start only once the user confirms it has finished
+or was stopped. Signs of it: a held lock, a running play, uncommitted changes or commits after `e7385a7`. If it finished more than this file says, trust the board and the git log.
 
 ## 3. What exists
 
-Commit `bf230ca` on `track/A`, on top of `automate-setup` `d92d0f0`. Not pushed, not merged.
+Commit `e7385a7` on `track/A`, on top of `automate-setup` `aca1750` (rebased from `bf230ca`, same file contents). Not pushed, not merged.
 
 - `roles/services/`, `playbooks/services.yml`, the `services` entry in `site.yml`, one `# track A` block in `playbooks/verify.yml`.
 - **Removed items:** only `swarm-*.service` files whose first line is `# ANSIBLE MANAGED: services` are candidates. Names must
@@ -65,7 +64,7 @@ Commit `bf230ca` on `track/A`, on top of `automate-setup` `d92d0f0`. Not pushed,
 | e. kill | seen | SIGKILL 17:56:04.106, `restart counter is at 1` 17:56:06.175, `Started` 17:56:06.181: about 2.1 s |
 | f. `swarm-stop` / `swarm-start` | **partly** | `swarm.target` stopped 17:56:07, started 17:56:11, all three services followed. Missing: `swarm-status` showing no device owners, and `swarm-linkmon.timer` active, while stopped |
 | g. remove an item | seen | Without `swarm-logic`: `ok=22 changed=2`, unit gone, `swarm-linkmon.*` still there. Normal: `ok=21 changed=3`, unit back. Again: `ok=19 changed=0`. All `unreachable=0 failed=0`, services checks PASS |
-| h. deploy restarts target | **not seen** | |
+| h. deploy restarts target | seen | Trivial change in `logic.py`: `ok=4 changed=2 unreachable=0 failed=0`, journal 18:04:57.640 `Stopping swarm.target`, 18:04:57.849 `Reached target swarm.target`. Reverted and deployed again: `ok=4 changed=2 failed=0`; worktree clean. |
 | i. full `verify.yml` | **not seen** | The services checks alone passed inside `playbooks/services.yml` |
 
 Extra checks the architect asked for:
@@ -73,7 +72,7 @@ Extra checks the architect asked for:
 - Seen at 18:00: `systemd-analyze verify` printed nothing, but `swarm-logic.service` was absent then. Repeat it.
 - **Not seen:** `/run/swarm` and the other sockets surviving `systemctl stop` of a single service.
 
-The raw logs are in `/tmp/claude-1000/scr/` (`setup_pair.log`, `setup_3rd.log`, `g.log`, `g.sh`, `no_logic.yml`). `/tmp` may be cleared.
+The raw logs are in `/tmp/claude-1000/scr/` (`setup_pair.log`, `setup_3rd.log`, `g.log`, `g.sh`, `no_logic.yml`, `h.log`, `h.sh`). `/tmp` may be cleared.
 In `g.log` the listing after the second run is empty (that SSH call printed nothing; cause not checked).
 
 ## 5. Next steps
@@ -83,10 +82,9 @@ In `g.log` the listing after the second run is empty (that SSH call printed noth
    Then `make lint && make test`.
 3. Under one lock: `make setup HOST=drone1` twice; second run `changed=0`.
 4. Step f (missing parts), the single-service stop and `systemd-analyze verify`.
-5. Step h: a trivial comment in a Track A app file, `make deploy HOST=drone1`, journal shows the `swarm.target` restart. Revert, deploy again.
-6. Step i: `.venv/bin/ansible-playbook playbooks/verify.yml -l drone1`: 0 FAIL, services checks PASS.
-7. If you change role code: fix commit, then repeat step 3 and whatever the change affects.
-8. Post `READY: track/A <sha>` with the evidence on the board and report to the user. Include the task file's note that
+5. Step i: `.venv/bin/ansible-playbook playbooks/verify.yml -l drone1`: 0 FAIL, services checks PASS.
+6. If you change role code: fix commit, then repeat step 3 and whatever the change affects.
+7. Post `READY: track/A <sha>` with the evidence on the board and report to the user. Include the task file's note that
    `swarm-stop` is only needed before bench tools that open the same device (today's stubs open none). Then stop: the architect reviews and merges.
    M5 starts only when the user says so.
 
