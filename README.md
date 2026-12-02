@@ -248,6 +248,71 @@ pip3 install pyserial
 sudo apt install python3-serial -y
 ```
 
+### Flash the ESP32
+
+Writes the swarm firmware (JSON link + UART update) to a DOIT ESP32 DevKit V1 from the laptop over USB.
+You do this **once per board**. After M4 is merged, later updates go through the Pi ([docs/INSTALL.md](docs/INSTALL.md), step 5).
+
+**Before you start**
+- **Unplug the ESP32 from the Pi** (VIN, TX, RX, EN, GND). Never connect USB and the Pi at the same time: it can damage the board.
+- Close Arduino IDE and every serial monitor.
+- Flashing **erases the whole board**, including the old sketch and the drone ID.
+
+Run everything in the same terminal. Change the port if yours isn't `/dev/ttyUSB0`.
+
+```bash
+PORT=/dev/ttyUSB0
+FW=/home/akalexsey/AI_Projects/swarm-esp32-fw                # firmware source and tools
+PY=$FW/.venv/bin/python
+ESPTOOL=~/.platformio/packages/tool-esptoolpy/esptool.py
+
+# 1. The port must be free (prints nothing) and the files intact (two lines "OK")
+fuser $PORT
+cd /home/akalexsey/AI_Projects/swarm-coord/firmware/esp32
+sha256sum -c SHA256SUMS
+
+# 2. Check the chip. STOP unless it says "Chip is ESP32" and "Detected flash size: 4MB"
+$PY $ESPTOOL --port $PORT flash_id
+
+# 3. Erase, then write
+$PY $ESPTOOL --port $PORT erase_flash
+$PY $ESPTOOL --port $PORT --baud 460800 write_flash 0x0 firmware-merged.bin
+
+# 4. Check: prints the firmware version and the MAC
+$PY $FW/tools/devinfo.py --port $PORT
+cat VERSION
+```
+
+The check is good when:
+- `fw` equals `VERSION`, `partition` is `ota_0` and `ota_pending` is `False`.
+- `id` and `sha256` are empty. That is normal after a USB flash; write down the `mac`.
+
+Use `firmware-merged.bin` at `0x0` for USB. `firmware.bin` is only for updates through the Pi.
+
+**Set the drone ID** (stored on the board, survives updates through the Pi). Until Track B is merged, run it from its folder:
+
+```bash
+cd /home/akalexsey/AI_Projects/swarm-wt-B
+PYTHONPATH=app .venv/bin/python -m swarm.esp32.cli --port $PORT --no-gpio set-id DRONE_1
+PYTHONPATH=app .venv/bin/python -m swarm.esp32.cli --port $PORT --no-gpio info      # id: DRONE_1
+```
+
+Unplug USB before you wire the ESP32 to the Pi. Wiring and Pi setup: [docs/INSTALL.md](docs/INSTALL.md).
+
+**Changed the firmware code?** Build it, then flash `dist/firmware-merged.bin` instead of the published file
+(in step 3 use `$FW/dist/firmware-merged.bin`). Commit first: `make package` refuses uncommitted changes.
+One-time toolchain setup: `README.md` in that folder.
+
+```bash
+cd $FW && make test && make package
+```
+
+| Problem | Fix |
+|---|---|
+| `Permission denied` on the port | `sudo usermod -aG dialout $USER`, then log out and in |
+| Port busy | `fuser -v $PORT` shows the program; close it |
+| `Failed to connect` | Try another USB cable or port (some are charge-only). Hold the **BOOT** button while it says `Connecting...` |
+| Old firmware still boots | Repeat step 3, including the erase |
 
 
 ## Nice to have (deferred)
