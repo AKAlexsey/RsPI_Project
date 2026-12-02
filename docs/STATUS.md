@@ -1,6 +1,6 @@
 # swarm-pi: progress and handover
 
-Last updated: 2026-11-29, end of session. Branch `automate-setup`, nothing pushed, working tree clean.
+Last updated: 2026-12-02. Branch `automate-setup`, nothing pushed.
 
 The binding spec is [01_Ansible_automation.md](Development_tasks/01_Ansible_automation.md).
 This file records where we stopped and how to resume.
@@ -11,35 +11,29 @@ This file records where we stopped and how to resume.
 |---|---|---|
 | M1 skeleton, `common`, `boot_config`, vault | **Done** | Verified on drone1: 2nd run `changed=0`, verify all PASS |
 | M2 `uart_esp32` + `i2c` + reboot | **Done** | One automatic reboot. `/dev/serial0`→`ttyAMA0`, no getty, `/dev/i2c-1`, `0x70` PASS |
-| M3 `python_env`, `app_deploy`, helpers, scripts | **Software done**, 2 hardware items open | Deploy 3–5 s, `i2c_scan` OK, owner-refusal OK, verify 60 PASS / 1 WARN / 0 FAIL |
-| M3b `common`: Wi-Fi link heartbeat + watchdog switch | **Planned, next dev task** | Spec §4.1 (heartbeat committed). Watchdog: knob `common_watchdog_enable`, default **off** (agreed) |
+| M3 `python_env`, `app_deploy`, helpers, scripts | **Software done**, ToF OK, ESP32 echo open | Deploy 3–5 s, `i2c_scan` OK, owner-refusal OK, verify 60 PASS / 1 WARN / 0 FAIL. ToF through the mux verified 2026-12-02 |
+| M3b-1 `common`: Wi-Fi link heartbeat (`swarm-linkmon`) | **In progress** (developer) | Spec §4.1 |
+| M3b-2 `common`: watchdog knob | **Waiting for the user's decision** | The OS already enables it (see Drone1 facts). Default needs re-deciding |
 | M4 `esp32` + `esp32ctl` (uart_ota) | Not started | Needs the ESP32 on 5 V VIN and an OTA-capable sketch first |
 | M5–M8 | Not started | |
 
 ## Open hardware items (blocking)
 
-1. **The VL53L5CX firmware upload fails through the TCA9548A mux, but works when the sensor is wired directly to the Pi.**
-   - Direct test (2026-11-29 evening, legacy `test_tof.py`, 400 kHz): the firmware uploaded and live 8×8 frames streamed.
-     Sensor, kernel, driver, venv and power are fine.
-   - Through the mux (channel 0): EIO on the first long write, at both 400 and 100 kHz.
-     The mux ran at 3.9 V earlier and is a generic clone.
-   - Channel 1 test (same evening): the sensor is detected at 0x29 on channel 1, but init never finishes
-     (100 s timeout; I/O errors are intermittent, not consecutive like on channel 0).
-     **Conclusion: the mux itself is faulty or unsuitable**, since both channels fail and direct wiring works.
-   - **Next:** replace the TCA9548A (another module, ideally a genuine Adafruit #2717 or SparkFun) and retest
-     on channels 0 and 1. Until then, develop with the sensor wired directly. Decide later whether 6 sensors use
-     a mux, or LPn-based address reassignment (6 GPIOs, would need spec §1.2 changes).
-   - Current wiring: the sensor is on **mux channel 1** (mux VCC→Pi pin 1, SDA/SCL→pins 3/5, sensor VIN→pin 4).
-2. **The ESP32 is disconnected.** It ran on a faulty AMS1117 rail at **3.9 V** on its 3V3 pin (absolute max 3.6 V).
-   Reconnect it via **5 V → its VIN pin**, never 3V3, and never from the Pi's 3.3 V.
+1. ~~VL53L5CX firmware upload fails through the TCA9548A mux~~ **Resolved 2026-12-02** after the supply voltages were fixed
+   (mux on 3.3 V, each ToF on 4.8 V). Three sensors on mux channels 0, 1, 2: upload 2.5–3.5 s at 400 kHz with 0 I2C errors
+   (9 uploads); all three ranging together at 15 Hz each for 30 s, 0 errors in 4956 transfers, no kernel I2C messages.
+   The 6-sensor design keeps the mux (no LPn address reassignment needed).
+   Open: channels 0/1 read 0–7 mm over half the grid (something on or near the lens, e.g. protective film); recheck aimed at a wall.
+   A live browser viewer (`tof_web.py`) is being written separately.
+2. **ESP32 now powered via VIN at 4.8 V** (2026-12-02). Earlier it ran at **3.9 V** on its 3V3 pin (absolute max 3.6 V).
    Before M4: run a UART loopback test (jumper GPIO14↔GPIO15) to confirm Pi GPIO15 survived 3.9 V logic.
    Find out which sketch is on the ESP32: it was silent at 115200.
 3. **The power distribution board's AMS1117 3.3 V output is faulty** (3.9 V under load). Don't use it.
 
 ## Current bench wiring (drone1, temporary)
 
-- TCA9548A VCC→Pi pin 1 (3V3), SDA/SCL→pins 3/5. ToF breakout on **mux channel 1**, VIN→Pi pin 4 (5V). Common GND.
-- ESP32 disconnected.
+- TCA9548A on 3.3 V, SDA/SCL→pins 3/5. Three ToF breakouts on **mux channels 0, 1, 2**, each on 4.8 V. Common GND.
+- ESP32 on VIN 4.8 V (UART loopback test still pending).
 - Spec changes to the power wiring (§1.1, §1.2 pin 1/17 powering the mux, Appendix A "no separate 3.3 V rail")
   are **on hold** until the final drone wiring is decided.
 
@@ -49,6 +43,11 @@ This file records where we stopped and how to resume.
   An avahi name conflict after quick reboots renamed it once; `sudo systemctl restart avahi-daemon` fixes it.
 - Passwordless sudo via `/etc/sudoers.d/010_akalexsey-nopasswd` (manual). No `vault.yml` exists yet;
   run `make vault-init` to store the sudo password for future drones.
+- **Hardware watchdog is ON by default on this image:** `raspberrypi-sys-mods` ships
+  `/usr/lib/systemd/system.conf.d/40-rpi-enable-watchdog.conf` (`RuntimeWatchdogSec=1m`, `RebootWatchdogSec=2m`);
+  PID 1 holds `/dev/watchdog0` (BCM2835, timeout 60 s). So a real kernel/PID 1 freeze reboots the Pi within ~1 min;
+  the earlier hangs that needed a power cycle were therefore probably not full system freezes.
+- `iw` is in `/sbin` (not in a normal user's PATH); `vcgencmd` needs `/dev/vcio` (root-only).
 - Leftover drift: config.txt **line 6** `dtparam=i2c_arm=on,i2c_arm_baudrate=400000` (added by raspi-config).
   It is harmless and verify WARNs about it. Restore it by hand:
   `sudo sed -i '6s/^dtparam=i2c_arm=on,i2c_arm_baudrate=400000$/#dtparam=i2c_arm=on/' /boot/firmware/config.txt`
@@ -58,6 +57,7 @@ This file records where we stopped and how to resume.
 
 ## Questions waiting for the user
 
+0. Watchdog (M3b-2): keep the OS default on and manage it explicitly (recommended), or turn it off as agreed earlier?
 1. Add the avahi self-heal to the heartbeat? (If the announced name isn't `<hostname>.local`, warn and restart avahi.)
 2. Set a DHCP reservation for drone1 at 192.168.2.169?
 3. Which ESP32 sketch should run for M4? (The OTA-capable firmware must be flashed once over USB from the laptop.)

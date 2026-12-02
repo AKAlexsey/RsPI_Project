@@ -254,6 +254,11 @@ Every role:
   (identifier `swarm-linkmon`): uptime, wlan0 signal/bitrate (`iw dev wlan0 link`), default-gateway ping
   (`ping -c1 -W2`, ok/fail + rtt), throttled flags. Read-only: never touches the link. Knob `common_linkmon_enable: true`.
   After an outage: lines continue with ping failing → Wi-Fi stall; lines stop → system freeze.
+  Details: script `/usr/local/sbin/swarm-linkmon` (knob `common_linkmon_script`; `--gateway <ip>` overrides the
+  default route for testing). Runs as root because `vcgencmd` needs `/dev/vcio` (root-only) and `iw` lives in `/sbin`,
+  hardened with `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `NoNewPrivileges=yes`. Priority `info` when
+  the ping succeeds, `warning` when it fails or there is no default route; the script always exits 0 (a failed check
+  is data, not a unit failure). Knob false → timer stopped/disabled, units and script removed.
 - Add `swarm_user` to groups: `dialout`, `i2c`, `gpio`.
 - Install helper commands into `/usr/local/bin` (§9).
 
@@ -438,7 +443,9 @@ Each role entry: `when: features.<name> | default(false)` and `tags: [<name>]`.
 - One systemd **template file per service**, rendered from data — adding a service = adding a list item, no new role.
 - All swarm services are `PartOf=swarm.target`; `swarm.target` is `WantedBy=multi-user.target` (enabled only if `services_autostart`).
 - `systemctl restart swarm.target` restarts the whole stack; individual services can be restarted alone.
-- Units for services removed from the list (matching `swarm-*.service`) are stopped, disabled and deleted.
+- Units for services removed from the list are stopped, disabled and deleted. Only units rendered by this role
+  are candidates: each carries the header line `# ANSIBLE MANAGED: services`. Units of other roles that share the
+  `swarm-` prefix (`swarm-linkmon.*` from `common`, `swarm-wifi-guard.service` from `wifi_guard`) are never touched.
 
 ### 7.2 Service list shape
 ```yaml
