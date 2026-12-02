@@ -68,13 +68,22 @@
   ansible.builtin.set_fact:
     esp32_running_known: "{{ esp32_info_json.sha256 is defined }}"
     esp32_running_sha: "{{ esp32_info_json.sha256 | default('') }}"
+    esp32_running_pending: "{{ esp32_info_json.ota_pending | default(false) | bool }}"
 
-# force | running sha empty (an image flashed over USB: the Pi always flashes) | new file that is not running already
+# The file's image runs but is unconfirmed (a flash cut before ota_confirm): it is NOT installed, it rolls back 30 s after boot.
+# `esp32ctl flash` then confirms it without a transfer (result "confirmed").
+- name: Work out whether the running image is the file's image and still unconfirmed
+  ansible.builtin.set_fact:
+    esp32_running_unconfirmed: "{{ esp32_running_known | bool and esp32_running_pending | bool and esp32_running_sha == esp32_file_sha }}"
+
+# force | running sha empty (an image flashed over USB: the Pi always flashes) | the file's image runs unconfirmed |
+# new file that is not running already
 - name: Compute the flash decision
   ansible.builtin.set_fact:
     esp32_flash_needed: >-
       {{ esp32_force_flash | bool or
          (esp32_running_known | bool and esp32_running_sha == '') or
+         esp32_running_unconfirmed | bool or
          (esp32_file_sha != esp32_flashed_sha and not (esp32_running_known | bool and esp32_running_sha == esp32_file_sha)) }}
 
 - name: "NOTICE: the recorded firmware is not the one the ESP32 runs"
@@ -91,20 +100,23 @@
 
 - name: Say what a real run would flash
   ansible.builtin.debug:
-    msg: "Would flash {{ esp32_artifact_by_method[esp32_flash_method] | basename }} ({{ esp32_file_sha }}) to the ESP32 on {{ inventory_hostname }}"
+    msg: >-
+      Would {{ 'confirm the unconfirmed image already running (no transfer):' if esp32_running_unconfirmed | bool else 'flash' }}
+      {{ esp32_artifact_by_method[esp32_flash_method] | basename }} ({{ esp32_file_sha }}) on the ESP32 on {{ inventory_hostname }}
   when:
     - ansible_check_mode
     - esp32_flash_needed | bool
 
 # `esp32ctl flash` stops the services that own the UART, streams the image, confirms it and restarts the services (also on
-# failure). A failing flash fails the play; in check mode the command module skips it.
+# failure). When the file's image already runs unconfirmed it only confirms it. A failing flash fails the play; in check mode
+# the command module skips it.
 - name: Flash the ESP32 over the UART
   ansible.builtin.command:
     argv: >-
       {{ [esp32_wrapper_path, 'flash', esp32_state_dir ~ '/' ~ (esp32_artifact_by_method[esp32_flash_method] | basename), '--json'] +
          (['--force'] if esp32_force_flash | bool else []) }}
   register: esp32_flash
-  changed_when: esp32_flash.rc == 0 and (esp32_flash.stdout | from_json).result == 'flashed'
+  changed_when: esp32_flash.rc == 0 and (esp32_flash.stdout | from_json).result in ['flashed', 'confirmed']
   when: esp32_flash_needed | bool
 
 - name: Parse the flash result
@@ -113,7 +125,8 @@
       {{ (esp32_flash.stdout | from_json)
          if (esp32_flash.rc | default(1) == 0 and esp32_flash.stdout | default('') | length > 0) else {} }}
 
-# The image is known to be on the ESP32: it was just flashed (or the device already had it), or it is the running one.
+# The image is known to be on the ESP32: it was just flashed or confirmed (or the device already had it), or it is the
+# running one. NEVER while the image is unconfirmed: it rolls back after 30 s, and the hash would stop the next run from flashing.
 - name: Record the hash of the firmware on the ESP32
   ansible.builtin.copy:
     content: "{{ esp32_file_sha }}  {{ esp32_artifact_by_method[esp32_flash_method] | basename }}\n"
@@ -122,8 +135,9 @@
     group: "{{ swarm_user }}"
     mode: "0644"
   when: >-
-    esp32_flash_json | length > 0 or
-    (esp32_running_known | bool and esp32_running_sha == esp32_file_sha)
+    (esp32_flash_json | length > 0 and not (esp32_flash_json.ota_pending | default(false) | bool)) or
+    (esp32_flash_json | length == 0 and esp32_running_known | bool and esp32_running_sha == esp32_file_sha and
+     not (esp32_running_pending | bool))
 
 - name: Collect the ESP32 MAC and firmware version
   ansible.builtin.import_tasks: collect.yml

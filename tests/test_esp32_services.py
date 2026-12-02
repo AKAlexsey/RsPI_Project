@@ -69,7 +69,8 @@ def test_sudo_is_used_for_start_and_stop_unless_root():
     runner = Runner()
     services.Systemctl(runner, euid=1000).stop("swarm-comm")
     services.Systemctl(runner, euid=0).start("swarm-comm")
-    assert runner.calls == [["sudo", "-n", "systemctl", "stop", "swarm-comm"], ["systemctl", "start", "swarm-comm"]]
+    # plain `sudo` (as swarm-stop does): the sudo user normally has a password, so `sudo -n` would fail for an interactive run
+    assert runner.calls == [["sudo", "systemctl", "stop", "swarm-comm"], ["systemctl", "start", "swarm-comm"]]
 
 
 def test_is_active_needs_no_sudo():

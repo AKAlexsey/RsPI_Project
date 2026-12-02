@@ -70,7 +70,11 @@ Runner = Callable[..., Any]
 
 
 class Systemctl:
-    """`systemctl` calls; start/stop go through `sudo -n` when not root (as swarm-stop does)."""
+    """`systemctl` calls; start/stop go through plain `sudo` when not root (as swarm-stop does).
+
+    Plain, not `sudo -n`: the sudo user normally has a password, so an interactive `esp32ctl flash` may prompt for it on
+    the terminal (the prompt goes to /dev/tty, not through the captured pipes). The call timeout still applies.
+    """
 
     def __init__(self, run: Runner = subprocess.run, euid: int | None = None) -> None:
         self._run = run
@@ -90,7 +94,7 @@ class Systemctl:
     def _privileged(self, verb: str, unit: str, timeout: float) -> None:
         argv = ["systemctl", verb, unit]
         if self._euid != 0:
-            argv = ["sudo", "-n", *argv]
+            argv = ["sudo", *argv]
         try:
             proc = self._run(argv, capture_output=True, text=True, timeout=timeout, check=False)
         except (OSError, subprocess.SubprocessError) as exc:
