@@ -103,7 +103,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
-def init_sensor(bus, skip_init: bool, resolution: int, freq: int):
+def init_sensor(bus, skip_init: bool, resolution: int, freq: int, start_ranging: bool = True):
+    """Upload the firmware (unless `skip_init`), set resolution and frequency and, by default, start ranging.
+    `start_ranging=False` leaves the sensor configured but idle (tof_web's init child; the parent starts it later)."""
     from vl53l5cx_ctypes import VL53L5CX
 
     last: Exception | None = None
@@ -112,7 +114,8 @@ def init_sensor(bus, skip_init: bool, resolution: int, freq: int):
             sensor = VL53L5CX(i2c_addr=SENSOR_ADDR, i2c_dev=bus, skip_init=skip_init)
             sensor.set_resolution(resolution * resolution)  # must precede start_ranging()
             sensor.set_ranging_frequency_hz(freq)
-            sensor.start_ranging()
+            if start_ranging:
+                sensor.start_ranging()
             return sensor
         except (OSError, RuntimeError) as exc:
             last = exc
@@ -124,14 +127,15 @@ def init_sensor(bus, skip_init: bool, resolution: int, freq: int):
     raise RuntimeError(f"sensor init failed after {attempt} attempt{'s' if attempt != 1 else ''}: {last}")
 
 
-def init_with_watchdog(bus, args: argparse.Namespace, freq: int, on_abort=None, guard: CountingBus | None = None):
+def init_with_watchdog(bus, args: argparse.Namespace, freq: int, on_abort=None, guard: CountingBus | None = None,
+                       start_ranging: bool = True):
     """Run init_sensor under a watchdog thread; `on_abort(message)` fires on timeout or repeated I2C errors.
 
     init_sensor must stay in the main thread: the ctypes driver declares no restype for its C functions, and in any
     other thread malloc hands out 64-bit addresses that get truncated to int (segfault in is_alive). A call stuck in
     the C driver cannot be interrupted, so the default on_abort ends the process with os._exit.
     A caller that keeps using the sensor afterwards (tof_web) passes its own `guard` (a CountingBus around `bus`) so it
-    can read the error counters later.
+    can read the error counters later. `start_ranging=False` is passed on to init_sensor.
     """
     on_abort = on_abort or (lambda message: hard_abort(bus, args.mux, message))
     guard = guard or CountingBus(bus, args.max_i2c_errors)
@@ -155,7 +159,8 @@ def init_with_watchdog(bus, args: argparse.Namespace, freq: int, on_abort=None, 
     watchdog = threading.Thread(target=watch, name="tof-init-watchdog", daemon=True)
     watchdog.start()
     try:
-        return init_sensor(guard, args.skip_init, args.resolution, freq)
+        extra = {} if start_ranging else {"start_ranging": False}  # keep the call shape for callers that patch init_sensor
+        return init_sensor(guard, args.skip_init, args.resolution, freq, **extra)
     finally:
         stop.set()
         watchdog.join()

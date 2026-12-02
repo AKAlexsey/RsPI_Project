@@ -12,16 +12,25 @@ thread - the ctypes driver declares no restype, so in any other thread malloc'ed
 segfaults on aarch64. The HTTP server runs in daemon threads that only read the latest frames from a FrameStore
 (lock + condition); they never touch I2C.
 
-Init and the watchdog (per channel): each sensor gets its own CountingBus guard around the raw SMBus and is initialised
-one after the other through tof_read.init_with_watchdog. A channel without a device at 0x29 is `absent`; a failed or
-aborted init (init timeout, repeated I2C errors) is `init_failed` and the tool carries on with the other channels. The
-watchdog thread only records the reason and aborts the guard, which turns all transfers into no-ops so the C driver
-unwinds. A driver that is truly stuck inside C cannot be recovered in-process: if init_sensor has still not returned
-INIT_ABORT_GRACE_S seconds after the abort, tof_read.hard_abort switches the mux off and ends the process (exit 3).
-Measured on drone1: once the guard is aborted in the middle of the firmware upload the driver does NOT unwind (it polls
-status registers that now read zeros; still running after 7 minutes, also with its sleeps removed), so a watchdog abort
-of a running init always ends in that exit 3. Only failures that raise quickly (sensor not alive, init error) are
-reported per channel as `init_failed` while the tool carries on.
+Init (per channel, in a child process): the C driver cannot be recovered in-process once it hangs or fails in the
+middle of the firmware upload, so every sensor is initialised by a throwaway child (this script with the internal
+`--init-child` option), one channel after the other. The child selects the channel, probes 0x29 (`absent` otherwise),
+runs the firmware upload under tof_read's watchdog (init timeout, consecutive I2C errors: the child ends itself with
+exit 3), sets resolution and frequency, leaves the sensor idle, switches the mux off and prints one JSON result line.
+The parent kills a child that is still running init_timeout + INIT_ABORT_GRACE_S seconds after its start (mux off from
+the parent), and any child failure only marks THAT channel `init_failed` (with the reason) while the others continue.
+For every successful channel the parent then attaches in its main thread: `VL53L5CX(skip_init=True)` + `start_ranging()`
+only. set_resolution/set_ranging_frequency_hz are NOT called there: skip_init skips vl53l5cx_init, the only place that
+reads the sensor's offset/xtalk calibration into the driver, and set_resolution would send that (zeroed) buffer back.
+start_ranging, check_data_ready, get_ranging_data and stop_ranging only use the I2C platform, the driver's temp buffer
+and the fields start_ranging sets itself (data_read_size, streamcount).
+
+Fault injection (bench only; read by the init child only): SWARM_TOF_INIT_FAULT="<channel>:<kind>", e.g.
+`SWARM_TOF_INIT_FAULT=1:hang swarm-run tof_web.py --channels 0-2 --init-timeout 10`.
+  hang  the child's I2C wrapper blocks forever after ~200 transfers (mid firmware upload) and the child's own watchdog
+        is off, so only the parent's kill ends it: channel reported `hung during firmware upload, killed after X s`.
+  i2c   every transfer after ~200 successful ones fails with EIO: the child's watchdog aborts (exit 3) and the reason
+        names the consecutive I2C errors.
 
 Runtime: a frame is dropped when the guard counted a failed transfer during data_ready()/get_data() (the driver swallows
 errors and would return a corrupt frame). When the guard trips (too many consecutive errors) the channel stops being
@@ -29,7 +38,7 @@ polled and is reported `stale` with the reason. The HTTP port is bound before th
 fails fast with exit 2) but connections are only served once init is finished.
 
 Exit codes: 0 stopped by Ctrl-C/SIGTERM/SIGHUP, 1 no sensor could be started, 2 bad arguments or port in use, 3 the
-I2C bus is owned by another process (or the init watchdog gave up).
+I2C bus is owned by another process.
 """
 
 from __future__ import annotations
@@ -37,9 +46,11 @@ from __future__ import annotations
 import argparse
 import collections
 import json
+import os
 import pathlib
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -51,7 +62,7 @@ sys.path.insert(0, str(_HERE.parent))
 sys.path.insert(0, str(_HERE))
 
 from swarm import config, devices, i2c, tofstatus  # noqa: E402
-import tof_read  # noqa: E402  (shared init code: CountingBus, init_with_watchdog, hard_abort, frame_arrays)
+import tof_read  # noqa: E402  (shared init code: CountingBus, init_with_watchdog, frame_arrays)
 
 SENSOR_ADDR = tof_read.SENSOR_ADDR
 DEFAULT_CHANNELS = "0-5"
@@ -63,11 +74,16 @@ STALE_AFTER_S = 1.0  # no frame for this long -> state "stale" (raised to 3 fram
 FPS_WINDOW_S = 2.0
 SSE_MAX_HZ = 15
 SSE_REFRESH_S = 1.0  # resend at least this often so frame ages keep moving when no frame arrives
-INIT_ABORT_GRACE_S = 10.0
+INIT_ABORT_GRACE_S = 10.0  # the parent kills an init child this long after the child's own init timeout
+CHILD_POLL_S = 0.2  # how often the parent checks for a shutdown request while a child runs
+FAULT_ENV = "SWARM_TOF_INIT_FAULT"
+FAULT_AFTER_TRANSFERS = 200  # injected faults start after this many successful transfers (mid firmware upload)
 SUMMARY_INTERVAL_S = 10.0
 POLL_SLEEP_S = 0.002
 MUX_ERROR_LIMIT = 50  # consecutive failed mux channel selects before a channel is given up
 EXIT_PORT_ERROR = 2
+EXIT_CHILD_ABSENT = 10  # init child: nothing answers at 0x29 (exit 3 = tof_read's watchdog gave up, 11 = init failed)
+EXIT_CHILD_FAILED = 11
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -89,8 +105,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help=f"give up on one sensor after this many seconds of init (default {tof_read.DEFAULT_INIT_TIMEOUT:g})")
     p.add_argument("--max-i2c-errors", type=int, default=tof_read.DEFAULT_MAX_I2C_ERRORS,
                    help=f"give up on a sensor after this many consecutive I2C errors (default {tof_read.DEFAULT_MAX_I2C_ERRORS})")
+    p.add_argument("--init-child", action="store_true", help=argparse.SUPPRESS)  # internal: init ONE sensor, see child_main
+    p.add_argument("--channel", type=int, default=None, help=argparse.SUPPRESS)  # internal: the channel of --init-child
     p.set_defaults(skip_init=False)  # tof_read.init_with_watchdog reads args.skip_init
     args = p.parse_args(argv)
+    if args.init_child:
+        try:
+            i2c.validate_channel(-1 if args.channel is None else args.channel)
+        except ValueError as exc:
+            p.error(f"--init-child needs a valid --channel: {exc}")
 
     try:
         args.channel_list = list(dict.fromkeys(i2c.parse_channels(args.channels)))
@@ -311,53 +334,138 @@ class InitResult:
     seconds: float
 
 
-def _abort_reason(guard: tof_read.CountingBus) -> str:
-    """Why a guard is aborted although the watchdog did not report (the guard trips itself in i2c_rdwr, or a signal)."""
-    if guard.consecutive_errors >= guard.max_errors:
-        return (f"sensor init aborted after {guard.consecutive_errors} consecutive I2C errors ({guard.total_errors} errors in "
-                f"{guard.transfers} transfers, last: {guard.last_error}). {tof_read.HINT}")
-    return "init interrupted (shutdown requested)"
+def child_command(args: argparse.Namespace, channel: int) -> list[str]:
+    """Command line of the init child for one channel (this script in its internal --init-child mode)."""
+    return [
+        sys.executable, str(pathlib.Path(__file__).resolve()), "--init-child", "--channel", str(channel),
+        "--res", str(args.resolution), "--freq", str(args.freq), "--bus", str(args.bus), "--mux", str(args.mux),
+        "--init-timeout", f"{args.init_timeout:g}", "--max-i2c-errors", str(args.max_i2c_errors),
+    ]
 
 
-def init_channel(raw_bus, args: argparse.Namespace, channel: int, grace: float = INIT_ABORT_GRACE_S, on_guard=None) -> InitResult:
-    """Probe and start the sensor on one mux channel. Never raises for a bad sensor; may end the process (hard_abort)
-    when the C driver does not return `grace` seconds after the watchdog aborted it."""
+def _stderr_tail(text: str, lines: int = 3) -> str:
+    tail = [ln.strip() for ln in text.strip().splitlines() if ln.strip()][-lines:]
+    return " | ".join(tail) if tail else "no output"
+
+
+def _child_result_line(stdout: str) -> dict | None:
+    """The JSON result line of a child: the last stdout line that is a JSON object (the driver prints other text too)."""
+    for line in reversed(stdout.strip().splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                data = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(data, dict):
+                return data
+    return None
+
+
+def interpret_child(returncode: int, stdout: str, stderr: str) -> tuple[str, str | None]:
+    """(state, reason) for a child that ended by itself. state: ok | absent | init_failed."""
+    result = _child_result_line(stdout)
+    reason = str(result["error"]) if result and result.get("error") else None
+    if returncode == 0:
+        if result and result.get("state") == "ok":
+            return "ok", None
+        return "init_failed", "init child exited 0 without a valid result"
+    if returncode == EXIT_CHILD_ABSENT:
+        return "absent", reason or f"no device answers at 0x{SENSOR_ADDR:02x}"
+    if returncode == EXIT_CHILD_FAILED:
+        return "init_failed", reason or f"init child failed: {_stderr_tail(stderr)}"
+    if returncode == tof_read.EXIT_INIT_ABORTED:  # tof_read.hard_abort in the child: the message is on stderr
+        marks = [ln.strip() for ln in stderr.splitlines() if "ERROR:" in ln]
+        msg = marks[-1].split("ERROR:", 1)[1].strip() if marks else _stderr_tail(stderr)
+        return "init_failed", msg
+    if returncode < 0:
+        return "init_failed", f"init child killed by signal {-returncode}: {_stderr_tail(stderr)}"
+    return "init_failed", f"init child failed (exit {returncode}): {_stderr_tail(stderr)}"
+
+
+def run_init_child(args: argparse.Namespace, channel: int, stop: threading.Event | None = None) -> InitResult:
+    """Initialise one sensor in a child process. Never raises for a bad sensor; the result has no runtime.
+
+    The child runs in its own session (a terminal Ctrl-C reaches only the parent) and is killed when it outlives
+    init_timeout + INIT_ABORT_GRACE_S or when a shutdown is requested.
+    """
     started = time.monotonic()
+    limit = args.init_timeout + INIT_ABORT_GRACE_S
+    stop = stop or threading.Event()
 
-    def result(state: str, error: str | None, runtime: ChannelRuntime | None = None) -> InitResult:
-        return InitResult(state, error, runtime, time.monotonic() - started)
+    def result(state: str, error: str | None) -> InitResult:
+        return InitResult(state, error, None, time.monotonic() - started)
 
     try:
-        i2c.select_channel(raw_bus, args.mux, channel)
+        proc = subprocess.Popen(child_command(args, channel), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, start_new_session=True)
     except OSError as exc:
-        return result("init_failed", f"mux channel select failed: {exc}")
-    if not i2c.probe(raw_bus, SENSOR_ADDR):
-        return result("absent", f"no device answers at 0x{SENSOR_ADDR:02x}")
-
-    guard = tof_read.CountingBus(raw_bus, args.max_i2c_errors)
-    if on_guard:
-        on_guard(guard)
-    reasons: list[str] = []
-    returned = threading.Event()
-
-    def on_abort(message: str) -> None:  # runs in the watchdog thread: record, then supervise the main thread
-        reasons.append(message)
-
-        def supervise() -> None:
-            if not returned.wait(grace):
-                tof_read.hard_abort(raw_bus, args.mux, f"channel {channel}: {message} (driver still stuck after {grace:g} s)")
-
-        threading.Thread(target=supervise, name=f"tof-abort-grace-{channel}", daemon=True).start()
-
+        return result("init_failed", f"cannot start the init child: {exc}")
+    killed = None
     try:
-        sensor = tof_read.init_with_watchdog(raw_bus, args, args.freq, on_abort=on_abort, guard=guard)
-    except (RuntimeError, OSError) as exc:
-        return result("init_failed", reasons[0] if reasons else (_abort_reason(guard) if guard.aborted.is_set() else str(exc)))
+        while True:
+            try:
+                out, err = proc.communicate(timeout=CHILD_POLL_S)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+            if stop.is_set():
+                killed = "interrupted (shutdown requested)"
+            elif time.monotonic() - started >= limit:
+                killed = f"hung during firmware upload, killed after {time.monotonic() - started:.0f} s"
+            if killed:
+                proc.kill()  # kernel I2C transfers are atomic per i2c_rdwr, so the bus is not left half-written
+                try:
+                    proc.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+                return result("init_failed", killed)
     finally:
-        returned.set()
-    if guard.aborted.is_set():  # a sensor object can come back from a driver that ran on no-op transfers
-        return result("init_failed", reasons[0] if reasons else _abort_reason(guard))
-    return result("ok", None, ChannelRuntime(channel, sensor, guard))
+        if proc.poll() is None:
+            proc.kill()
+    state, reason = interpret_child(proc.returncode, out, err)
+    return result(state, reason)
+
+
+def attach_sensor(raw_bus, args: argparse.Namespace, channel: int) -> ChannelRuntime:
+    """Attach to the sensor that the init child left configured, in the main thread: skip_init + start_ranging ONLY.
+
+    set_resolution / set_ranging_frequency_hz must not be called here: a skip_init instance never ran
+    vl53l5cx_init, so its offset/xtalk calibration buffers are zero and set_resolution would write them to the sensor.
+    start_ranging reads resolution and frequency from the sensor itself.
+    """
+    from vl53l5cx_ctypes import VL53L5CX
+
+    i2c.select_channel(raw_bus, args.mux, channel)
+    guard = tof_read.CountingBus(raw_bus, args.max_i2c_errors)
+    sensor = VL53L5CX(i2c_addr=SENSOR_ADDR, i2c_dev=guard, skip_init=True)  # RuntimeError when the sensor is not alive
+    sensor.start_ranging()  # the wrapper discards the C status: judge the attach by the I2C errors it saw
+    if guard.total_errors:
+        try:
+            sensor.stop_ranging()
+        except Exception:  # noqa: BLE001 - best effort, the reason below is what matters
+            pass
+        raise RuntimeError(f"attach failed: {guard.total_errors} I2C errors in {guard.transfers} transfers "
+                           f"(last: {guard.last_error})")
+    return ChannelRuntime(channel, sensor, guard)
+
+
+def init_channel(raw_bus, args: argparse.Namespace, channel: int, stop: threading.Event | None = None) -> InitResult:
+    """Initialise one channel in a child, then attach to it. Never raises for a bad sensor, never ends the process."""
+    started = time.monotonic()
+    res = run_init_child(args, channel, stop)
+    if res.state != "ok":
+        if res.state != "absent":
+            try:
+                i2c.disable_all(raw_bus, args.mux)  # a killed or crashed child may have left its channel selected
+            except OSError:
+                pass
+        return res
+    try:
+        runtime = attach_sensor(raw_bus, args, channel)
+    except (OSError, RuntimeError) as exc:
+        return InitResult("init_failed", f"attach after init failed: {exc}", None, time.monotonic() - started)
+    return InitResult("ok", None, runtime, time.monotonic() - started)
 
 
 def _give_up(store: FrameStore, rt: ChannelRuntime, reason: str) -> None:
@@ -421,6 +529,87 @@ def stop_sensors(raw_bus, args: argparse.Namespace, runtimes: list[ChannelRuntim
 
 
 # --------------------------------------------------------------------------------------------------------------
+# init child (internal mode: `tof_web.py --init-child --channel N ...`, started by run_init_child)
+
+
+def parse_fault(text: str | None, channel: int) -> str | None:
+    """Fault kind (hang | i2c) of SWARM_TOF_INIT_FAULT="<channel>:<kind>" when it targets `channel`, else None."""
+    if not text:
+        return None
+    chan, _, kind = text.strip().partition(":")
+    if kind not in ("hang", "i2c") or not chan.strip().isdigit():
+        print(f"WARN: ignoring invalid {FAULT_ENV}={text!r} (expected '<channel>:hang' or '<channel>:i2c')", file=sys.stderr, flush=True)
+        return None
+    return kind if int(chan) == channel else None
+
+
+class FaultBus:
+    """Bench fault injection around the SMBus of an init child: after `after` transfers every i2c_rdwr either blocks
+    forever (hang) or fails with EIO (i2c). Everything else (mux writes, probes) goes straight to the real bus."""
+
+    def __init__(self, bus, kind: str, after: int = FAULT_AFTER_TRANSFERS) -> None:
+        self._bus, self.kind, self.after, self.count = bus, kind, after, 0
+
+    def i2c_rdwr(self, *msgs) -> None:
+        self.count += 1
+        if self.count > self.after:
+            if self.kind == "hang":
+                threading.Event().wait()  # never returns: only a kill from the parent ends this process
+            raise OSError(5, "Input/output error (injected fault)")
+        self._bus.i2c_rdwr(*msgs)
+
+    def __getattr__(self, name):
+        return getattr(self._bus, name)
+
+
+def child_main(args: argparse.Namespace) -> int:
+    """Initialise ONE sensor in this throwaway process and report on stdout (one JSON line) and the exit code.
+
+    0 ok (sensor configured, idle, mux off) | EXIT_CHILD_ABSENT | EXIT_CHILD_FAILED (reason in the JSON) | 3 tof_read's
+    watchdog ended the process (reason on stderr). The parent owns the bus check (devices.require_free), so it is not
+    repeated here. Everything runs in the main thread, as the ctypes driver requires.
+    """
+    from smbus2 import SMBus
+
+    started = time.monotonic()
+    channel = args.channel
+
+    def report(state: str, error: str | None = None) -> None:
+        print(json.dumps({"state": state, "seconds": round(time.monotonic() - started, 2), "error": error}), flush=True)
+
+    fault = parse_fault(os.environ.get(FAULT_ENV), channel)
+    with SMBus(args.bus) as raw_bus:
+        try:
+            try:
+                i2c.select_channel(raw_bus, args.mux, channel)
+            except OSError as exc:
+                report("init_failed", f"mux channel select failed: {exc}")
+                return EXIT_CHILD_FAILED
+            if not i2c.probe(raw_bus, SENSOR_ADDR):
+                report("absent", f"no device answers at 0x{SENSOR_ADDR:02x}")
+                return EXIT_CHILD_ABSENT
+            bus = FaultBus(raw_bus, fault) if fault else raw_bus
+            try:
+                if fault == "hang":  # no watchdog: this is a child that is stuck for good, only the parent can end it
+                    sensor = tof_read.init_sensor(tof_read.CountingBus(bus, args.max_i2c_errors), False, args.resolution,
+                                                  args.freq, start_ranging=False)
+                else:
+                    # default on_abort = tof_read.hard_abort: mux off + os._exit(3), exactly right in a throwaway child
+                    sensor = tof_read.init_with_watchdog(bus, args, args.freq, start_ranging=False)
+            except (RuntimeError, OSError) as exc:
+                report("init_failed", str(exc))
+                return EXIT_CHILD_FAILED
+            del sensor  # no stop_ranging needed: it never ranged
+            report("ok")
+            return 0
+        finally:
+            try:
+                i2c.disable_all(raw_bus, args.mux)
+            except OSError:
+                pass
+
+
+# --------------------------------------------------------------------------------------------------------------
 # console
 
 
@@ -463,7 +652,9 @@ def log(message: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    devices.require_free(f"/dev/i2c-{args.bus}")
+    if args.init_child:
+        return child_main(args)
+    devices.require_free(f"/dev/i2c-{args.bus}")  # once, here: the init children must not repeat it (we hold the bus)
 
     store = FrameStore(args.channel_list, args.resolution, args.freq)
     stop = threading.Event()
@@ -477,16 +668,12 @@ def main(argv: list[str] | None = None) -> int:
     import numpy as np
     from smbus2 import SMBus
 
-    current: dict[str, tof_read.CountingBus | None] = {"guard": None}
-
     def on_signal(signum, _frame) -> None:
-        # Not KeyboardInterrupt: it would be swallowed inside the ctypes callbacks while a sensor initialises.
+        # Not KeyboardInterrupt: it would be swallowed inside the ctypes callbacks. A running init child is killed by
+        # run_init_child (it polls `stop`); the I2C guard is never aborted here, a driver on no-op transfers can spin forever.
         if not stop.is_set():
             print(f"\nsignal {signum}: shutting down", file=sys.stderr, flush=True)
         stop.set()
-        guard = current["guard"]
-        if guard is not None:
-            guard.abort()  # unwinds a running init
         store.wake()
 
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
@@ -503,8 +690,7 @@ def main(argv: list[str] | None = None) -> int:
                 for ch in args.channel_list:
                     if stop.is_set():
                         break
-                    res = init_channel(raw_bus, args, ch, on_guard=lambda g: current.__setitem__("guard", g))
-                    current["guard"] = None
+                    res = init_channel(raw_bus, args, ch, stop)
                     if res.runtime is not None:
                         runtimes.append(res.runtime)
                         store.set_state(ch, "ok", errors=res.runtime.errors())
