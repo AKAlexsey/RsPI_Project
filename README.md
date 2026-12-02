@@ -181,6 +181,17 @@ Notes:
   - `2`: bad arguments, or the port is in use.
   - `3`: the I2C bus is held by another process, or a sensor hung during its firmware upload.
 
+Possible improvements (not planned yet):
+
+- **Show the page while sensors start.** Today the page is served only after every sensor has started (about 3 s per
+  sensor, 15–20 s with six). An `initializing` card state would let the page open at once, with each card turning
+  `ok` as its sensor comes up.
+- **More than 8 sensors.** The tool drives one mux (`--mux`). A second TCA9548A at another address (e.g. 0x71) would
+  need support for several muxes and a spec decision first.
+- **`tof_read.py` and Ctrl-C.** When `tof_read.py` is started in the background from a non-interactive shell, it
+  ignores SIGINT (the shell sets it to ignored). It stops with SIGTERM. An explicit SIGINT handler would make both
+  behave the same.
+
 ### Test servo
 
 Install dependencies
