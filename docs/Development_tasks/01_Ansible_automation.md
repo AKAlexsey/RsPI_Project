@@ -489,7 +489,8 @@ swarm_services:
 Description=Swarm: {{ item.description }}
 After=network.target {{ item.after | map('regex_replace','$','.service') | join(' ') }}
 PartOf=swarm.target
-StartLimitIntervalSec=0            # never give up restarting
+# never give up restarting (0 = no start limit). systemd has no inline comments: a comment needs its own line.
+StartLimitIntervalSec={{ services_start_limit_interval_sec }}
 
 [Service]
 Type=simple
@@ -499,12 +500,13 @@ Environment=PYTHONUNBUFFERED=1
 WorkingDirectory={{ swarm_app_dir }}
 ExecStart={{ item.exec }}
 Restart=always
-RestartSec={{ item.restart_sec | default(2) }}
+RestartSec={{ item.restart_sec | default(services_restart_sec_default) }}
 # optional per item: Nice, CPUAffinity, WatchdogSec (+ sd_notify in app)
 
 [Install]
 WantedBy=swarm.target
 ```
+- Role knobs (`roles/services/defaults/main.yml`): `services_start_limit_interval_sec: 0`, `services_restart_sec_default: 2`.
 - Logs go to journald (`journalctl -u swarm-comm -f`).
 - Inter-process data (ToF → logic, comm → logic, fc → logic): ZeroMQ PUB/SUB on `ipc:///run/swarm/<name>.sock` (`RuntimeDirectory=swarm` in units). The agent creates a tiny `swarm/bus.py` helper; topic payloads are JSON.
 
