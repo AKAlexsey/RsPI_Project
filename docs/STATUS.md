@@ -28,11 +28,14 @@ This file records where we stopped and how to resume.
 2. **ESP32 now powered via VIN at 4.8 V** (2026-12-02). Earlier it ran at **3.9 V** on its 3V3 pin (absolute max 3.6 V).
    Before M4: run a UART loopback test (jumper GPIO14↔GPIO15) to confirm Pi GPIO15 survived 3.9 V logic.
    Find out which sketch is on the ESP32: it was silent at 115200.
-3. **Drone1 unreachable for ~2–4 min on 2026-12-02 ~12:26** during an Ansible run (ping + SSH failed; the user power-cycled).
-   Journal: gap 12:26:31→12:27:57, no NetworkManager/wpa/kernel messages, watchdog did not fire (so not a kernel/PID 1
-   freeze); the Pi still received a TCP disconnect at 12:27:57. Likely a network-level stall; unproven, because the heartbeat
-   was switched off for a test at that moment. Next time: note the ACT LED, `ping 192.168.2.169` (IP, not `.local`), wait 3 min,
-   then read `journalctl -b -1 -t swarm-linkmon`.
+3. **Drone1 unreachable from the laptop on 2026-12-02 (~12:26 and ~13:21), NOT a Pi freeze.**
+   During the 13:21 outage the heartbeat kept logging (Wi-Fi associated, −49 dBm, gateway ping OK 5–6 ms), the watchdog
+   correctly did nothing, and the Pi's Wi-Fi still answered ARP; only laptop→Pi IP traffic (ping, SSH) failed.
+   Both outages were preceded by NetworkManager `conflict detected for IP address 192.168.2.169 with host 00:00:00:00:00:00`
+   (12:18:13 and 13:18:12; never seen on Nov 29). Working hypothesis: IP/ARP conflict on the home LAN (router or another device).
+   Actions: DHCP reservation for drone1 (MAC `88:a2:9e:e1:99:ec` → .169) and check the router's client list.
+   Next occurrence, before restarting: `arping -I wlo1 -c3 192.168.2.169` from the laptop (two MACs answering = conflict),
+   `ip neigh`, and `journalctl -b -1 -t swarm-linkmon` after the restart.
 4. **The power distribution board's AMS1117 3.3 V output is faulty** (3.9 V under load). Don't use it.
 
 ## Current bench wiring (drone1, temporary)
