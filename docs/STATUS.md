@@ -13,9 +13,12 @@ This file records where we stopped and how to resume.
 | M2 `uart_esp32` + `i2c` + reboot | **Done** | One automatic reboot. `/dev/serial0`→`ttyAMA0`, no getty, `/dev/i2c-1`, `0x70` PASS |
 | M3 `python_env`, `app_deploy`, helpers, scripts | **Software done**, ToF OK, ESP32 echo open | Deploy 3–5 s, `i2c_scan` OK, owner-refusal OK, verify 60 PASS / 1 WARN / 0 FAIL. ToF through the mux verified 2026-12-02 |
 | M3b-1 `common`: Wi-Fi link heartbeat (`swarm-linkmon`) | **Done** (`19acf9e`) | 2nd run `changed=0`, off/on toggle idempotent, verify 0 FAIL, lines every 60 s |
-| M3b-2 `common`: watchdog knob | **Paused mid-task, code uncommitted in the working tree** (see How to resume) | Decided 2026-12-02 (option A): on by default, managed explicitly, can be switched off. Spec §4.1 |
-| M4 `esp32` + `esp32ctl` (uart_ota) | Not started | Needs the ESP32 on 5 V VIN and an OTA-capable sketch first |
-| M5–M8 | Not started | |
+| M3b-2 `common`: watchdog knob | **Deferred** (README Nice to have). Code parked on branch `parked/m3b-2-watchdog` | Decided 2026-12-02 (option A): on by default, managed explicitly, can be switched off. Spec §4.1 |
+| M4 `esp32` + `esp32ctl` (uart_ota) | **Parallel tracks B (Pi side) + C (firmware)** | Contract `docs/contracts/esp32_uart_protocol.md` v1 |
+| M6 `services` | **Track A, task A1** | Runs before M4/M5 (order change agreed) |
+| M5 `fc_usb` + `mavlink_router` | Prompt ready (`parallel/A2_*`), **waits for the user to connect the FC** | Propellers removed |
+| M7 `wifi_guard` | **Deferred** (README Nice to have) | |
+| M8 `verify` summary | Last, after everything else | |
 
 ## Open hardware items (blocking)
 
@@ -78,33 +81,14 @@ This file records where we stopped and how to resume.
 - `make check` / `make setup` take 3–7 minutes (mostly apt). A reboot inside a play takes 3–4 minutes.
   Prefer `--tags common` / `--tags watchdog` for toggle tests; full `make setup` only for the idempotency pair.
 
-## How to resume (stop point 2026-12-02 ~13:40)
+## How to resume (parallel development since 2026-12-02)
 
-Working tree (not committed):
-- **M3b-2 developer work** (lint clean, `make check` OK: only the new dir + drop-in change):
-  `roles/common/{defaults/main.yml,handlers/main.yml,tasks/main.yml,tasks/verify.yml}` modified,
-  `roles/common/tasks/watchdog.yml` and `roles/common/templates/watchdog-swarm.conf.j2` new.
-  Includes the M3b-1 review fix (linkmon verify WARNs on any PRIORITY ≤ 4 line, knob `common_linkmon_warning_priority`).
-  Nothing applied to drone1 yet (`/etc/systemd/system.conf.d/` absent, watchdog = OS default 1min/2min).
-- **User's own work**: `app/scripts/tof_web.py`, `requirements-dev.txt`. Never stage these in architect/developer commits;
-  stage by explicit path. Don't run `make deploy` until the user says `tof_web` is ready.
-
-Steps:
-1. `make ping HOST=drone1`. If unreachable: before restarting, run `arping -I wlo1 -c3 192.168.2.169` on the laptop
-   (install first: `sudo apt install iputils-arping`; not installed yet) and note the ACT LED.
-2. Developer finishes M3b-2 acceptance (spec §4.1 "Hardware watchdog"), with the code already in the tree:
-   c. `make setup HOST=drone1` twice → 2nd `changed=0`; `systemctl show -p RuntimeWatchdogUSec -p RebootWatchdogUSec` = 1min/2min;
-      drop-in content; `sudo find /proc/1/fd -lname /dev/watchdog0`; `systemd-analyze cat-config systemd/system.conf | grep -i watchdog`.
-   d. `.venv/bin/ansible-playbook site.yml -l drone1 --tags common -e common_watchdog_enable=false` twice (2nd `changed=0`) →
-      RuntimeWatchdogUSec=0, report whether PID 1 still holds the device; verify with `-e common_watchdog_enable=false` → PASS.
-   e. `make setup HOST=drone1` twice → back to 1min/2min, 2nd `changed=0`.
-   f. Linkmon disabled-branch verify PASS (`--tags linkmon -e common_linkmon_enable=false`, then verify with the same -e),
-      restore immediately with `make setup`.
-   g. `make verify HOST=drone1` → 0 FAIL.
-   No freeze/crash tests without explicit user approval. On an outage: stop, arping/ping by IP and name, wait 3 min, report.
-   Commits: `fix(common): linkmon verify warns on any warning-priority line`, then
-   `feat(common): hardware watchdog knob (systemd drop-in, on by default)`. Don't push.
-3. Architect reviews M3b-2 (findings blocker/should-fix/nit), updates this table.
-4. Then M4 (`esp32` + `esp32ctl`): first the GPIO14↔GPIO15 UART loopback test (user fits the jumper), and the user
-   answers question 3 (which OTA-capable sketch).
-5. Optional: recheck ToF distances with the sensors aimed at a wall (channels 0/1 read 0–7 mm, open item 1).
+- Rules, tracks, drone lock, board: `docs/Development_tasks/parallel/00_COORDINATION.md`.
+- Board (cross-track messages): `/home/akalexsey/AI_Projects/swarm-coord/BOARD.md`. Read it first.
+- Track prompts: `docs/Development_tasks/parallel/` (`A1_M6_services.md`, `A2_M5_fc_mavlink.md` (when the FC is connected),
+  `B_M4_esp32ctl.md`, `C_esp32_firmware.md`).
+- Worktrees: `/home/akalexsey/AI_Projects/swarm-wt-A` (`track/A`), `/home/akalexsey/AI_Projects/swarm-wt-B` (`track/B`);
+  firmware repo `/home/akalexsey/AI_Projects/swarm-esp32-fw` (created by Track C).
+- User to-dos: DHCP reservation for drone1 (`88:a2:9e:e1:99:ec` → .169) and `sudo apt install iputils-arping`;
+  later the FC on USB (props off), the UART loopback jumper and the ESP32 rewiring (Track B phase 3).
+- Architect: review each `READY:` on the board, merge with `git merge --ff-only track/X`, keep this table current.

@@ -249,3 +249,13 @@ sudo apt install python3-serial -y
 ```
 
 
+
+## Nice to have (deferred)
+
+Agreed with the user on 2026-12-02. These are not needed for the current development; pick them up later.
+
+| Item | Why deferred | Where it stands |
+|---|---|---|
+| **M3b-2: hardware watchdog setting** (`common_watchdog_enable`, spec §4.1) | Raspberry Pi OS already enables the watchdog (1 min). The setting only makes it explicit and lets you switch it off | Code written, lint clean, **not tested on the drone**: branch `parked/m3b-2-watchdog` (`78f9a1a`). The branch also contains the M3b-1 review fix (the heartbeat verify check WARNs on any warning-level line, not only `ping=fail`) |
+| **M7: Wi-Fi flight guard** (`wifi_guard`, spec §8) | Only needed for real flights at distance. The default mode is `off` anyway | Not started. Needs M5 (mavlink-router UDP 14552). Propellers removed for every test |
+| **Avahi self-heal** in the heartbeat | Fixed more simply by the router's DHCP reservation for each drone and connecting by IP when `.local` fails | Not started |

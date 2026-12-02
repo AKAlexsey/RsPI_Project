@@ -1,0 +1,97 @@
+# Parallel development: coordination rules
+
+Applies to every track. Each track prompt (`A_*.md`, `B_*.md`, `C_*.md` in this folder) refers to this file.
+Keep it simple: **own branch, own folder, one drone lock, one board file.**
+
+## 1. Tracks
+
+| Track | What | Where it works | Branch | Needs drone1? |
+|---|---|---|---|---|
+| A | Ansible on drone1: **M6 services** now, **M5 FC** when the FC is connected | `/home/akalexsey/AI_Projects/swarm-wt-A` (git worktree) | `track/A` | yes (lock) |
+| B | **M4 Pi side:** `esp32ctl`, OTA host, `esp32` role | `/home/akalexsey/AI_Projects/swarm-wt-B` (git worktree) | `track/B` | phase 3 only (lock) |
+| C | **ESP32 firmware** (JSON lines + UART OTA with rollback) | `/home/akalexsey/AI_Projects/swarm-esp32-fw` (separate git repo) | its own `main` | no (ESP32 on laptop USB) |
+| main tree | user's own work + architect (docs, reviews, merges) | `/home/akalexsey/AI_Projects/Swarm_Intelligence` | `automate-setup` | as needed (lock) |
+
+Start each track in its own terminal: `cd <folder> && claude --agent developer`, then paste the track prompt.
+Track C has no `.claude/agents` folder, so start it with plain `claude`.
+
+## 2. Coordination folder (outside all repos)
+
+`/home/akalexsey/AI_Projects/swarm-coord/`
+- `BOARD.md`: the only communication channel between tracks. **Each track edits only its own section.** In it:
+  - status lines;
+  - `Q:` questions for the architect or another track;
+  - `READY: <branch> <sha>` when done.
+
+  The architect answers in the same section, with `A:` lines, `APPROVED` or findings.
+- `drone1.lock`: the drone lock (§3).
+- `firmware/esp32/`: Track C publishes builds here (`firmware.bin`, `firmware-merged.bin`, `VERSION`, `SHA256SUMS`).
+
+Read the whole board at the start of every work session and before every merge.
+
+## 3. The drone lock (the only orchestration needed)
+
+Everything that **changes drone1 or runs a test on it** goes through the lock:
+```bash
+LOCK=/home/akalexsey/AI_Projects/swarm-coord/drone1.lock
+flock -w 3600 $LOCK sh -c 'make setup HOST=drone1 && make setup HOST=drone1'   # idempotency pair under ONE lock
+flock -w 3600 $LOCK sh -c 'make deploy HOST=drone1 && ssh drone1.local "swarm-run i2c_scan.py"'
+```
+- Not locked: read-only `ssh drone1.local 'cat|ls|systemctl status|journalctl ...'`, `make lint`, `make test`, laptop-only work.
+- `make deploy` rsyncs **your tree's** `app/` with `delete: true`, so the drone runs whatever was deployed last.
+  Always deploy and test inside the same `flock` call.
+- Keep the lock as short as possible. Never hold it while you write code.
+- **If drone1 becomes unreachable:** stop, release the lock, and run
+  `ping -c3 192.168.2.169; ping -c3 drone1.local; arping -I wlo1 -c3 192.168.2.169` (if installed).
+  Post the output and the time on the board, then wait. Don't retry in a loop. Never power-cycle the drone
+  yourself; the user decides.
+
+## 4. File ownership (to avoid merge conflicts)
+
+| Track | Owns (creates/edits freely) |
+|---|---|
+| A | `roles/services/`, `roles/fc_usb/`, `roles/mavlink_router/`, `playbooks/services.yml`, `app/swarm/{runtime,comm,tof,fc,logic}.py`, `app/scripts/fc_heartbeat.py`, `app/scripts/gripper_test.py`, their tests |
+| B | `roles/esp32/`, `playbooks/esp32_flash.yml`, `app/swarm/esp32/` (new package), `app/scripts/esp32_*.py`, `tests/test_esp32*.py`, `tests/fake_esp32.py` |
+| C | everything in its own repo |
+| architect | `docs/**`, `README.md`, `CLAUDE.md`, the spec |
+
+**Shared files** (`site.yml`, `inventory/group_vars/drones/main.yml`, `Makefile`, `app/requirements.txt`,
+`requirements-dev.txt`):
+- Small edits only, kept in a clearly separated block with a comment `# track A: ...` / `# track B: ...`.
+- Never reformat or reorder other lines.
+- On a rebase conflict, keep both sides.
+
+Don't touch another track's files. If you need a change there, ask on the board.
+
+## 5. Interfaces between tracks
+
+| Interface | Producer → consumer | Definition |
+|---|---|---|
+| ESP32 UART protocol v1 | C ↔ B | `docs/contracts/esp32_uart_protocol.md` (architect-owned; propose changes on the board) |
+| `{{ swarm_etc }}/services.yaml` | A → B | Rendered by the `services` role: `services: [{name, devices: [..], enabled: bool}]`, from `swarm_services`. `esp32ctl flash` reads it to stop/start the services whose `devices` contain `esp32_uart`. Missing file = no services to stop. |
+| Firmware artifacts | C → B | `swarm-coord/firmware/esp32/` with `firmware.bin` (app image), `firmware-merged.bin`, `VERSION`, `SHA256SUMS`. B copies them into its tree's `firmware/esp32/` (gitignored). |
+
+## 6. Merge flow (target branch: `automate-setup`)
+
+1. Commit on your track branch (conventional commits, `Co-Authored-By` trailer, never push).
+2. When the task's acceptance passes:
+   - `git fetch . automate-setup:automate-setup 2>/dev/null; git rebase automate-setup`
+   - Then `make lint && make test` again.
+   - Then post `READY: track/X <sha>` and the evidence summary on the board.
+3. The user tells the architect. The architect reviews `git diff automate-setup...track/X`.
+   - It posts `APPROVED` or numbered findings on the board.
+   - If APPROVED, it merges from the main tree: `git merge --ff-only track/X`.
+4. The other tracks rebase onto the new `automate-setup` at their next convenient point.
+
+## 7. Physical hardware ownership
+
+- **ESP32:** belongs to **Track C** until C posts `FW READY`. It's then on the laptop's USB and **disconnected from the
+  Pi harness** (VIN, TX/RX, EN, GND). Never connect both. After that, the user rewires it to the Pi for B phase 3.
+- **ToF sensors / I2C:** free for the user's bench work. M6 stub services don't open devices.
+- **Flight controller:** Track A (M5) once the user connects it. **Propellers removed**, always.
+
+## 8. Escalate to the user (through your own terminal), not the board
+
+- Anything physical: rewiring, a power-cycle, fitting a jumper, plugging/unplugging USB.
+- Anything that could arm the FC (propellers off!).
+- Anything that changes a decision in spec §1.3.

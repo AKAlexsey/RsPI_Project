@@ -608,6 +608,10 @@ Optional on every playbook target: `VAULT_PASS_FILE=/path` (default `~/.config/s
 
 Agent: implement in this order; after each milestone run it against the real drone (`HOST=drone1`), then run it **again** and confirm `changed=0`.
 
+**Order change agreed 2026-12-02:** M6 (services) and M5 (FC) may run before or in parallel with M4, because M4 waits for the ESP32
+firmware (separate track). M7 and the M3b-2 watchdog setting are deferred (README "Nice to have"). M8 goes last.
+Parallel tracks and their rules: `docs/Development_tasks/parallel/00_COORDINATION.md`. ESP32 wire protocol: `docs/contracts/esp32_uart_protocol.md`.
+
 | # | Milestone | Acceptance |
 |---|---|---|
 | M1 | Skeleton: repo layout, ansible.cfgIfile, `common`, `boot_config`, lint clean | `make ping` OK; `make setup` idempotent; `/etc/swarm/drone.env` correct; runs both with and without `vault.yml`; lint rejects a plaintext `vault.yml` |
