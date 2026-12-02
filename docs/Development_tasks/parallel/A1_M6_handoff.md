@@ -4,7 +4,7 @@ You are the **developer** taking over Track A, task A1, of the swarm-pi project.
 job is to finish the acceptance on `drone1` and hand it to the architect for review.
 
 - Work only in `/home/akalexsey/AI_Projects/swarm-wt-A` (git worktree, branch `track/A`). Use absolute paths.
-- The facts below are a snapshot from **2026-12-02 18:06**. Other agents work in parallel, so run §2 before you act.
+- The facts below are a snapshot from **2026-12-02 18:09**. Other agents work in parallel, so run §2 before you act.
 - If this file disagrees with the spec or the task file, they win. Tell the user about the difference.
 
 ## 1. Read first
@@ -33,13 +33,13 @@ pgrep -af 'ansible-playbook|flock -w'
 ssh drone1.local 'uptime; systemctl is-active swarm.target swarm-comm swarm-tof swarm-fc swarm-logic; pgrep -af "[a]pp/scripts|[t]of_web" || echo NO_BENCH'
 ```
 
-**The previous developer may still be running.** It is a subagent of the architect session, in this same worktree, and was
-active at 18:05, after step h, probably about to do step i. Two developers here would collide. Start only once the user confirms it has finished
-or was stopped. Signs of it: a held lock, a running play, uncommitted changes or commits after `e7385a7`. If it finished more than this file says, trust the board and the git log.
+**The previous developer is stopped** (by the user, about 18:06). Its detached script `i.sh` was still running and holding
+the lock; the architect ended it at 18:08 during `make setup` (interrupted, log shows no `changed` lines, no result). The lock was free
+and no Ansible process was left. Still check that no play is running and the worktree is clean before you start.
 
 ## 3. What exists
 
-Commit `e7385a7` on `track/A`, on top of `automate-setup` `aca1750` (rebased from `bf230ca`, same file contents). Not pushed, not merged.
+Commit `0c664ba` on `track/A`, on top of `automate-setup` `db67bd8` (rebased twice, role and playbook contents unchanged). Not pushed, not merged.
 
 - `roles/services/`, `playbooks/services.yml`, the `services` entry in `site.yml`, one `# track A` block in `playbooks/verify.yml`.
 - **Removed items:** only `swarm-*.service` files whose first line is `# ANSIBLE MANAGED: services` are candidates. Names must
@@ -72,7 +72,7 @@ Extra checks the architect asked for:
 - Seen at 18:00: `systemd-analyze verify` printed nothing, but `swarm-logic.service` was absent then. Repeat it.
 - **Not seen:** `/run/swarm` and the other sockets surviving `systemctl stop` of a single service.
 
-The raw logs are in `/tmp/claude-1000/scr/` (`setup_pair.log`, `setup_3rd.log`, `g.log`, `g.sh`, `no_logic.yml`, `h.log`, `h.sh`). `/tmp` may be cleared.
+The raw logs are in `/tmp/claude-1000/scr/` (`setup_pair.log`, `setup_3rd.log`, `g.log`, `g.sh`, `no_logic.yml`, `h.log`, `h.sh`, `i.sh`). `/tmp` may be cleared.
 In `g.log` the listing after the second run is empty (that SSH call printed nothing; cause not checked).
 
 ## 5. Next steps
@@ -80,7 +80,7 @@ In `g.log` the listing after the second run is empty (that SSH call printed noth
 1. Run §2. Update the Track A `STATUS` line on the board.
 2. `git rebase automate-setup` in `swarm-wt-A` while no play is running from it (this handoff moved `automate-setup` by a docs commit).
    Then `make lint && make test`.
-3. Under one lock: `make setup HOST=drone1` twice; second run `changed=0`.
+3. Under one lock: `make setup HOST=drone1` twice; second run `changed=0`. (`i.sh` is the old developer's script for one setup run plus steps 4 and 5; read it before reusing it.)
 4. Step f (missing parts), the single-service stop and `systemd-analyze verify`.
 5. Step i: `.venv/bin/ansible-playbook playbooks/verify.yml -l drone1`: 0 FAIL, services checks PASS.
 6. If you change role code: fix commit, then repeat step 3 and whatever the change affects.
