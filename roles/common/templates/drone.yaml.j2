@@ -5,3 +5,4 @@ swarm_root: {{ swarm_root | to_json }}
 fc_udp_port: {{ common_fc_udp_port | int }}
 esp32_port: {{ esp32_uart_device | to_json }}
 esp32_mac: {{ esp32_mac | default(none) | to_json }}
+esp32_fw: {{ esp32_fw | default(none) | to_json }}

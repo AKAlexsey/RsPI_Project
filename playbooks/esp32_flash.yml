@@ -1,0 +1,12 @@
+---
+# Flash the ESP32 through the Pi (spec 4.8): make flash HOST=drone1 [FORCE=1] [METHOD=uart_ota|bootloader]
+# Facts are gathered: the identity template (drone.yaml, re-rendered after the MAC is collected) needs the hostname.
+- name: Flash the ESP32 through the Pi
+  hosts: drones
+  become: true
+  tasks:
+    - name: Apply role esp32
+      ansible.builtin.import_role:
+        name: esp32
+      when: features.esp32 | default(false)
+      tags: [esp32]

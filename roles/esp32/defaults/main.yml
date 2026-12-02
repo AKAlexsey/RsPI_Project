@@ -1,0 +1,33 @@
+---
+# Shared with other roles and defined in inventory/group_vars/drones/main.yml (not repeated here): esp32_uart_device,
+# esp32_uart_baud, esp32_flash_method, esp32_gpio_chip, esp32_en_gpio, esp32_boot_gpio, esp32_force_flash,
+# esp32_ota_firmware_local, esp32_ota_baud, esp32_ota_chunk_size, esp32_merged_firmware_local, swarm_* paths.
+
+# ---- installed files ----
+esp32_env_path: "{{ swarm_etc }}/esp32.env"
+esp32_wrapper_path: /usr/local/bin/esp32ctl
+esp32_services_file: "{{ swarm_etc }}/services.yaml"    # rendered by the services role; read by `esp32ctl flash`
+esp32_state_dir: "{{ swarm_state }}/esp32"
+esp32_flashed_hash_path: "{{ esp32_state_dir }}/flashed.sha256"
+# Written by `common` (drone.env); esp32_flash.yml runs without the common role, so the path is repeated here.
+esp32_drone_env_path: "{{ swarm_etc }}/drone.env"
+esp32_cli_module: swarm.esp32.cli
+esp32_cli_file: "{{ swarm_app_dir }}/swarm/esp32/cli.py"  # the deployed app must contain the CLI (app_deploy)
+
+# ---- local artifact by method (control-node path) ----
+# Only uart_ota is implemented; the bootloader method is wired in the settings but its flash/mac steps are not written yet.
+esp32_artifact_by_method:
+  uart_ota: "{{ esp32_ota_firmware_local }}"
+  bootloader: "{{ esp32_merged_firmware_local }}"
+esp32_implemented_methods:
+  - uart_ota
+
+# ---- MAC / firmware version collection (fetched to the control node, then merged into drone.yaml by `common`) ----
+# Must equal common_collected_dir (esp32_flash.yml runs without the common role).
+esp32_collected_dir: "{{ inventory_dir }}/collected"
+esp32_mac_pattern: '^([0-9A-F]{2}:){5}[0-9A-F]{2}$'
+
+# ---- verify ----
+esp32_verify_info_args:
+  - info
+  - --json
