@@ -41,6 +41,17 @@ This file records where we stopped and how to resume.
    `ip neigh`, and `journalctl -b -1 -t swarm-linkmon` after the restart.
 4. **The power distribution board's AMS1117 3.3 V output is faulty** (3.9 V under load). Don't use it.
 
+## Hardware check 2026-12-02 16:15 (drone1 fully assembled, battery connected 25.2 V)
+
+- **Flight controller:** USB OK (`/dev/ttyACM0`, `0483:5740`), but it runs **Betaflight 4.5.1** (target GEPRC_TAKER, STM32H743),
+  **not ArduPilot** as the spec assumes (§1.3.5). Read-only MSP probe: disarmed, IMU + baro alive, vbat 25.2 V; the current
+  reading is 25.4 A at idle (uncalibrated current sensor). Betaflight has no MAVLink over USB, so M5, the gripper via
+  `MAV_CMD_DO_GRIPPER`, M7 and the avoidance plan all need ArduPilot. **Decision pending (user).**
+- **ToF:** mux OK; sensors on channels 0–4 (5 of 6). **Channel 5: nothing answers** (sensor 6 missing/miswired/unpowered).
+  All 5 ranging together for 20 s: 0 I2C errors in 2768 transfers, but only **9.6 Hz each** (target 15 Hz): the shared
+  400 kHz bus limits the total to ~48 frames/s. Options later: `i2c_baudrate: 1000000`, 4×4 only, or a lower per-sensor rate.
+- **ESP32:** on the laptop USB for Track C (not wired to the Pi).
+
 ## Current bench wiring (drone1, temporary)
 
 - TCA9548A on 3.3 V, SDA/SCL→pins 3/5. Three ToF breakouts on **mux channels 0, 1, 2**, each on 4.8 V. Common GND.
