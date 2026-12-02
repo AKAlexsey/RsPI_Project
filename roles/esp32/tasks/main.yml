@@ -1,0 +1,64 @@
+---
+# Order (spec 4.8.4): settings and the wrapper are ALWAYS installed; the flash and MAC steps run only when the artifact for
+# the method exists on the control node. Everything here is check-mode safe on a drone where esp32ctl is not installed yet.
+- name: Create the esp32 state directory
+  ansible.builtin.file:
+    path: "{{ esp32_state_dir }}"
+    state: directory
+    owner: "{{ swarm_user }}"
+    group: "{{ swarm_user }}"
+    mode: "0755"
+
+- name: Render the esp32ctl settings
+  ansible.builtin.template:
+    src: esp32.env.j2
+    dest: "{{ esp32_env_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the esp32ctl wrapper
+  ansible.builtin.template:
+    src: esp32ctl.j2
+    dest: "{{ esp32_wrapper_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+    validate: bash -n %s
+
+- name: Check the firmware artifact for the flash method on the control node
+  ansible.builtin.stat:
+    path: "{{ esp32_artifact_by_method.get(esp32_flash_method, '') }}"
+    checksum_algorithm: sha256
+  delegate_to: localhost
+  become: false
+  register: esp32_artifact_stat
+  check_mode: false
+  when: esp32_flash_method in esp32_artifact_by_method
+
+- name: Decide whether the flash and MAC steps can run
+  ansible.builtin.set_fact:
+    esp32_steps_enabled: >-
+      {{ esp32_flash_method in esp32_implemented_methods and
+         esp32_artifact_stat.stat.exists | default(false) }}
+
+- name: "WARNING: ESP32 flash and MAC steps skipped (method not implemented)"
+  ansible.builtin.debug:
+    msg: >-
+      esp32_flash_method={{ esp32_flash_method }} is not implemented yet (implemented: {{ esp32_implemented_methods | join(', ') }}).
+      The settings and the esp32ctl wrapper are installed; nothing is flashed and no MAC is collected.
+  when: esp32_flash_method not in esp32_implemented_methods
+
+- name: "WARNING: ESP32 flash and MAC steps skipped (firmware artifact missing)"
+  ansible.builtin.debug:
+    msg: >-
+      {{ esp32_artifact_by_method.get(esp32_flash_method, 'no artifact is defined for this method') }} does not exist on the control node,
+      so nothing is flashed and no MAC is collected. Build the firmware on the laptop (Track C publishes builds to
+      swarm-coord/firmware/esp32/) and copy firmware.bin to firmware/esp32/. The settings and the esp32ctl wrapper are installed.
+  when:
+    - esp32_flash_method in esp32_implemented_methods
+    - not (esp32_artifact_stat.stat.exists | default(false))
+
+- name: Flash the ESP32 if needed and collect its MAC and firmware version
+  ansible.builtin.import_tasks: flash.yml
+  when: esp32_steps_enabled | bool

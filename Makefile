@@ -2,6 +2,8 @@ VENV    := .venv/bin
 PLAY    := $(VENV)/ansible-playbook
 LIMIT   := $(if $(HOST),-l $(HOST),)
 EXTRA   := $(if $(FORCE),-e esp32_force_flash=true,) $(if $(WIFI_GUARD),-e wifi_guard_mode=$(WIFI_GUARD),)
+# track B: METHOD=uart_ota|bootloader selects the ESP32 flash method for this run
+EXTRA   += $(if $(METHOD),-e esp32_flash_method=$(METHOD),)
 
 # Ansible Vault (spec 3.4). The password file lives outside the repo; it is NOT set in ansible.cfg
 # because ansible errors out when a configured vault_password_file is missing.
@@ -22,6 +24,7 @@ endef
 help:
 	@echo "Targets: deps ping setup deploy flash services verify check lint test vault-init vault-edit"
 	@echo "Options: HOST=droneN  FORCE=1 (flash)  WIFI_GUARD=off|monitor|enforce (services)"
+	@echo "         METHOD=uart_ota|bootloader (flash)"
 	@echo "         VAULT_PASS_FILE=path (default ~/.config/swarm-pi/vault-pass)"
 
 deps:

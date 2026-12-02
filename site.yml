@@ -73,10 +73,12 @@
         name: app_deploy
       when: features.app_deploy | default(false)
       tags: [app_deploy]
-    # - name: Apply role esp32                 # M4
-    #   ansible.builtin.import_role: { name: esp32 }
-    #   when: features.esp32 | default(false)
-    #   tags: [esp32]
+    # track B: M4 (esp32ctl wrapper, UART OTA flash, MAC/fw collection)
+    - name: Apply role esp32
+      ansible.builtin.import_role:
+        name: esp32
+      when: features.esp32 | default(false)
+      tags: [esp32]
     - name: Apply role services
       ansible.builtin.import_role:
         name: services

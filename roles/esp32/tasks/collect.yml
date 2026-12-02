@@ -1,0 +1,51 @@
+---
+# MAC and fw come from the flash result or, when nothing was flashed, from `esp32ctl info`. They are merged into
+# inventory/collected/<host>.yml on the control node (never replaced by empty values) and drone.yaml is rendered again by `common`.
+- name: Pick the source of the device identity
+  ansible.builtin.set_fact:
+    esp32_device: "{{ esp32_flash_json if esp32_flash_json | length > 0 else esp32_info_json }}"
+
+- name: Read what was collected for this drone before
+  ansible.builtin.slurp:
+    src: "{{ esp32_collected_dir }}/{{ inventory_hostname }}.yml"
+  delegate_to: localhost
+  become: false
+  register: esp32_collected_slurp
+  check_mode: false
+  failed_when: false
+
+- name: Merge the new MAC and firmware version into the collected facts
+  ansible.builtin.set_fact:
+    esp32_collected_old: "{{ (esp32_collected_slurp.content | b64decode | from_yaml) if esp32_collected_slurp.content is defined else {} }}"
+    esp32_collected_update: >-
+      {{ ({'esp32_mac': esp32_device.mac} if (esp32_device.mac | default('') is match(esp32_mac_pattern)) else {}) |
+         combine({'esp32_fw': esp32_device.fw} if (esp32_device.fw | default('') | length > 0) else {}) }}
+
+- name: "WARNING: no ESP32 MAC known for this drone"
+  ansible.builtin.debug:
+    msg: >-
+      Neither the flash result nor `esp32ctl info` gave a MAC for {{ inventory_hostname }}, and nothing was collected before
+      ({{ esp32_collected_dir }}/{{ inventory_hostname }}.yml). Is the ESP32 wired and running OTA-capable firmware, and is
+      swarm-comm stopped (`swarm-stop`)? drone.yaml keeps esp32_mac null.
+  when:
+    - esp32_collected_update.esp32_mac is not defined
+    - (esp32_collected_old or {}).esp32_mac | default('') | length == 0
+
+- name: Write the collected facts on the control node
+  ansible.builtin.copy:
+    content: |
+      # ANSIBLE MANAGED: esp32 (merged by the esp32 role; other keys are kept)
+      ---
+      {{ ((esp32_collected_old or {}) | combine(esp32_collected_update)) | to_nice_yaml }}
+    dest: "{{ esp32_collected_dir }}/{{ inventory_hostname }}.yml"
+    mode: "0644"
+  delegate_to: localhost
+  become: false
+  register: esp32_collected_write
+  when: esp32_collected_update | length > 0
+
+- name: Render drone.yaml again with the collected MAC and firmware version
+  ansible.builtin.include_role:
+    name: common
+    tasks_from: identity
+  when: esp32_collected_write is changed  # noqa: no-handler (drone.yaml must be right before the next role runs)

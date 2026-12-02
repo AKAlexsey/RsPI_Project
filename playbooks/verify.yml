@@ -46,6 +46,13 @@
         tasks_from: verify
       when: features.services | default(false)
 
+    # track B: esp32 checks
+    - name: Run the esp32 checks
+      ansible.builtin.include_role:
+        name: esp32
+        tasks_from: verify
+      when: features.esp32 | default(false)
+
     - name: Print verification results
       ansible.builtin.debug:
         msg: "[{{ item.status }}] {{ item.role }}: {{ item.check }} - {{ item.detail }}"

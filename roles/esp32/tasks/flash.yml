@@ -1,0 +1,129 @@
+---
+# Included only when the artifact exists locally and the method is implemented (main.yml).
+- name: Stat the esp32ctl wrapper
+  ansible.builtin.stat:
+    path: "{{ esp32_wrapper_path }}"
+  register: esp32_wrapper_stat
+  check_mode: false
+
+- name: Stat the deployed CLI
+  ansible.builtin.stat:
+    path: "{{ esp32_cli_file }}"
+  register: esp32_cli_stat
+  check_mode: false
+
+- name: Stat the venv interpreter
+  ansible.builtin.stat:
+    path: "{{ swarm_venv }}/bin/python"
+  register: esp32_venv_stat
+  check_mode: false
+
+# On a fresh drone `make check` has not installed the wrapper, the venv or the app yet: read-only steps are skipped then.
+- name: Remember whether esp32ctl can run on the drone
+  ansible.builtin.set_fact:
+    esp32_ctl_ready: "{{ esp32_wrapper_stat.stat.exists and esp32_cli_stat.stat.exists and esp32_venv_stat.stat.exists }}"
+
+- name: Assert that esp32ctl can run (real runs only)
+  ansible.builtin.assert:
+    that: esp32_ctl_ready | bool
+    fail_msg: >-
+      esp32ctl cannot run on {{ inventory_hostname }}: need {{ esp32_wrapper_path }}, {{ esp32_cli_file }} and {{ swarm_venv }}/bin/python.
+      Run `make setup` (python_env, app_deploy) or `make deploy` first.
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Copy the firmware artifact to the drone
+  ansible.builtin.copy:
+    src: "{{ esp32_artifact_by_method[esp32_flash_method] }}"
+    dest: "{{ esp32_state_dir }}/{{ esp32_artifact_by_method[esp32_flash_method] | basename }}"
+    owner: "{{ swarm_user }}"
+    group: "{{ swarm_user }}"
+    mode: "0644"
+
+- name: Read the hash of the last firmware flashed by this role
+  ansible.builtin.slurp:
+    src: "{{ esp32_flashed_hash_path }}"
+  register: esp32_flashed_slurp
+  check_mode: false
+  failed_when: false
+
+# Read-only. Refused (rc 3) while swarm-comm owns the port, and silent (rc 1) when the ESP32 is not wired or not running:
+# both mean "running sha unknown", never an error here.
+- name: Ask the ESP32 which firmware it runs
+  ansible.builtin.command:
+    argv: "{{ [esp32_wrapper_path, 'info', '--json'] }}"
+  register: esp32_info
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: esp32_ctl_ready | bool
+
+- name: Work out what is flashed and what runs
+  ansible.builtin.set_fact:
+    esp32_file_sha: "{{ esp32_artifact_stat.stat.checksum }}"
+    esp32_flashed_sha: "{{ (esp32_flashed_slurp.content | default('') | b64decode).split() | first | default('') }}"
+    esp32_info_json: "{{ (esp32_info.stdout | from_json) if esp32_info.rc | default(1) == 0 else {} }}"
+
+- name: Decide whether to flash
+  ansible.builtin.set_fact:
+    esp32_running_known: "{{ esp32_info_json.sha256 is defined }}"
+    esp32_running_sha: "{{ esp32_info_json.sha256 | default('') }}"
+
+# force | running sha empty (an image flashed over USB: the Pi always flashes) | new file that is not running already
+- name: Compute the flash decision
+  ansible.builtin.set_fact:
+    esp32_flash_needed: >-
+      {{ esp32_force_flash | bool or
+         (esp32_running_known | bool and esp32_running_sha == '') or
+         (esp32_file_sha != esp32_flashed_sha and not (esp32_running_known | bool and esp32_running_sha == esp32_file_sha)) }}
+
+- name: "NOTICE: the recorded firmware is not the one the ESP32 runs"
+  ansible.builtin.debug:
+    msg: >-
+      The ESP32 on {{ inventory_hostname }} runs sha256 {{ esp32_running_sha }} but {{ esp32_flashed_hash_path }} says
+      {{ esp32_flashed_sha }} (= the local artifact) was flashed. Nothing is flashed automatically: run `make flash FORCE=1`
+      if the local artifact should be on the ESP32.
+  when:
+    - not (esp32_flash_needed | bool)
+    - esp32_running_known | bool
+    - esp32_running_sha | length > 0
+    - esp32_running_sha != esp32_file_sha
+
+- name: Say what a real run would flash
+  ansible.builtin.debug:
+    msg: "Would flash {{ esp32_artifact_by_method[esp32_flash_method] | basename }} ({{ esp32_file_sha }}) to the ESP32 on {{ inventory_hostname }}"
+  when:
+    - ansible_check_mode
+    - esp32_flash_needed | bool
+
+# `esp32ctl flash` stops the services that own the UART, streams the image, confirms it and restarts the services (also on
+# failure). A failing flash fails the play; in check mode the command module skips it.
+- name: Flash the ESP32 over the UART
+  ansible.builtin.command:
+    argv: >-
+      {{ [esp32_wrapper_path, 'flash', esp32_state_dir ~ '/' ~ (esp32_artifact_by_method[esp32_flash_method] | basename), '--json'] +
+         (['--force'] if esp32_force_flash | bool else []) }}
+  register: esp32_flash
+  changed_when: esp32_flash.rc == 0 and (esp32_flash.stdout | from_json).result == 'flashed'
+  when: esp32_flash_needed | bool
+
+- name: Parse the flash result
+  ansible.builtin.set_fact:
+    esp32_flash_json: >-
+      {{ (esp32_flash.stdout | from_json)
+         if (esp32_flash.rc | default(1) == 0 and esp32_flash.stdout | default('') | length > 0) else {} }}
+
+# The image is known to be on the ESP32: it was just flashed (or the device already had it), or it is the running one.
+- name: Record the hash of the firmware on the ESP32
+  ansible.builtin.copy:
+    content: "{{ esp32_file_sha }}  {{ esp32_artifact_by_method[esp32_flash_method] | basename }}\n"
+    dest: "{{ esp32_flashed_hash_path }}"
+    owner: "{{ swarm_user }}"
+    group: "{{ swarm_user }}"
+    mode: "0644"
+  when: >-
+    esp32_flash_json | length > 0 or
+    (esp32_running_known | bool and esp32_running_sha == esp32_file_sha)
+
+- name: Collect the ESP32 MAC and firmware version
+  ansible.builtin.import_tasks: collect.yml
