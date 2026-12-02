@@ -315,6 +315,63 @@ cd $FW && make test && make package
 | Old firmware still boots | Repeat step 3, including the erase |
 
 
+## Run the swarm services (M6)
+
+After the [initial Pi setup](docs/INSTALL.md#3-set-up-the-pi-with-ansible), systemd starts `swarm-comm`,
+`swarm-tof` and `swarm-fc` at boot. `swarm-logic` is disabled until application logic is implemented.
+The current applications are heartbeat/IPC stubs: they log every 10 seconds and do not open hardware devices.
+If a running service crashes, systemd restarts it after about 2 seconds.
+
+**Apply configuration and check it — on the laptop:**
+
+```bash
+cd /home/akalexsey/AI_Projects/Swarm_Intelligence
+DRONE_LOCK=/home/akalexsey/AI_Projects/swarm-coord/drone1.lock
+flock -w 3600 "$DRONE_LOCK" make services HOST=drone1   # apply units and enabled/disabled states
+flock -w 3600 "$DRONE_LOCK" make verify HOST=drone1     # services checks should all PASS
+```
+
+`make setup HOST=drone1` also includes the services role. To deploy application changes, use
+`make deploy HOST=drone1`; changed app files restart the application stack with the default settings.
+During parallel development, run drone commands under the shared lock described in
+[the coordination rules](docs/Development_tasks/parallel/00_COORDINATION.md#3-the-drone-lock-the-only-orchestration-needed).
+
+**Control services and inspect logs — on the Pi:** open a Pi shell from the laptop. This holds the shared
+lock while you work; run `exit` when finished so other tracks can use the drone.
+
+```bash
+flock -w 3600 /home/akalexsey/AI_Projects/swarm-coord/drone1.lock \
+    ssh akalexsey@drone1.local
+```
+
+Use these commands as needed:
+
+| Command | What it does |
+|---|---|
+| `swarm-status` | Show service states, restart counts, PIDs and device owners |
+| `swarm-stop` | Stop the application stack (`swarm.target` and its services) |
+| `swarm-start` | Start the enabled application services |
+| `swarm-logs` | Follow the swarm journal; Ctrl-C leaves the services running |
+| `swarm-logs tof` | Follow one service (`comm`, `tof`, `fc` or `logic`) |
+| `journalctl -u swarm-tof -n 50 --no-pager` | Print recent ToF service logs without following them |
+| `sudo systemctl restart swarm-tof` | Restart one service without restarting the other applications |
+
+`swarm-stop` leaves `swarm-linkmon.timer` running. Stop the application stack before bench tools only when
+the services use the same devices; today's stubs do not. Finish the bench tool before running `swarm-start`.
+Stopping services is temporary: with the defaults, a reboot, `make services`, `make setup`, or a deployment
+that changes app files can start them again.
+
+**Change which services run:** edit `swarm_services` in
+[inventory/group_vars/drones/main.yml](inventory/group_vars/drones/main.yml), then run `make services HOST=drone1`.
+Set an item's `enabled: false` to stop it and disable it. Removing an item also removes its old managed unit;
+units owned by other roles, such as link monitoring, are preserved.
+
+`services_autostart: true` is the default and stays enabled on drone1. Setting it to `false` disables target
+autostart and leaves already running enabled services alone; use `swarm-stop` to stop them immediately.
+With `restart_on_deploy: true`, deploying changed app files still restarts the target, including when
+`services_autostart` is `false`.
+
+
 ## Nice to have (deferred)
 
 Agreed with the user on 2026-12-02. These are not needed for the current development; pick them up later.
