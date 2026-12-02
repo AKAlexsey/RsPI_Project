@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+# swarm-linkmon: log ONE journald line about the Wi-Fi link (uptime, signal, gateway ping, throttled flags).
+# Read-only diagnostic: never touches the link. Always exits 0 (a failed check is data, not an error).
+# Usage: swarm-linkmon [--gateway <ip>] [--stdout]
+set -u
+export PATH="{{ common_linkmon_path }}"
+
+IFACE="{{ common_wifi_interface }}"
+TAG="{{ common_linkmon_identifier }}"
+PING_TIMEOUT="{{ common_linkmon_ping_timeout_s }}"
+GATEWAY=""
+TO_STDOUT=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --gateway)
+      [ $# -ge 2 ] || { echo "swarm-linkmon: --gateway needs an address" >&2; exit 2; }
+      GATEWAY="$2"; shift 2 ;;
+    --stdout) TO_STDOUT=1; shift ;;
+    -h|--help) echo "Usage: swarm-linkmon [--gateway <ip>] [--stdout]"; exit 0 ;;
+    *) echo "swarm-linkmon: unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+warn=0
+
+# uptime in whole seconds
+read -r up _ < /proc/uptime
+up="${up%%.*}"
+
+# Wi-Fi link
+if ! command -v iw > /dev/null 2>&1; then
+  wifi="${IFACE}=n/a"
+else
+  link="$(iw dev "${IFACE}" link 2> /dev/null || true)"
+  if [ -z "${link}" ] || [ "${link#Not connected}" != "${link}" ]; then
+    wifi="${IFACE}=disconnected"
+    warn=1
+  else
+    signal="$(printf '%s\n' "${link}" | sed -n 's/^[[:space:]]*signal:[[:space:]]*\(-\{0,1\}[0-9]*\).*/\1/p' | head -n 1)"
+    tx="$(printf '%s\n' "${link}" | sed -n 's/^[[:space:]]*tx bitrate:[[:space:]]*\([0-9.]*\)[[:space:]]*\([^[:space:]]*\).*/\1\2/p' | head -n 1)"
+    [ -n "${signal}" ] && signal="${signal}dBm" || signal="n/a"
+    wifi="${IFACE} signal=${signal} tx=${tx:-n/a}"
+  fi
+fi
+
+# Gateway (default route unless overridden)
+if [ -z "${GATEWAY}" ]; then
+  GATEWAY="$(ip route show default 2> /dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit } }')"
+fi
+
+if [ -z "${GATEWAY}" ]; then
+  gw="none"
+  ping_state="ping=n/a"
+  warn=1
+else
+  gw="${GATEWAY}"
+  if out="$(ping -c1 -W"${PING_TIMEOUT}" "${GATEWAY}" 2> /dev/null)"; then
+    rtt="$(printf '%s\n' "${out}" | sed -n 's/.*time=\([0-9.]*\) *ms.*/\1/p' | head -n 1)"
+    ping_state="ping=ok rtt=${rtt:-n/a}ms"
+  else
+    ping_state="ping=fail"
+    warn=1
+  fi
+fi
+
+# Under-voltage / throttling flags (needs root for /dev/vcio)
+throttled="n/a"
+if command -v vcgencmd > /dev/null 2>&1; then
+  if thr="$(vcgencmd get_throttled 2> /dev/null)" && [ "${thr#throttled=}" != "${thr}" ]; then
+    throttled="${thr#throttled=}"
+  fi
+fi
+
+line="up=${up}s ${wifi} gw=${gw} ${ping_state} throttled=${throttled}"
+if [ "${warn}" -eq 1 ]; then prio="user.warning"; else prio="user.info"; fi
+
+logger -t "${TAG}" -p "${prio}" -- "${line}" || true
+[ "${TO_STDOUT}" -eq 1 ] && printf '%s\n' "${line}"
+exit 0

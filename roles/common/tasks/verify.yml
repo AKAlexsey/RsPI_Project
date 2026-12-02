@@ -153,3 +153,112 @@
                   else ('iw unavailable: ' + (common_verify_iw.msg | default(common_verify_iw.stderr | default(''))))
       }] }}
   when: common_wifi_powersave_disable | bool
+
+# ---- Wi-Fi link heartbeat ----
+- name: Check the linkmon unit files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ common_linkmon_unit_dir }}/{{ common_linkmon_timer_unit }}"
+    - "{{ common_linkmon_unit_dir }}/{{ common_linkmon_service_unit }}"
+    - "{{ common_linkmon_script }}"
+  register: common_verify_linkmon_files
+  check_mode: false
+
+- name: Check whether the linkmon timer is enabled
+  ansible.builtin.command:
+    argv: [systemctl, is-enabled, "{{ common_linkmon_timer_unit }}"]
+  register: common_verify_linkmon_enabled
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: common_linkmon_enable | bool
+
+- name: Check whether the linkmon timer is active
+  ansible.builtin.command:
+    argv: [systemctl, is-active, "{{ common_linkmon_timer_unit }}"]
+  register: common_verify_linkmon_active
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: common_linkmon_enable | bool
+
+- name: Convert the linkmon staleness window to microseconds
+  ansible.builtin.command:
+    argv: [systemd-analyze, timespan, "{{ common_linkmon_interval }} {{ common_linkmon_interval }} {{ common_linkmon_boot_delay }}"]
+  register: common_verify_linkmon_window
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: common_linkmon_enable | bool
+
+- name: Read the last linkmon journal entry
+  ansible.builtin.command:
+    argv: [journalctl, -t, "{{ common_linkmon_identifier }}", -n, "1", --no-pager, -o, json]
+  register: common_verify_linkmon_last
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: common_linkmon_enable | bool
+
+- name: Parse the last linkmon journal entry
+  ansible.builtin.set_fact:
+    common_verify_linkmon_entry: >-
+      {{ (common_verify_linkmon_last.stdout | from_json) if (common_verify_linkmon_last.stdout | default('') | trim | length > 0) else {} }}
+    common_verify_linkmon_window_s: >-
+      {{ ((common_verify_linkmon_window.stdout | default('') | regex_search('μs:\s*(\d+)', '\1') | first | default(0) | int)
+         / 1000000) | int }}
+  when: common_linkmon_enable | bool
+
+- name: Compute the age of the last linkmon entry
+  ansible.builtin.set_fact:
+    common_verify_linkmon_age_s: >-
+      {{ (ansible_facts['date_time']['epoch'] | int) - ((common_verify_linkmon_entry.get('__REALTIME_TIMESTAMP', 0) | int) // 1000000) }}
+  when: common_linkmon_enable | bool
+
+- name: Record the linkmon timer check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'common',
+        'check': common_linkmon_timer_unit + ' enabled and active',
+        'status': 'PASS' if (common_verify_linkmon_enabled.stdout | default('') | trim == 'enabled' and
+                             common_verify_linkmon_active.stdout | default('') | trim == 'active') else 'FAIL',
+        'detail': 'enabled=' + (common_verify_linkmon_enabled.stdout | default('?') | trim) +
+                  ' active=' + (common_verify_linkmon_active.stdout | default('?') | trim)
+      }] }}
+  when: common_linkmon_enable | bool
+
+- name: Record the linkmon freshness check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'common',
+        'check': 'last ' + common_linkmon_identifier + ' journal line is younger than ' + common_verify_linkmon_window_s | string + 's',
+        'status': 'PASS' if (common_verify_linkmon_entry.get('__REALTIME_TIMESTAMP') is not none and
+                             common_verify_linkmon_age_s | int <= common_verify_linkmon_window_s | int) else 'WARN',
+        'detail': common_verify_linkmon_entry.get('MESSAGE', 'no journal line yet') | string
+      }] }}
+  when: common_linkmon_enable | bool
+
+- name: Record the linkmon ping check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'common',
+        'check': 'last ' + common_linkmon_identifier + ' line reports a reachable gateway',
+        'status': 'WARN' if ('ping=fail' in (common_verify_linkmon_entry.get('MESSAGE', '') | string)) else 'PASS',
+        'detail': common_verify_linkmon_entry.get('MESSAGE', 'no journal line yet') | string
+      }] }}
+  when: common_linkmon_enable | bool and common_verify_linkmon_entry | length > 0
+
+- name: Record the linkmon removal check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'common',
+        'check': 'linkmon units and script absent (common_linkmon_enable is false)',
+        'status': 'PASS' if (common_verify_linkmon_files.results | selectattr('stat.exists') | list | length == 0) else 'FAIL',
+        'detail': common_verify_linkmon_files.results | selectattr('stat.exists') | map(attribute='item') | join(' ')
+      }] }}
+  when: not (common_linkmon_enable | bool)

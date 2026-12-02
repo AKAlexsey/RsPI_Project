@@ -1,0 +1,75 @@
+---
+# Wi-Fi link heartbeat (spec 4.1): oneshot + timer, not part of swarm.target. Never touches the link.
+- name: Check whether the linkmon timer unit is already installed
+  ansible.builtin.stat:
+    path: "{{ common_linkmon_unit_dir }}/{{ common_linkmon_timer_unit }}"
+  register: common_linkmon_timer_stat
+  check_mode: false
+
+- name: Install the linkmon script
+  ansible.builtin.template:
+    src: swarm-linkmon.j2
+    dest: "{{ common_linkmon_script }}"
+    owner: root
+    group: root
+    mode: "0755"
+    validate: bash -n %s
+  when: common_linkmon_enable | bool
+
+- name: Install the linkmon service unit
+  ansible.builtin.template:
+    src: swarm-linkmon.service.j2
+    dest: "{{ common_linkmon_unit_dir }}/{{ common_linkmon_service_unit }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: common_linkmon_enable | bool
+  notify: Reload systemd for linkmon
+
+- name: Install the linkmon timer unit
+  ansible.builtin.template:
+    src: swarm-linkmon.timer.j2
+    dest: "{{ common_linkmon_unit_dir }}/{{ common_linkmon_timer_unit }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: common_linkmon_enable | bool
+  notify:
+    - Reload systemd for linkmon
+    - Restart the linkmon timer
+
+# The timer can only be enabled once systemd knows the new units.
+- name: Apply pending linkmon unit changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Check the linkmon timer unit after rendering
+  ansible.builtin.stat:
+    path: "{{ common_linkmon_unit_dir }}/{{ common_linkmon_timer_unit }}"
+  register: common_linkmon_timer_rendered
+  check_mode: false
+
+- name: Enable and start the linkmon timer
+  ansible.builtin.systemd_service:
+    name: "{{ common_linkmon_timer_unit }}"
+    enabled: true
+    state: started
+  when: common_linkmon_enable | bool and common_linkmon_timer_rendered.stat.exists
+
+# Disabled: stop and disable only if the unit exists (a missing unit is fine), then remove everything.
+- name: Stop and disable the linkmon timer
+  ansible.builtin.systemd_service:
+    name: "{{ common_linkmon_timer_unit }}"
+    enabled: false
+    state: stopped
+  when: not (common_linkmon_enable | bool) and common_linkmon_timer_stat.stat.exists
+
+- name: Remove the linkmon script and units
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ common_linkmon_unit_dir }}/{{ common_linkmon_timer_unit }}"
+    - "{{ common_linkmon_unit_dir }}/{{ common_linkmon_service_unit }}"
+    - "{{ common_linkmon_script }}"
+  when: not (common_linkmon_enable | bool)
+  notify: Reload systemd for linkmon

@@ -1,0 +1,12 @@
+# ANSIBLE MANAGED: common
+[Unit]
+Description=Swarm Wi-Fi link heartbeat timer
+
+[Timer]
+OnBootSec={{ common_linkmon_boot_delay }}
+OnUnitActiveSec={{ common_linkmon_interval }}
+AccuracySec={{ common_linkmon_accuracy }}
+Unit={{ common_linkmon_service_unit }}
+
+[Install]
+WantedBy=timers.target

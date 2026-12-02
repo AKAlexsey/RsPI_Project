@@ -119,3 +119,7 @@
     mode: "0755"
     validate: bash -n %s
   loop: "{{ common_helpers }}"
+
+- name: Set up the Wi-Fi link heartbeat
+  ansible.builtin.import_tasks: linkmon.yml
+  tags: [linkmon]

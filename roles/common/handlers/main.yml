@@ -15,3 +15,16 @@
   ansible.builtin.command: nmcli general reload conf
   changed_when: false
   listen: Reload NetworkManager configuration
+
+- name: Reload systemd for linkmon
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  listen: Reload systemd for linkmon
+
+# Restart only an already-installed timer (a changed interval needs a re-arm); a fresh install is started by the enable task.
+- name: Restart the linkmon timer
+  ansible.builtin.systemd_service:
+    name: "{{ common_linkmon_timer_unit }}"
+    state: restarted
+  when: common_linkmon_enable | bool and common_linkmon_timer_stat.stat.exists
+  listen: Restart the linkmon timer

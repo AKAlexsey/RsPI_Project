@@ -63,6 +63,26 @@ common_wifi_powersave_conf: "{{ common_nm_conf_dir }}/50-swarm-wifi-powersave.co
 common_wifi_powersave_value: 2      # NetworkManager: 2 = disable, 3 = enable
 common_iw_binary: /sbin/iw          # used by verify only (informational)
 
+# ---- Wi-Fi link heartbeat (spec 4.1): one journald line per interval, read-only, never touches the link ----
+common_linkmon_enable: true
+common_linkmon_interval: 60s        # OnUnitActiveSec of the timer
+common_linkmon_boot_delay: 30s      # OnBootSec of the timer
+common_linkmon_accuracy: 1s         # AccuracySec of the timer
+common_linkmon_script: /usr/local/sbin/swarm-linkmon
+common_linkmon_identifier: swarm-linkmon   # syslog identifier: journalctl -t swarm-linkmon
+common_linkmon_ping_timeout_s: 2
+common_linkmon_path: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin   # PATH inside the script (iw lives in /sbin)
+common_linkmon_unit_dir: /etc/systemd/system
+common_linkmon_unit_name: swarm-linkmon
+common_linkmon_service_unit: "{{ common_linkmon_unit_name }}.service"
+common_linkmon_timer_unit: "{{ common_linkmon_unit_name }}.timer"
+# Runs as root: vcgencmd needs /dev/vcio (root 0600). Hardened per spec 4.1.
+common_linkmon_hardening:
+  - ProtectSystem=strict
+  - ProtectHome=yes
+  - PrivateTmp=yes
+  - NoNewPrivileges=yes
+
 # ---- Developer helpers installed to common_helpers_dir (spec 9). esp32ctl (M4) and wifi-guard (M7) come with their roles ----
 common_helpers_dir: /usr/local/bin
 common_helpers:

@@ -1,0 +1,10 @@
+# ANSIBLE MANAGED: common
+[Unit]
+Description=Swarm Wi-Fi link heartbeat (one journald line)
+
+[Service]
+Type=oneshot
+ExecStart={{ common_linkmon_script }}
+{% for option in common_linkmon_hardening %}
+{{ option }}
+{% endfor %}
