@@ -29,7 +29,7 @@
     check_status: >-
       {{ 'FAIL' if not loaded else
          (('PASS' if active else ('FAIL' if services_autostart | bool else 'WARN')) if want_up else
-          ('PASS' if (not active and state.UnitFileState != 'enabled') else 'WARN')) }}
+          ('PASS' if (state.ActiveState == 'inactive' and state.UnitFileState == 'disabled') else 'WARN')) }}
     check_detail: >-
       {{ 'unit missing - run make services' if not loaded else
          ('state=' + state.ActiveState + ' NRestarts=' + state.NRestarts + ' enabled=' + state.UnitFileState +
