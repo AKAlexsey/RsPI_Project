@@ -403,6 +403,8 @@ Wiring adds Pi GPIO24 → 1 kΩ → ESP32 IO0.
 - Must be runnable alone and fast: `make deploy HOST=drone1` (< 15 s for a typical change).
 - Scripts in `app/scripts/` are runnable over SSH with `swarm-run <script> [args]` (§9). Ship at least:
   `esp32_echo_test.py`, `esp32_monitor.py` (prints JSON events from the ESP32), `i2c_scan.py`, `tof_read.py` (one sensor / all channels; ST UM2884 target_status: 5 = valid, 6/9 = valid with lower confidence, 13 = inconsistent (e.g. crosstalk/reflection), 255 = no target), `fc_heartbeat.py` (via UDP 14553), `gripper_test.py` (MAV_CMD_DO_GRIPPER open/close via FC).
+- Bench diagnostics (not services, started by hand): `tof_web.py` serves a live grid of every ToF channel at
+  `http://<host>.local:8080` (stdlib HTTP + SSE, works offline, no auth). Usage: `README.md` → "Debug ToF sensors".
 - Scripts must refuse to start (clear message) if the device they need is owned by a running service, e.g. "swarm-comm owns /dev/serial0 — run `swarm-stop` first".
 
 ### 4.10 `services` (requirement: "run on startup and restart on failure")
@@ -608,7 +610,7 @@ Agent: implement in this order; after each milestone run it against the real dro
 
 | # | Milestone | Acceptance |
 |---|---|---|
-| M1 | Skeleton: repo layout, ansible.cfg, inventory + vault (§3.4), Makefile, `common`, `boot_config`, lint clean | `make ping` OK; `make setup` idempotent; `/etc/swarm/drone.env` correct; runs both with and without `vault.yml`; lint rejects a plaintext `vault.yml` |
+| M1 | Skeleton: repo layout, ansible.cfgIfile, `common`, `boot_config`, lint clean | `make ping` OK; `make setup` idempotent; `/etc/swarm/drone.env` correct; runs both with and without `vault.yml`; lint rejects a plaintext `vault.yml` |
 | M2 | `uart_esp32` + `i2c` + reboot handling | after one automatic reboot: `/dev/serial0`→`ttyAMA0`, no getty, `/dev/i2c-1`, `i2cdetect` shows `0x70` |
 | M3 | `python_env` + `app_deploy` + helpers + test scripts | `make deploy` < 15 s; `swarm-run i2c_scan.py`, `swarm-run esp32_echo_test.py` work over SSH |
 | M4 | `esp32` role + `esp32ctl` (method `uart_ota`) | ESP32 pre-flashed once over USB with OTA-capable firmware; `make flash FORCE=1` updates it through the Pi; `esp32ctl info` shows the new fw version; a deliberately corrupted image is rejected (sha256) and the old firmware keeps running; `esp32ctl mac` matches known MAC; second `make flash` skips; MAC in `inventory/collected/`. (Repeat with `bootloader` method once DevKitC V4 boards are installed.) |

@@ -170,11 +170,16 @@ Notes:
   off. Channels 6–7 need `--channels 0-7`.
 - All sensors share one 400 kHz I2C bus. With many sensors or `--res 8`, fps per sensor drops. Lower `--freq` to get
   a steady rate. Keep `i2c_errors` at 0 and check `vcgencmd get_throttled` (`0x0` = power OK).
+  Measured on drone1 (3 sensors, channels 0–2): 4×4 → 15 fps each; 8×8 → about 6 fps each (asked for 15).
+- A sensor that fails quickly at start (e.g. doesn't answer) is shown as `init failed` and the others keep running.
+  But if a sensor hangs or throws I2C errors in the middle of its firmware upload, the driver can't be recovered. The
+  tool then switches the mux off and exits with code 3 about `--init-timeout` + 10 s after the start. Start again
+  without that channel, e.g. `--channels 0,2`.
 - Exit codes:
   - `0`: stopped with Ctrl-C.
   - `1`: no sensor could be started.
   - `2`: bad arguments, or the port is in use.
-  - `3`: the I2C bus is held by another process, or a sensor hung during start.
+  - `3`: the I2C bus is held by another process, or a sensor hung during its firmware upload.
 
 ### Test servo
 
