@@ -501,6 +501,8 @@ WorkingDirectory={{ swarm_app_dir }}
 ExecStart={{ item.exec }}
 Restart=always
 RestartSec={{ item.restart_sec | default(services_restart_sec_default) }}
+RuntimeDirectory=swarm
+RuntimeDirectoryPreserve=yes
 # optional per item: Nice, CPUAffinity, WatchdogSec (+ sd_notify in app)
 
 [Install]
@@ -508,6 +510,9 @@ WantedBy=swarm.target
 ```
 - Role knobs (`roles/services/defaults/main.yml`): `services_start_limit_interval_sec: 0`, `services_restart_sec_default: 2`.
 - Logs go to journald (`journalctl -u swarm-comm -f`).
+- All services share `/run/swarm`. `RuntimeDirectoryPreserve=yes` prevents a service stop or restart
+  from removing the directory and other services' socket paths. The directory remains until reboot, when
+  `/run` is cleared, and is recreated on the next service start.
 - Inter-process data (ToF → logic, comm → logic, fc → logic): ZeroMQ PUB/SUB on `ipc:///run/swarm/<name>.sock` (`RuntimeDirectory=swarm` in units). The agent creates a tiny `swarm/bus.py` helper; topic payloads are JSON.
 
 ---

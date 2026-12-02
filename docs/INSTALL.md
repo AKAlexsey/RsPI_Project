@@ -9,7 +9,7 @@ Replace `drone1` / `DRONE_1` with your drone.
 | 2–3. Pi: OS, base setup, UART, I2C, Python, app | Yes (milestones M1–M3) |
 | 4. Wiring ESP32 ↔ Pi | Not done yet |
 | 5. ESP32 update through the Pi (`make flash`) | Code on branch `track/B`, **not merged, not tested on a Pi** |
-| 6. Autostart services (M6), flight controller (M5) | Not available yet |
+| 6. Autostart services (M6), flight controller (M5) | M6: yes, tested with stubs. M5: not available yet |
 
 **Two safety rules**
 - **Never connect the ESP32 to USB and to the Pi at the same time.** Both drive the same pins and can damage the board.
