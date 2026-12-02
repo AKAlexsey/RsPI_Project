@@ -1,0 +1,34 @@
+---
+# swarm_services (the list, spec 7.2), services_autostart, swarm_user, swarm_etc and swarm_app_dir are shared
+# variables from inventory/group_vars/drones/main.yml. The defaults below are the role's own knobs.
+
+# true: enabled items are started and swarm.target is enabled. false: swarm.target is disabled and enabled items are not
+# started (running ones are left alone). Items with `enabled: false` are disabled and stopped in both cases.
+services_autostart: true
+
+services_unit_dir: /etc/systemd/system
+services_target: swarm.target
+services_target_wanted_by: multi-user.target
+services_env_file: "{{ swarm_etc }}/drone.env"
+services_yaml_path: "{{ swarm_etc }}/services.yaml"      # interface for esp32ctl (Track B)
+
+# ---- unit rendering ----
+services_after_base: [network.target]   # every unit is ordered after these, plus the item's own `after:` list
+services_restart_sec_default: 2
+# Rate limit for restarts: 0 = never give up (the systemd default of 5 starts in 10 s would leave a crash-looping service dead).
+services_start_limit_interval_sec: 0
+services_runtime_directory: swarm       # /run/swarm, shared by all services (ipc:// sockets of the bus)
+
+# ---- ownership of units (spec 7.1) ----
+# The first line of every unit this role renders. Only files carrying it are ever removed.
+services_marker: "# ANSIBLE MANAGED: services"
+# Regex for `find`: the marker must be the first line of the file (\A), not just any line.
+services_marker_regex: '\A{{ services_marker | regex_escape }}\n'
+services_unit_pattern: "swarm-*.service"
+# Item names must match this, otherwise the unit would escape the cleanup search above.
+services_name_regex: '^swarm-[a-z0-9-]+$'
+# Units of other roles that share the prefix; an item may not take over their file names.
+services_reserved_names: [swarm-linkmon, swarm-wifi-guard]
+
+# Unit file names that the current list renders (lazy: follows swarm_services, also with -e overrides).
+services_expected_units: "{{ swarm_services | map(attribute='name') | map('regex_replace', '$', '.service') | list }}"

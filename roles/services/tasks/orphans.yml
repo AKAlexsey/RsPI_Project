@@ -1,0 +1,17 @@
+---
+# Units this role rendered earlier (marker on the FIRST line only), minus the ones the current list still wants.
+# Read-only (find), so it also runs in --check mode. Units without the marker are never matched.
+- name: Find the units rendered by the services role
+  ansible.builtin.find:
+    paths: "{{ services_unit_dir }}"
+    patterns: "{{ services_unit_pattern }}"
+    file_type: file
+    recurse: false
+    contains: "{{ services_marker_regex }}"
+    read_whole_file: true
+  register: services_marker_find
+  check_mode: false
+
+- name: List the orphan units (rendered earlier, no longer in swarm_services)
+  ansible.builtin.set_fact:
+    services_orphans: "{{ services_marker_find.files | map(attribute='path') | map('basename') | difference(services_expected_units) | list }}"

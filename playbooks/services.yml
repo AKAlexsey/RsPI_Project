@@ -1,0 +1,27 @@
+---
+# Services only (spec 4.10): systemd units, swarm.target, cleanup of removed items, then the read-only checks.
+- name: Apply the swarm services
+  hosts: drones
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Apply role services
+      ansible.builtin.import_role:
+        name: services
+      when: features.services | default(false)
+      tags: [services]
+
+    - name: Run the services checks
+      ansible.builtin.include_role:
+        name: services
+        tasks_from: verify
+      when: features.services | default(false)
+      tags: [services]
+
+    - name: Print verification results
+      ansible.builtin.debug:
+        msg: "[{{ item.status }}] {{ item.role }}: {{ item.check }} - {{ item.detail }}"
+      loop: "{{ verify_results | default([]) }}"
+      loop_control:
+        label: "{{ item.role }}: {{ item.check }}"
+      tags: [services]

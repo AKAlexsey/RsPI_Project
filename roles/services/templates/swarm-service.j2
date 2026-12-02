@@ -1,0 +1,37 @@
+{{ services_marker }}
+# Rendered by the swarm-pi `services` role from the swarm_services list. Do not edit; change the inventory instead.
+# systemd has no inline comments: a `# ...` after a value becomes part of the value, so comments get their own line.
+[Unit]
+Description=Swarm: {{ item.description | default(item.name) }}
+After={{ (services_after_base + (item.after | default([])) | map('regex_replace', '^([^.]+)$', '\\1.service') | list) | join(' ') }}
+PartOf={{ services_target }}
+# Restart rate limit (services_start_limit_interval_sec, 0 = never give up).
+StartLimitIntervalSec={{ services_start_limit_interval_sec }}
+
+[Service]
+Type=simple
+User={{ swarm_user }}
+EnvironmentFile={{ services_env_file }}
+Environment=PYTHONUNBUFFERED=1
+WorkingDirectory={{ swarm_app_dir }}
+ExecStart={{ item.exec }}
+Restart=always
+RestartSec={{ item.restart_sec | default(services_restart_sec_default) }}
+# /run/swarm is shared by every swarm service (the ipc:// sockets of the bus). Each unit that declares
+# RuntimeDirectory=swarm makes systemd create it (owner User=) at start and, by default, remove it when that unit
+# stops, which would delete the sockets of all the other services. RuntimeDirectoryPreserve=yes keeps it until
+# reboot (systemd.exec(5)); `restart` would only keep it across restarts, not across swarm-stop.
+RuntimeDirectory={{ services_runtime_directory }}
+RuntimeDirectoryPreserve=yes
+{% if item.nice is defined and item.nice is not none %}
+Nice={{ item.nice }}
+{% endif %}
+{% if item.cpu_affinity is defined and item.cpu_affinity is not none %}
+CPUAffinity={{ item.cpu_affinity if item.cpu_affinity is string else item.cpu_affinity | join(' ') }}
+{% endif %}
+{% if item.watchdog_sec is defined and item.watchdog_sec is not none %}
+WatchdogSec={{ item.watchdog_sec }}
+{% endif %}
+
+[Install]
+WantedBy={{ services_target }}

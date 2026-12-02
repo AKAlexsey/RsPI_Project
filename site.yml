@@ -77,10 +77,11 @@
     #   ansible.builtin.import_role: { name: esp32 }
     #   when: features.esp32 | default(false)
     #   tags: [esp32]
-    # - name: Apply role services              # M6
-    #   ansible.builtin.import_role: { name: services }
-    #   when: features.services | default(false)
-    #   tags: [services]
+    - name: Apply role services
+      ansible.builtin.import_role:
+        name: services
+      when: features.services | default(false)
+      tags: [services]
     # - name: Apply role wifi_guard            # M7
     #   ansible.builtin.import_role: { name: wifi_guard }
     #   when: features.wifi_guard | default(false)

@@ -1,0 +1,112 @@
+---
+# Data-driven swarm units (spec 7). One unit per swarm_services item, rendered from one template.
+- name: Check the service names
+  ansible.builtin.assert:
+    that:
+      - swarm_services | map(attribute='name') | select('match', services_name_regex) | list | length == swarm_services | length
+      - swarm_services | map(attribute='name') | unique | list | length == swarm_services | length
+      - swarm_services | map(attribute='name') | intersect(services_reserved_names) | length == 0
+    fail_msg: >-
+      swarm_services names must match {{ services_name_regex }}, be unique and not be one of
+      {{ services_reserved_names | join(', ') }} (a name outside the swarm- prefix would escape the cleanup of removed units).
+    quiet: true
+
+# ---- cleanup of removed items (spec 7.1): marker units that are no longer in the list ----
+- name: Find the orphan units
+  ansible.builtin.import_tasks: orphans.yml
+
+- name: Stop and disable the orphan units
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: false
+    state: stopped
+  loop: "{{ services_orphans }}"
+
+- name: Remove the orphan unit files
+  ansible.builtin.file:
+    path: "{{ services_unit_dir }}/{{ item }}"
+    state: absent
+  loop: "{{ services_orphans }}"
+  notify: Reload systemd for services
+
+# ---- render ----
+- name: Install swarm.target
+  ansible.builtin.template:
+    src: swarm.target.j2
+    dest: "{{ services_unit_dir }}/{{ services_target }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd for services
+
+- name: Install the service units
+  ansible.builtin.template:
+    src: swarm-service.j2
+    dest: "{{ services_unit_dir }}/{{ item.name }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ swarm_services }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: services_unit_render
+  notify: Reload systemd for services
+
+- name: Install services.yaml (interface for esp32ctl)
+  ansible.builtin.template:
+    src: services.yaml.j2
+    dest: "{{ services_yaml_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+# systemd must know the new and changed units before they can be enabled, started or restarted.
+- name: Apply pending unit changes
+  ansible.builtin.meta: flush_handlers
+
+# A changed unit takes effect only after a restart. try-restart restarts running units only: nothing is started
+# with services_autostart false, a disabled item is not started, and a first install is left to the start task below.
+- name: Restart the running services whose unit file changed
+  ansible.builtin.command:
+    argv: [systemctl, try-restart, "{{ item.item.name }}.service"]
+  loop: "{{ services_unit_render.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: item.changed  # noqa: no-handler
+  changed_when: true
+
+# ---- enable / start ----
+# In --check mode on a drone without the units nothing is rendered, so only act on units that exist.
+- name: Check the rendered service units
+  ansible.builtin.stat:
+    path: "{{ services_unit_dir }}/{{ item.name }}.service"
+  loop: "{{ swarm_services }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: services_unit_stat
+  check_mode: false
+
+# enabled item: enabled (WantedBy=swarm.target); started only when services_autostart (a running one is left alone
+# otherwise). Disabled item (`enabled: false`): always disabled and stopped, independent of services_autostart.
+- name: Enable and start or stop the services
+  ansible.builtin.systemd_service:
+    name: "{{ item.item.name }}.service"
+    enabled: "{{ item.item.enabled | default(true) | bool }}"
+    state: "{{ 'stopped' if not (item.item.enabled | default(true) | bool) else ('started' if (services_autostart | bool) else omit) }}"
+  loop: "{{ services_unit_stat.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: item.stat.exists
+
+- name: Check swarm.target after rendering
+  ansible.builtin.stat:
+    path: "{{ services_unit_dir }}/{{ services_target }}"
+  register: services_target_stat
+  check_mode: false
+
+- name: Enable swarm.target and start it when services_autostart is on
+  ansible.builtin.systemd_service:
+    name: "{{ services_target }}"
+    enabled: "{{ services_autostart | bool }}"
+    state: "{{ 'started' if (services_autostart | bool) else omit }}"
+  when: services_target_stat.stat.exists

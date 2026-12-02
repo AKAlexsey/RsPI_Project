@@ -1,0 +1,12 @@
+{{ services_marker }}
+# Interface for esp32ctl (Track B): which services use which devices. Rendered from swarm_services.
+{% if swarm_services | length > 0 %}
+services:
+{% for item in swarm_services %}
+  - name: {{ item.name | to_json }}
+    devices: {{ item.devices | default([]) | to_json }}
+    enabled: {{ (item.enabled | default(true) | bool) | to_json }}
+{% endfor %}
+{% else %}
+services: []
+{% endif %}

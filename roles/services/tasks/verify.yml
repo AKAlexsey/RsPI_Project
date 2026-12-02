@@ -1,0 +1,83 @@
+---
+# Read-only checks. Records results in verify_results (convention C4); never fails, also when units are missing.
+- name: Read the state of every service unit
+  ansible.builtin.command:
+    argv: [systemctl, show, "{{ item.name }}.service", -p, LoadState, -p, ActiveState, -p, UnitFileState, -p, NRestarts]
+  loop: "{{ swarm_services }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: services_verify_show
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Record the service checks
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'services',
+        'check': item.item.name + (' active' if want_up else ' disabled and stopped'),
+        'status': check_status,
+        'detail': check_detail
+      }] }}
+  vars:
+    want_up: "{{ item.item.enabled | default(true) | bool }}"
+    state: "{{ dict(item.stdout_lines | default([]) | map('split', '=', 1) | list) }}"
+    loaded: "{{ state.LoadState | default('not-found') != 'not-found' }}"
+    active: "{{ state.ActiveState | default('inactive') == 'active' }}"
+    # An enabled service that is stopped is a FAIL, except with services_autostart false where it is expected (WARN).
+    check_status: >-
+      {{ 'FAIL' if not loaded else
+         (('PASS' if active else ('FAIL' if services_autostart | bool else 'WARN')) if want_up else
+          ('PASS' if (not active and state.UnitFileState != 'enabled') else 'WARN')) }}
+    check_detail: >-
+      {{ 'unit missing - run make services' if not loaded else
+         ('state=' + state.ActiveState + ' NRestarts=' + state.NRestarts + ' enabled=' + state.UnitFileState +
+          (' (stopped is expected: services_autostart is false)' if (want_up and not active and not services_autostart | bool) else '')) }}
+  loop: "{{ services_verify_show.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: Read the state of swarm.target
+  ansible.builtin.command:
+    argv: [systemctl, show, "{{ services_target }}", -p, LoadState, -p, ActiveState, -p, UnitFileState]
+  register: services_verify_target
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Find the orphan units
+  ansible.builtin.import_tasks: orphans.yml
+
+- name: Check services.yaml
+  ansible.builtin.stat:
+    path: "{{ services_yaml_path }}"
+  register: services_verify_yaml
+  check_mode: false
+
+- name: Record the target, orphan and services.yaml checks
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [
+        {
+          'role': 'services',
+          'check': services_target + (' enabled' if services_autostart | bool else ' not enabled (services_autostart is false)'),
+          'status': 'PASS' if ((target.UnitFileState | default('') == 'enabled') == (services_autostart | bool)) else
+                    ('FAIL' if services_autostart | bool else 'WARN'),
+          'detail': 'state=' + target.ActiveState | default('unknown') + ' enabled=' + target.UnitFileState | default('unknown')
+        },
+        {
+          'role': 'services',
+          'check': 'no orphan swarm units',
+          'status': 'PASS' if services_orphans | length == 0 else 'FAIL',
+          'detail': 'none' if services_orphans | length == 0 else ('left over: ' + services_orphans | join(', ') + ' - run make services')
+        },
+        {
+          'role': 'services',
+          'check': services_yaml_path + ' present',
+          'status': 'PASS' if services_verify_yaml.stat.exists else 'FAIL',
+          'detail': 'present' if services_verify_yaml.stat.exists else 'missing - run make services'
+        }
+      ] }}
+  vars:
+    target: "{{ dict(services_verify_target.stdout_lines | default([]) | map('split', '=', 1) | list) }}"
