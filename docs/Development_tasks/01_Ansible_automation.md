@@ -259,6 +259,14 @@ Every role:
   hardened with `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `NoNewPrivileges=yes`. Priority `info` when
   the ping succeeds, `warning` when it fails or there is no default route; the script always exits 0 (a failed check
   is data, not a unit failure). Knob false → timer stopped/disabled, units and script removed.
+- Hardware watchdog (BCM2835, `/dev/watchdog0`, petted by systemd PID 1): a full kernel/PID 1 freeze reboots the Pi.
+  Raspberry Pi OS already enables it (`/usr/lib/systemd/system.conf.d/40-rpi-enable-watchdog.conf`,
+  `RuntimeWatchdogSec=1m`); this role makes it explicit and switchable. Knobs: `common_watchdog_enable: true`,
+  `common_watchdog_timeout: 1min` (`RuntimeWatchdogSec`), `common_watchdog_reboot_timeout: 2min` (`RebootWatchdogSec`).
+  Drop-in `/etc/systemd/system.conf.d/50-swarm-watchdog.conf` (sorts after the OS file, so it wins). Knob false →
+  the drop-in sets `RuntimeWatchdogSec=off` (deleting it would fall back to the OS default, which is on). Apply with
+  `systemctl daemon-reexec` from a handler; no reboot. Verify: `systemctl show -p RuntimeWatchdogUSec` matches the
+  knob, and PID 1 holds `/dev/watchdog0` when enabled.
 - Add `swarm_user` to groups: `dialout`, `i2c`, `gpio`.
 - Install helper commands into `/usr/local/bin` (§9).
 

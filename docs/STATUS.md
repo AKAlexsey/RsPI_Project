@@ -13,7 +13,7 @@ This file records where we stopped and how to resume.
 | M2 `uart_esp32` + `i2c` + reboot | **Done** | One automatic reboot. `/dev/serial0`→`ttyAMA0`, no getty, `/dev/i2c-1`, `0x70` PASS |
 | M3 `python_env`, `app_deploy`, helpers, scripts | **Software done**, ToF OK, ESP32 echo open | Deploy 3–5 s, `i2c_scan` OK, owner-refusal OK, verify 60 PASS / 1 WARN / 0 FAIL. ToF through the mux verified 2026-12-02 |
 | M3b-1 `common`: Wi-Fi link heartbeat (`swarm-linkmon`) | **In progress** (developer) | Spec §4.1 |
-| M3b-2 `common`: watchdog knob | **Waiting for the user's decision** | The OS already enables it (see Drone1 facts). Default needs re-deciding |
+| M3b-2 `common`: watchdog knob | **Planned, after M3b-1** | Decided 2026-12-02 (option A): on by default, managed explicitly, can be switched off. Spec §4.1 |
 | M4 `esp32` + `esp32ctl` (uart_ota) | Not started | Needs the ESP32 on 5 V VIN and an OTA-capable sketch first |
 | M5–M8 | Not started | |
 
@@ -57,7 +57,6 @@ This file records where we stopped and how to resume.
 
 ## Questions waiting for the user
 
-0. Watchdog (M3b-2): keep the OS default on and manage it explicitly (recommended), or turn it off as agreed earlier?
 1. Add the avahi self-heal to the heartbeat? (If the announced name isn't `<hostname>.local`, warn and restart avahi.)
 2. Set a DHCP reservation for drone1 at 192.168.2.169?
 3. Which ESP32 sketch should run for M4? (The OTA-capable firmware must be flashed once over USB from the laptop.)
