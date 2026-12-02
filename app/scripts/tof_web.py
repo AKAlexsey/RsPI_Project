@@ -18,6 +18,10 @@ aborted init (init timeout, repeated I2C errors) is `init_failed` and the tool c
 watchdog thread only records the reason and aborts the guard, which turns all transfers into no-ops so the C driver
 unwinds. A driver that is truly stuck inside C cannot be recovered in-process: if init_sensor has still not returned
 INIT_ABORT_GRACE_S seconds after the abort, tof_read.hard_abort switches the mux off and ends the process (exit 3).
+Measured on drone1: once the guard is aborted in the middle of the firmware upload the driver does NOT unwind (it polls
+status registers that now read zeros; still running after 7 minutes, also with its sleeps removed), so a watchdog abort
+of a running init always ends in that exit 3. Only failures that raise quickly (sensor not alive, init error) are
+reported per channel as `init_failed` while the tool carries on.
 
 Runtime: a frame is dropped when the guard counted a failed transfer during data_ready()/get_data() (the driver swallows
 errors and would return a corrupt frame). When the guard trips (too many consecutive errors) the channel stops being
