@@ -5,3 +5,6 @@ ansible-lint==26.11.1
 yamllint==1.38.0
 pytest==9.2.0
 pyzmq==27.3.0
+
+# track B: esp32ctl tests drive a real pty through pyserial
+pyserial==3.5
