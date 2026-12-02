@@ -1,9 +1,12 @@
 # Track A, task A2: M5 `fc_usb` + `mavlink_router` (prompt). Use only once the FC is connected.
 
 **Precondition (user):**
+- **ArduPilot (ArduCopter) is flashed on the GEPRC Taker H743.** On 2026-12-02 it still ran Betaflight 4.5.1
+  (`0483:5740`). The user re-flashes it and announces when it's done.
 - The flight controller is connected to the Pi's USB **data** port through an OTG adapter.
 - **Propellers are removed.**
-- The FC is powered: USB alone is enough for MAVLink on most H743 boards; the battery isn't needed.
+- The FC is powered: USB alone is enough for MAVLink on most H743 boards. If the battery is connected, the ESCs are live,
+  which is one more reason the propellers must be off.
 
 Start: `cd /home/akalexsey/AI_Projects/swarm-wt-A && claude --agent developer`, then paste everything below the line.
 
@@ -27,6 +30,13 @@ you're unsure.
 ## Step 0: facts on the target (read-only, before you write code)
 `ssh drone1.local 'lsusb; ls -l /dev/ttyACM* /dev/serial/by-id/ 2>&1; udevadm info -q property -n /dev/ttyACM0 | grep -E "ID_VENDOR_ID|ID_MODEL_ID|ID_SERIAL"; systemctl status ModemManager --no-pager 2>&1 | head -3; free -m'`.
 Put the real VID/PID in group_vars if they differ, and note them on the board.
+- **Expected:** ArduPilot `1209:5740`, with `ID_VENDOR` containing "ArduPilot". If you still see `0483:5740` / "Betaflight",
+  **stop**: the FC hasn't been re-flashed. Report it on the board and to the user.
+- While the ArduPilot bootloader is active, the board can briefly show a different PID (for example `1209:5741`).
+  Match the application ID only.
+- Also confirm that the FC speaks MAVLink on USB before you write roles. Use a read-only pymavlink one-shot on
+  `/dev/ttyACM0` from the venv (wait for one HEARTBEAT, print `autopilot`, `type`, and the `base_mode` armed bit),
+  run under the drone lock.
 
 ## Deliver
 1. `roles/fc_usb/`:

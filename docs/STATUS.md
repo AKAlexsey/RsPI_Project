@@ -16,7 +16,7 @@ This file records where we stopped and how to resume.
 | M3b-2 `common`: watchdog knob | **Deferred** (README Nice to have). Code parked on branch `parked/m3b-2-watchdog` | Decided 2026-12-02 (option A): on by default, managed explicitly, can be switched off. Spec §4.1 |
 | M4 `esp32` + `esp32ctl` (uart_ota) | **Parallel tracks B (Pi side) + C (firmware)** | Contract `docs/contracts/esp32_uart_protocol.md` v1 |
 | M6 `services` | **Track A, task A1** | Runs before M4/M5 (order change agreed) |
-| M5 `fc_usb` + `mavlink_router` | Prompt ready (`parallel/A2_*`), **waits for the user to connect the FC** | Propellers removed |
+| M5 `fc_usb` + `mavlink_router` | Prompt ready (`parallel/A2_*`), **waits for the user to flash ArduPilot** (FC ran Betaflight) | Propellers removed |
 | M7 `wifi_guard` | **Deferred** (README Nice to have) | |
 | M8 `verify` summary | Last, after everything else | |
 
@@ -46,11 +46,14 @@ This file records where we stopped and how to resume.
 - **Flight controller:** USB OK (`/dev/ttyACM0`, `0483:5740`), but it runs **Betaflight 4.5.1** (target GEPRC_TAKER, STM32H743),
   **not ArduPilot** as the spec assumes (§1.3.5). Read-only MSP probe: disarmed, IMU + baro alive, vbat 25.2 V; the current
   reading is 25.4 A at idle (uncalibrated current sensor). Betaflight has no MAVLink over USB, so M5, the gripper via
-  `MAV_CMD_DO_GRIPPER`, M7 and the avoidance plan all need ArduPilot. **Decision pending (user).**
-- **ToF:** mux OK; sensors on channels 0–4 (5 of 6). **Channel 5: nothing answers** (sensor 6 missing/miswired/unpowered).
+  `MAV_CMD_DO_GRIPPER`, M7 and the avoidance plan all need ArduPilot. **Decided (F1 = A): the user flashes ArduPilot**,
+  then announces it; M5 (prompt `parallel/A2_M5_fc_mavlink.md`) starts after that.
+- **ToF:** mux OK; sensors on channels 0–4 (5 of 6). **Channel 5: nothing answers** (sensor 6 missing/miswired/unpowered). Skipped for now (user decision).
   All 5 ranging together for 20 s: 0 I2C errors in 2768 transfers, but only **9.6 Hz each** (target 15 Hz): the shared
   400 kHz bus limits the total to ~48 frames/s. Options later: `i2c_baudrate: 1000000`, 4×4 only, or a lower per-sensor rate.
 - **ESP32:** on the laptop USB for Track C (not wired to the Pi).
+- **Servo:** not touched for now (user decision). Existing: `gripper_test.py` (MAVLink, needs ArduPilot + an FC output set
+  as gripper); the `servo_bench_pwm` role (Pi GPIO18) is not implemented.
 
 ## Current bench wiring (drone1, temporary)
 
