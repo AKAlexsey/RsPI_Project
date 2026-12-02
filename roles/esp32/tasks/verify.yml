@@ -93,11 +93,14 @@
       {{ verify_results | default([]) + [{
         'role': 'esp32',
         'check': 'running firmware matches the hash recorded by the flash',
-        'status': 'PASS' if (esp32_verify_flashed_sha | length > 0 and esp32_verify_device.sha256 | default('') == esp32_verify_flashed_sha) else 'WARN',
+        'status': 'PASS' if (esp32_verify_flashed_sha | length > 0 and esp32_verify_device.sha256 | default('') == esp32_verify_flashed_sha
+                             and not (esp32_verify_device.ota_pending | default(false) | bool)) else 'WARN',
         'detail': ('no ' ~ esp32_flashed_hash_path ~ ' (nothing flashed by Ansible yet)') if esp32_verify_flashed_sha | length == 0 else
                   ('running sha unknown' if esp32_verify_device | length == 0 else
-                   ('match' if esp32_verify_device.sha256 | default('') == esp32_verify_flashed_sha else
-                    'ESP32 runs ' ~ esp32_verify_device.sha256 | default('') ~ ', recorded ' ~ esp32_verify_flashed_sha))
+                   ('the running image is unconfirmed (ota_pending): it rolls back to the previous firmware within 30 s of boot; run make flash'
+                    if (esp32_verify_device.ota_pending | default(false) | bool) else
+                    ('match' if esp32_verify_device.sha256 | default('') == esp32_verify_flashed_sha else
+                     'ESP32 runs ' ~ esp32_verify_device.sha256 | default('') ~ ', recorded ' ~ esp32_verify_flashed_sha)))
       }] }}
 
 - name: Record the collected MAC check

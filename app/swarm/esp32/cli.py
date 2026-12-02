@@ -229,8 +229,9 @@ def cmd_flash(ns: argparse.Namespace, st: Settings, t: Timeouts) -> Report:
             with link.Link(open_serial(st.port, st.baud), st.baud) as lk:
                 report = _flash_on_link(lk, image, sha, ns, st, t)
         finally:
-            if plan.stopped:
-                services.restart_stopped(systemctl, plan, log)
+            with ignoring_signals():  # first statement: a signal now must not leave the services stopped
+                if plan.stopped:
+                    services.restart_stopped(systemctl, plan, log)
     except CliError as exc:
         if plan.restart_failed:
             exc.extra["services_restart_failed"] = plan.restart_failed
@@ -253,6 +254,8 @@ def _flash_on_link(lk: link.Link, image: bytes, sha: str, ns: argparse.Namespace
             log(f"could not read info first ({exc}); trying the update anyway")
         else:
             if current.get("sha256") and current["sha256"] == sha:
+                if current.get("ota_pending"):
+                    return _pending_image(lk, current, ns, t)
                 fields = device_fields(current)
                 log("this image is already running; nothing to do (use --force to flash it anyway)")
                 return Report({"result": "skipped", **fields}, ["already running", *_device_lines(fields)])
@@ -278,6 +281,27 @@ def _flash_on_link(lk: link.Link, image: bytes, sha: str, ns: argparse.Namespace
     lines = [f"flashed {outcome.size} bytes in {outcome.seconds:.2f} s ({outcome.bytes_per_s / 1000:.1f} kB/s, "
              f"{outcome.resends} resend(s), confirmed={outcome.confirmed})", *_device_lines(fields)]
     return Report(result, lines)
+
+
+def _pending_image(lk: link.Link, current: dict[str, Any], ns: argparse.Namespace, t: Timeouts) -> Report:
+    """The image on the file is running but not confirmed (a flash cut before ota_confirm, or --no-confirm).
+
+    It would roll back 30 s after boot, so it is not "installed": confirm it (no transfer needed). With --no-confirm
+    leave it alone and say so.
+    """
+    fields = device_fields(current)
+    if ns.no_confirm:
+        warning = "this image is running but unconfirmed (ota_pending): the ESP32 rolls back to the previous firmware within 30 s of boot"
+        log(f"{warning}; --no-confirm: not confirming it")
+        return Report({"result": "skipped", **fields, "warnings": [warning]}, ["running, but unconfirmed", warning, *_device_lines(fields)])
+    log("this image is already running but unconfirmed (ota_pending); confirming it, no transfer needed")
+    try:
+        ota.confirm(lk, t)
+    except ota.OtaError as exc:
+        raise CliError(str(exc)) from None
+    log("image confirmed")
+    fields["ota_pending"] = False
+    return Report({"result": "confirmed", **fields, "confirmed": True, "warnings": []}, ["confirmed (it was running unconfirmed)", *_device_lines(fields)])
 
 
 def _progress() -> ota.Progress:
@@ -372,6 +396,27 @@ def signal_guard() -> Iterator[None]:
             previous[sig] = signal.signal(sig, handler)
     except ValueError:  # not the main thread: no handlers, default behaviour
         previous.clear()
+    try:
+        yield
+    finally:
+        for sig, old in previous.items():
+            signal.signal(sig, old)
+
+
+@contextlib.contextmanager
+def ignoring_signals() -> Iterator[None]:
+    """SIGINT/SIGTERM/SIGHUP are ignored inside the block, the previous handlers come back afterwards.
+
+    For the restart of the stopped services: it must run to the end even when the first signal arrives only now (a signal
+    that came earlier already left the guard's handler at SIG_IGN). Children (systemctl) inherit SIG_IGN, so Ctrl-C does
+    not kill them either.
+    """
+    previous: dict[int, Any] = {}
+    try:
+        for sig in SIGNALS:
+            previous[sig] = signal.signal(sig, signal.SIG_IGN)
+    except ValueError:  # not the main thread: nothing to ignore
+        pass
     try:
         yield
     finally:

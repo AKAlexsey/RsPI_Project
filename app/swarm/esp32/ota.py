@@ -142,7 +142,7 @@ def flash(
             )
         confirmed = False
         if options.confirm:
-            _confirm(link, t)
+            confirm(link, t)
             confirmed = True
             log("image confirmed")
         else:
@@ -205,7 +205,9 @@ def _send_frame(link: Link, seq: int, frame: bytes, t: Timeouts) -> int:
     raise OtaError(f"seq {seq}: no ACK after {t.max_tries} tries")
 
 
-def _confirm(link: Link, t: Timeouts) -> None:
+def confirm(link: Link, t: Timeouts) -> None:
+    """Send `ota_confirm` and wait for `ota_confirmed`; OtaError when nothing answers. Harmless if nothing is pending."""
+
     def accept(event: dict[str, Any]) -> bool:
         return event.get("evt") == "ota_confirmed"
 

@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import textwrap
+import time
 
 import pytest
 from fake_esp32 import FAST, Mode, fake_device, make_image  # noqa: F401 (fake_device is a fixture)
@@ -199,6 +200,51 @@ def test_flash_then_skip_then_force(fake_device, run, image):
 
     rc, out, _ = run(*args, "--force")
     assert rc == 0 and json.loads(out)["result"] == "flashed" and len(begins()) == 2
+
+
+def test_flash_confirms_a_pending_image_instead_of_skipping(fake_device, run, image):
+    """A flash cut between hello and ota_confirm (or --no-confirm) leaves the SAME sha running but unconfirmed."""
+    fake = fake_device()  # the rollback deadline is the default 30 s: the image stays pending for the whole test
+    args = ("--port", fake.port, "--no-gpio", "--json", "flash", image)
+    assert json.loads(run(*args, "--no-confirm")[1])["ota_pending"] is True and fake.pending
+
+    rc, out, err = run(*args)
+    doc = json.loads(out)
+    assert rc == 0 and doc["result"] == "confirmed" and doc["confirmed"] is True and doc["ota_pending"] is False
+    assert doc["sha256"] == fake.sha and doc["fw"] == "2.0.0" and "confirmed" in err and "skip" not in err
+    assert not fake.pending and fake.events.count("confirm") == 1
+    assert [c["cmd"] for c in fake.commands].count("ota_begin") == 1  # confirmed, not transferred again
+
+    rc, out, _ = run(*args)  # now it really is installed
+    assert rc == 0 and json.loads(out)["result"] == "skipped" and json.loads(out)["ota_pending"] is False
+    assert fake.events.count("confirm") == 1
+
+
+def test_flash_pending_image_confirm_without_answer_is_exit_1(fake_device, run, image):
+    fake = fake_device()
+    args = ("--port", fake.port, "--no-gpio", "--json", "flash", image)
+    run(*args, "--no-confirm")
+    fake.cmd_ota_confirm = lambda _cmd: fake.events.append("confirm")  # the device never answers ota_confirm
+
+    rc, out, err = run(*args)
+    assert rc == 1 and json.loads(out)["result"] == "error" and "ota_confirmed" in err and "rolls back" in err
+    assert fake.pending
+
+
+def test_flash_no_confirm_leaves_a_pending_image_alone_and_says_it_rolls_back(fake_device, run, image):
+    fake = fake_device()
+    args = ("--port", fake.port, "--no-gpio", "--json", "flash", image)
+    run(*args, "--no-confirm")
+
+    rc, out, err = run(*args, "--no-confirm")
+    doc = json.loads(out)
+    assert rc == 0 and doc["result"] == "skipped" and doc["ota_pending"] is True
+    assert len(doc["warnings"]) == 1 and "unconfirmed" in doc["warnings"][0] and "rolls back" in doc["warnings"][0]
+    assert "unconfirmed" in err and "rolls back" in err
+    assert fake.pending and "confirm" not in fake.events
+
+    rc, out, _ = run("--port", fake.port, "--no-gpio", "flash", image, "--no-confirm")  # human output carries it too
+    assert rc == 0 and "unconfirmed" in out
 
 
 def test_flash_always_flashes_when_the_running_sha_is_empty(fake_device, run, image):
@@ -462,6 +508,51 @@ def test_a_signal_mid_transfer_unwinds_like_an_error(fake_device, run, image, st
     assert fake.host_baud() == 115200
     assert stack.events[-3:] == ["close", "start swarm-comm", "start swarm-comm-bench"]
     assert {s: signal.getsignal(s) for s in before} == before
+
+
+class SignalDuringStart(FakeSystemctl):
+    """Raises `signum` at our own process while the first service is being started again (the restart phase)."""
+
+    def __init__(self, *args, signum, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.signum, self.sent, self.dispositions = signum, False, []
+
+    def start(self, name):
+        if not self.sent:
+            self.sent = True
+            self.dispositions = [signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)]
+            os.kill(os.getpid(), self.signum)
+            time.sleep(0.05)  # let the interpreter run the Python-level handler, if there is one
+        super().start(name)
+
+
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+def test_a_signal_during_the_restart_does_not_leave_services_stopped(fake_device, run, image, stack, monkeypatch, signum):
+    """No signal before it: Interrupted must not escape from restart_stopped; every stopped service is started."""
+    before = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    fake = fake_device()
+    ctl = SignalDuringStart(stack.events, ("swarm-comm", "swarm-comm-bench"), signum=signum)
+    monkeypatch.setattr(cli, "make_systemctl", lambda: ctl)
+
+    rc, out, _ = run("--port", fake.port, "--services-file", stack.path, "--json", "flash", image)
+
+    assert ctl.sent and stack.events[-2:] == ["start swarm-comm", "start swarm-comm-bench"]
+    assert ctl.active == {"swarm-comm", "swarm-comm-bench"}
+    assert rc == 0 and json.loads(out)["result"] == "flashed"  # the flash itself had finished; the signal was ignored
+    assert ctl.dispositions == [signal.SIG_IGN] * 3  # also what a child (systemctl) inherits: Ctrl-C does not kill it
+    assert {s: signal.getsignal(s) for s in before} == before
+
+
+def test_an_earlier_signal_still_ends_with_exit_1_and_a_second_one_in_the_restart_is_ignored(fake_device, run, image, stack, monkeypatch):
+    fake = fake_device(Mode(on_frame=lambda seq: seq == 2 and os.kill(os.getpid(), signal.SIGTERM)))
+    ctl = SignalDuringStart(stack.events, ("swarm-comm", "swarm-comm-bench"), signum=signal.SIGINT)
+    monkeypatch.setattr(cli, "make_systemctl", lambda: ctl)
+
+    rc, out, err = run("--port", fake.port, "--services-file", stack.path, "--json", "flash", image)
+
+    assert rc == 1 and "interrupted by SIGTERM" in err and json.loads(out)["result"] == "error"
+    assert ctl.sent and stack.events[-2:] == ["start swarm-comm", "start swarm-comm-bench"]
+    assert "abort" in fake.events and fake.host_baud() == 115200
 
 
 def test_signal_handlers_are_restored_after_an_ordinary_run(fake_device, run):
