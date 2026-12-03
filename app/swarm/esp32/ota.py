@@ -28,7 +28,14 @@ Log = Callable[[str], None]
 
 
 class OtaError(Exception):
-    """The update failed; the message says what happened and what the ESP32 is doing now."""
+    """The update failed; the message says what happened and what the ESP32 is doing now.
+
+    `reason` is the device's `ota_error` reason (contract 5.5: "sha256", "size", ...) when the device refused or gave up.
+    """
+
+    def __init__(self, message: str, reason: str | None = None) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -71,15 +78,19 @@ def flash(
     log: Log = _noop,
     recover: Callable[[], None] | None = None,
     on_end_sent: Callable[[], None] | None = None,
+    announce_sha256: str | None = None,
 ) -> OtaResult:
     """Stream `image` to the ESP32. `recover` resets the board when it stays silent after an abort (esp32ctl reset).
+
+    `announce_sha256` (lower-case hex) goes into `ota_begin` instead of the image's own hash, and the hello after the reboot
+    is checked against it. A different value makes the ESP32 reject the image with `ota_error sha256` (corrupted-image test).
 
     `on_end_sent` is called just before `ota_end` is written: from then on the device may run the new image unconfirmed.
     """
     t = timeouts or Timeouts()
     if not image:
         raise OtaError("the image is empty")
-    sha = hashlib.sha256(image).hexdigest()
+    sha = announce_sha256 or hashlib.sha256(image).hexdigest()
     size = len(image)
     if not protocol.CHUNK_MIN <= options.chunk <= protocol.CHUNK_MAX:
         raise OtaError(f"chunk {options.chunk} outside {protocol.CHUNK_MIN}..{protocol.CHUNK_MAX}")
@@ -97,7 +108,7 @@ def flash(
 
         def ready_or_error(event: dict[str, Any]) -> bool:
             if event.get("evt") == "ota_error":
-                raise _DeviceGaveUp(f"ota_begin refused: {event.get('reason', '?')}")
+                raise _DeviceGaveUp(f"ota_begin refused: {event.get('reason', '?')}", event.get("reason"))
             return event.get("evt") == "ota_ready"
 
         ready = link.wait(ready_or_error, t.ready_s)
@@ -121,7 +132,7 @@ def flash(
 
         def ok_or_error(event: dict[str, Any]) -> bool:
             if event.get("evt") == "ota_error":
-                raise _DeviceGaveUp(f"device rejected the image: {event.get('reason', '?')} (it keeps the current firmware)")
+                raise _DeviceGaveUp(f"device rejected the image: {event.get('reason', '?')} (it keeps the current firmware)", event.get("reason"))
             return event.get("evt") == "ota_ok"
 
         warnings: list[str] = []
@@ -132,7 +143,7 @@ def flash(
 
         def hello_or_error(event: dict[str, Any]) -> bool:
             if event.get("evt") == "ota_error":  # an error sent after the drop back to 115200
-                raise _DeviceGaveUp(f"device rejected the image: {event.get('reason', '?')} (it keeps the current firmware)")
+                raise _DeviceGaveUp(f"device rejected the image: {event.get('reason', '?')} (it keeps the current firmware)", event.get("reason"))
             return event.get("evt") == "hello"
 
         hello = link.wait(hello_or_error, t.hello_s)
@@ -159,7 +170,7 @@ def flash(
                          resends=resends, seconds=elapsed, warnings=warnings)
     except _DeviceGaveUp as exc:
         device_gave_up = True
-        raise OtaError(str(exc)) from None
+        raise OtaError(str(exc), exc.reason) from None
     finally:
         if not done:
             _cleanup(link, state, device_gave_up, options, t, recover, log)
@@ -169,6 +180,10 @@ def flash(
 
 class _DeviceGaveUp(Exception):
     """The device sent ota_error: it left the OTA by itself."""
+
+    def __init__(self, message: str, reason: str | None = None) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 def _validate_ready(ready: dict[str, Any], options: OtaOptions) -> tuple[int, int]:
@@ -199,7 +214,7 @@ def _send_frame(link: Link, seq: int, frame: bytes, t: Timeouts) -> int:
     def verdict(event: dict[str, Any]) -> bool:
         name = event.get("evt")
         if name == "ota_error":
-            raise _DeviceGaveUp(f"device aborted the transfer at seq {seq}: {event.get('reason', '?')}")
+            raise _DeviceGaveUp(f"device aborted the transfer at seq {seq}: {event.get('reason', '?')}", event.get("reason"))
         return name in ("ota_ack", "ota_nak") and event.get("seq") == seq  # anything for another seq is stale
 
     for attempt in range(1, t.max_tries + 1):

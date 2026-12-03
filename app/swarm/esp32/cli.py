@@ -15,6 +15,7 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 import signal
 import sys
 import time
@@ -32,6 +33,7 @@ EXIT_OK, EXIT_DEVICE, EXIT_USAGE, EXIT_REFUSED = 0, 1, 2, devices.EXIT_DEVICE_BU
 TIMEOUTS = Timeouts()  # tests replace this with shortened values
 DEVICE_KEYS = ("id", "mac", "fw", "sha256", "partition", "ota_pending", "proto", "uptime_ms", "reset")
 NOT_IMPLEMENTED = "bootloader method not implemented yet"
+SHA256_PATTERN = re.compile(r"[0-9a-fA-F]{64}")
 
 
 class CliError(Exception):
@@ -214,8 +216,14 @@ def cmd_flash(ns: argparse.Namespace, st: Settings, t: Timeouts) -> Report:
     if not image:
         raise UsageError(f"{path} is empty")
     sha = hashlib.sha256(image).hexdigest()
+    announce = None
+    if ns.sha256 is not None:  # before anything touches the port or the services
+        if not SHA256_PATTERN.fullmatch(ns.sha256):
+            raise UsageError(f"invalid --sha256 {ns.sha256!r}: expected 64 hexadecimal characters (e.g. one line of sha256sum)")
+        announce = ns.sha256.lower()
 
     plan = services.Plan()
+    warnings: list[str] = []
     systemctl = make_systemctl()
     report: Report | None = None
     end_sent: list[bool] = []
@@ -229,7 +237,8 @@ def cmd_flash(ns: argparse.Namespace, st: Settings, t: Timeouts) -> Report:
                     raise CliError(str(exc)) from None
             _require_free(st.port)
             with link.Link(open_serial(st.port, st.baud), st.baud) as lk:
-                report = _flash_on_link(lk, image, sha, ns, st, t, on_end_sent=lambda: end_sent.append(True))
+                report = _flash_on_link(lk, image, sha, ns, st, t, on_end_sent=lambda: end_sent.append(True),
+                                        announce=announce, warnings=warnings)
         except Interrupted as exc:
             exc.after_ota_end = bool(end_sent)
             raise
@@ -238,6 +247,8 @@ def cmd_flash(ns: argparse.Namespace, st: Settings, t: Timeouts) -> Report:
                 if plan.stopped:
                     services.restart_stopped(systemctl, plan, log)
     except CliError as exc:
+        if warnings:
+            exc.extra["warnings"] = warnings
         if plan.restart_failed:
             exc.extra["services_restart_failed"] = plan.restart_failed
         raise
@@ -252,7 +263,10 @@ def cmd_flash(ns: argparse.Namespace, st: Settings, t: Timeouts) -> Report:
 
 
 def _flash_on_link(lk: link.Link, image: bytes, sha: str, ns: argparse.Namespace, st: Settings, t: Timeouts,
-                   on_end_sent: Callable[[], None] | None = None) -> Report:
+                   on_end_sent: Callable[[], None] | None = None, announce: str | None = None,
+                   warnings: list[str] | None = None) -> Report:
+    """`sha` is the hash of the file (skip / confirm / pending decisions); `announce` (--sha256) is what ota_begin announces."""
+    warnings = warnings if warnings is not None else []
     # Always read `info` first, --force or not: its retries ride out the boot that opening the port may have caused (a USB
     # board resets on open; the Pi may meet an ESP32 that is mid-boot). A lone ota_begin sent too early is simply lost.
     try:
@@ -288,18 +302,26 @@ def _flash_on_link(lk: link.Link, image: bytes, sha: str, ns: argparse.Namespace
         else:
             log("no GPIO (--no-gpio): reset the board by hand")
 
+    if announce is not None and announce != sha:
+        warnings.append(f"the file's sha256 is {sha}, not the expected {announce}: the file does not match the expected hash "
+                        "and the ESP32 will reject it (ota_error sha256); sending it anyway")
+        log(f"WARNING: {warnings[-1]}")
+
     options = ota.OtaOptions(baud=st.ota_baud, chunk=st.chunk, base_baud=st.baud, confirm=not ns.no_confirm)
     try:
         outcome = ota.flash(lk, image, options, t, progress=_progress(), log=log, recover=recover,
-                            on_end_sent=on_end_sent)
+                            on_end_sent=on_end_sent, announce_sha256=announce)
     except ota.OtaError as exc:
-        raise CliError(str(exc)) from None
+        if exc.reason == "sha256":
+            raise CliError("the ESP32 rejected the image: ota_error sha256 (the data it received does not match the announced "
+                           "hash); the old firmware keeps running", {"reason": "sha256"}) from None
+        raise CliError(str(exc), {"reason": exc.reason} if exc.reason else None) from None
     fields = device_fields(outcome.hello)
     if outcome.confirmed:
         fields["ota_pending"] = False
     result = {"result": "flashed", **fields, "confirmed": outcome.confirmed, "bytes": outcome.size,
               "seconds": round(outcome.seconds, 2), "bytes_per_s": round(outcome.bytes_per_s), "baud": outcome.baud,
-              "chunk": outcome.chunk, "frames": outcome.frames, "resends": outcome.resends, "warnings": outcome.warnings}
+              "chunk": outcome.chunk, "frames": outcome.frames, "resends": outcome.resends, "warnings": [*warnings, *outcome.warnings]}
     lines = [f"flashed {outcome.size} bytes in {outcome.seconds:.2f} s ({outcome.bytes_per_s / 1000:.1f} kB/s, "
              f"{outcome.resends} resend(s), confirmed={outcome.confirmed})", *_device_lines(fields)]
     return Report(result, lines)
@@ -388,6 +410,8 @@ def build_parser() -> argparse.ArgumentParser:
     flash = add("flash", "update the firmware over the UART (uart_ota)")
     flash.add_argument("bin", help="app image (firmware.bin)")
     flash.add_argument("--force", action="store_true", help="transfer the image even if it is already running (info is still read first)")
+    flash.add_argument("--sha256", metavar="HEX", help="64 hex chars: announce this hash in ota_begin instead of the file's; the ESP32 "
+                       "rejects an image that does not match it (e.g. the line from SHA256SUMS; M4 corrupted-image test)")
     flash.add_argument("--no-confirm", action="store_true", help="do not confirm the new image: the ESP32 rolls back after 30 s (test)")
     add("bootloader", "enter the ROM bootloader (bootloader method; not implemented yet)")
     return parser

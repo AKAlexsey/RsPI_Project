@@ -3,6 +3,7 @@
 Everything talks to the pty device simulator through the real pyserial code path; systemctl and GPIO are replaced.
 """
 
+import hashlib
 import json
 import os
 import pathlib
@@ -345,6 +346,52 @@ def test_flash_rejected_image_is_exit_1_and_the_old_firmware_runs(fake_device, r
     rc, out, err = run("--port", fake.port, "--no-gpio", "--json", "flash", image)
     assert rc == 1 and "sha256" in json.loads(out)["error"] and "sha256" in err
     assert fake.fw == "1.0.0" and fake.host_baud() == 115200
+
+
+# ---- flash --sha256 (the hash announced in ota_begin; spec 4.8.1, M4 corrupted-image test) -----------------------------------
+
+GOOD_SHA = hashlib.sha256(IMAGE).hexdigest()
+
+
+def _begins(fake):
+    return [c for c in fake.commands if c["cmd"] == "ota_begin"]
+
+
+def test_flash_sha256_matching_flashes_normally_and_accepts_upper_case(fake_device, run, image):
+    fake = fake_device()
+    rc, out, err = run("--port", fake.port, "--no-gpio", "--json", "flash", "--sha256", GOOD_SHA.upper(), image)
+    doc = json.loads(out)
+    assert rc == 0 and doc["result"] == "flashed" and doc["confirmed"] is True and doc["warnings"] == []
+    assert _begins(fake)[0]["sha256"] == GOOD_SHA  # normalised to lower case
+    assert "does not match" not in err and "confirm" in fake.events and fake.flashed == IMAGE
+
+
+def test_flash_sha256_of_a_damaged_file_is_rejected_by_the_device(fake_device, run, tmp_path):
+    fake = fake_device()
+    bad = tmp_path / "bad.bin"
+    bad.write_bytes(IMAGE[:2000] + b"\xff" + IMAGE[2001:])  # one damaged byte, same size
+    rc, out, err = run("--port", fake.port, "--no-gpio", "--json", "flash", bad, "--sha256", GOOD_SHA)
+    doc = json.loads(out)
+    assert rc == 1 and doc["result"] == "error" and doc["reason"] == "sha256"
+    assert "does not match" in err and "will reject" in err  # warned before the transfer
+    assert any("does not match" in w for w in doc["warnings"])
+    assert "rejected" in doc["error"] and "old firmware" in doc["error"] and "sha256" in doc["error"]
+    assert _begins(fake)[0]["sha256"] == GOOD_SHA  # the announced hash, not the file's
+    assert "ota_end" in fake.events  # the file was sent anyway
+    assert fake.fw == "1.0.0" and fake.flashed is None and not fake.pending  # still the old image
+    assert "confirm" not in fake.events and fake.host_baud() == 115200
+
+
+@pytest.mark.parametrize("bad_hex", ["", "abc", "g" * 64, "a" * 63, "a" * 65, " " + "a" * 63, "0x" + "a" * 62])
+def test_flash_sha256_must_be_64_hex_chars_and_is_checked_before_the_port_is_opened(run, image, tmp_path, bad_hex):
+    rc, _, err = run("--port", tmp_path / "no-such-port", "--no-gpio", "flash", image, "--sha256", bad_hex)
+    assert rc == 2 and "--sha256" in err and "64" in err  # a usage error, not "cannot open the port" (exit 1)
+
+
+def test_flash_sha256_does_not_change_the_skip_decision(fake_device, run, image):
+    fake = fake_device(initial_image=IMAGE)  # the file is already running
+    rc, out, _ = run("--port", fake.port, "--no-gpio", "--json", "flash", image, "--sha256", "0" * 64)
+    assert rc == 0 and json.loads(out)["result"] == "skipped" and _begins(fake) == []
 
 
 def test_flash_hello_with_another_sha_says_the_esp32_will_roll_back(fake_device, run, image):
