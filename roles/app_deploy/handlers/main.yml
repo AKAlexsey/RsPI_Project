@@ -1,9 +1,12 @@
 ---
-# Two handlers on one topic run in order: first look for the unit, then restart it only if it exists
-# (swarm.target arrives with the services role in M6).
-- name: Look up the swarm target
+# Two handlers on one topic run in order: first ask systemd whether the target is active, then restart it only if it is.
+# A stack that is stopped (swarm-stop, services_autostart false) or not installed yet (no swarm.target) stays as it is:
+# `systemctl is-active` exits non-zero for inactive, failed and unknown units alike. Restarting the target restarts the
+# services that have PartOf= on it; their unit files are already reloaded because the services role reloads systemd
+# before it flushes handlers.
+- name: Check whether the swarm target is active
   ansible.builtin.command:
-    argv: [systemctl, cat, "{{ app_deploy_target }}"]
+    argv: [systemctl, is-active, --quiet, "{{ app_deploy_target }}"]
   become: true
   register: app_deploy_target_probe
   changed_when: false

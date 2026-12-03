@@ -65,7 +65,7 @@
     path: "{{ services_unit_dir }}/{{ item }}"
     state: absent
   loop: "{{ services_orphans }}"
-  notify: Reload systemd for services
+  register: services_orphan_removal
 
 # ---- render ----
 - name: Install swarm.target
@@ -75,7 +75,7 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Reload systemd for services
+  register: services_target_render
 
 - name: Install the service units
   ansible.builtin.template:
@@ -88,7 +88,6 @@
   loop_control:
     label: "{{ item.name }}"
   register: services_unit_render
-  notify: Reload systemd for services
 
 - name: Install services.yaml (interface for esp32ctl)
   ansible.builtin.template:
@@ -98,8 +97,18 @@
     group: root
     mode: "0644"
 
-# systemd must know the new and changed units before they can be enabled, started or restarted.
-- name: Apply pending unit changes
+# systemd must know the new, changed and removed units before anything is enabled, started or restarted. This is a task,
+# not a handler: handlers of imported roles run in definition order, so the app_deploy handler (restart swarm.target)
+# would run before a services handler and restart the units from their stale definitions.
+- name: Reload systemd after unit changes
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: services_orphan_removal is changed or services_target_render is changed or services_unit_render is changed
+  changed_when: true
+
+# Runs the handlers other roles queued (app_deploy: restart swarm.target if it is active) now that systemd has reloaded,
+# and before the enable/start tasks below: on a first install the target is not active yet, so it is not restarted.
+- name: Run the pending handlers
   ansible.builtin.meta: flush_handlers
 
 # A changed unit takes effect only after a restart. try-restart restarts running units only: nothing is started
