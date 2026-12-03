@@ -9,8 +9,13 @@ scripts/__pycache__/
 # swarm-pi
 .venv/
 .ansible/
-firmware/esp32/*.bin
+# ESP32 build artifacts (copied from swarm-coord/firmware/esp32/), never committed
+firmware/esp32/*
+!firmware/esp32/.gitkeep
 # Ansible Vault password files must never enter the repo (they live in ~/.config/swarm-pi/)
 .vault-pass*
 vault-pass*
 *.vault-pass
+# Encrypted vault files stay on the control laptop (user decision 2026-12-03); vault.yml.example is committed
+inventory/group_vars/*/vault.yml
+inventory/host_vars/*/vault.yml

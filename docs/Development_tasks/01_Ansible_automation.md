@@ -90,7 +90,7 @@ swarm-pi/
 │   ├── group_vars/
 │   │   └── drones/
 │   │       ├── main.yml          # shared config + feature flags + service list
-│   │       ├── vault.yml         # ansible-vault encrypted secrets (§3.4) — committed, encrypted only
+│   │       ├── vault.yml         # ansible-vault encrypted secrets (§3.4) — gitignored, stays on the control laptop
 │   │       └── vault.yml.example # plaintext template with dummy values
 │   ├── host_vars/
 │   │   └── drone1.yml            # drone_id, per-drone overrides (use host_vars/droneN/{main,vault}.yml for a per-drone secret)
@@ -220,8 +220,9 @@ Rule: **no hard-coded values inside roles**. Each role has `defaults/main.yml`; 
   is prefixed `vault_` and referenced from `main.yml` (indirection, so `grep` shows where a secret is used).
   Iteration 1 has one secret: `vault_swarm_become_password` (sudo password of `swarm_user`, same on all drones).
 - Per-drone value: `inventory/host_vars/droneN/vault.yml` (host vars win over group vars).
-- `vault.yml.example` (plaintext, dummy values, committed) documents the keys. A plaintext `vault.yml` must never be
-  committed: `make lint` fails if `vault.yml` doesn't start with `$ANSIBLE_VAULT;`.
+- `vault.yml.example` (plaintext, dummy values, committed) documents the keys. **`vault.yml` itself is never committed,
+  not even encrypted** (user decision 2026-12-03; `.gitignore`). Each control laptop creates it with `make vault-init`;
+  git worktrees get a copy by hand. `make lint` still fails if a local `vault.yml` doesn't start with `$ANSIBLE_VAULT;`.
 - Vault password: a file on the laptop **outside the repo**, default `~/.config/swarm-pi/vault-pass` (mode 0600),
   overridable with `VAULT_PASS_FILE=...`. The Makefile passes `--vault-password-file` if the file exists,
   otherwise `--ask-vault-pass` if `vault.yml` exists, otherwise nothing.

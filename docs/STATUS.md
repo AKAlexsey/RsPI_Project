@@ -107,11 +107,13 @@ Worktrees: `swarm-wt-A` (`track/A`, = `automate-setup` after A5), `swarm-wt-B` (
   never fails the play.
 - The `dwc_otg` module still prints its init lines at boot under `dwc2`; it's built in, and nothing is bound to it.
 
-## Untracked files in the main tree (decide)
+## Local-only files (gitignored, user decision 2026-12-03)
 
-- `inventory/group_vars/drones/vault.yml`: encrypted (lint checks it). By design it can be committed. User decision.
-- `firmware/esp32/esp32/`: the ESP32 artifacts one level too deep. Move them up:
-  `mv firmware/esp32/esp32/* firmware/esp32/ && rmdir firmware/esp32/esp32`.
+- `inventory/group_vars/drones/vault.yml`: the encrypted sudo password, **never committed**. Each control laptop creates
+  its own with `make vault-init`; a worktree needs a copy. Lost? Run `make vault-init` again with the Pi's password.
+- `firmware/esp32/` artifacts (`firmware.bin`, `firmware-merged.bin`, `VERSION`, `SHA256SUMS`): copied from
+  `swarm-coord/firmware/esp32/`. In place since 2026-12-03 (the next `make setup` records the flashed hash; it doesn't
+  reflash, the ESP32 already runs `a92b660`).
 
 ## Notes for the code
 
