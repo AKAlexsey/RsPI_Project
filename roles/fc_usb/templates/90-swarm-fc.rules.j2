@@ -1,0 +1,3 @@
+# {{ ansible_managed }}
+# Flight controller USB CDC port -> {{ fc_device_symlink }} (spec 4.5)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="{{ fc_usb_vendor_id }}", ATTRS{idProduct}=="{{ fc_usb_product_id }}", ENV{ID_USB_INTERFACE_NUM}=="{{ fc_usb_interface_num }}", SYMLINK+="{{ fc_usb_symlink_name }}", GROUP="{{ fc_usb_device_group }}", MODE="{{ fc_usb_device_mode }}"

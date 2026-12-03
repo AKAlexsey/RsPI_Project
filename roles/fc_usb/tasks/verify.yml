@@ -1,0 +1,107 @@
+---
+# Read-only checks. Records results in verify_results (convention C4); never fails.
+# Which of the two host drivers is bound to the USB controller (the sysfs entry is a symlink named after the controller)?
+- name: Stat the USB controller below every host driver
+  ansible.builtin.stat:
+    path: "{{ fc_usb_sysfs_drivers }}/{{ item }}/{{ fc_usb_controller }}"
+    follow: false
+  loop: "{{ fc_usb_host_drivers }}"
+  register: fc_usb_verify_bound
+  check_mode: false
+
+- name: Read config.txt
+  ansible.builtin.slurp:
+    src: "{{ fc_usb_config_txt }}"
+  register: fc_usb_verify_config
+  check_mode: false
+  failed_when: false
+
+- name: Read the udev rule
+  ansible.builtin.slurp:
+    src: "{{ fc_usb_udev_rule_path }}"
+  register: fc_usb_verify_rule
+  check_mode: false
+  failed_when: false
+
+- name: Check that the port-probing units are not active
+  ansible.builtin.command:
+    argv: "{{ ['systemctl', 'is-active'] + fc_usb_conflicting_units }}"
+  register: fc_usb_verify_units
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Stat the FC device symlink
+  ansible.builtin.stat:
+    path: "{{ fc_device_symlink }}"
+    follow: false
+  register: fc_usb_verify_device
+  check_mode: false
+
+- name: Derive the verify facts
+  ansible.builtin.set_fact:
+    fc_usb_verify_active_drivers: "{{ fc_usb_verify_bound.results | selectattr('stat.exists') | map(attribute='item') | list }}"
+    fc_usb_verify_config_text: "{{ fc_usb_verify_config.content | default('') | b64decode }}"
+    fc_usb_verify_rule_text: "{{ fc_usb_verify_rule.content | default('') | b64decode }}"
+    fc_usb_verify_running_units: "{{ fc_usb_verify_units.stdout_lines | default([]) | select('in', ['active', 'activating', 'reloading']) | list }}"
+
+- name: Record the USB host driver check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'fc_usb',
+        'check': 'USB host driver is ' ~ fc_usb_host_driver ~ ' (bound to ' ~ fc_usb_controller ~ ')',
+        'status': 'PASS' if fc_usb_host_driver in fc_usb_verify_active_drivers else 'FAIL',
+        'detail': ('bound: ' ~ (fc_usb_verify_active_drivers | join(', ') if fc_usb_verify_active_drivers else 'none'))
+                  ~ ('' if fc_usb_host_driver in fc_usb_verify_active_drivers else ' (reboot pending or the boot block was not applied)')
+      }] }}
+
+# dwc2: the managed block with the overlay line exists. dwc_otg: the block is gone.
+# dwc2 without dr_mode=host would be gadget/OTG mode, so the whole line must match.
+- name: Record the boot block check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'fc_usb',
+        'check': 'config.txt block matches fc_usb_host_driver=' ~ fc_usb_host_driver,
+        'status': 'PASS' if (
+          (fc_usb_host_driver == 'dwc2' and fc_usb_block_marker in fc_usb_verify_config_text
+           and fc_usb_block_line in fc_usb_verify_config_text.splitlines())
+          or (fc_usb_host_driver != 'dwc2' and fc_usb_block_marker not in fc_usb_verify_config_text)
+        ) else 'FAIL',
+        'detail': ('block with ' ~ fc_usb_block_line) if fc_usb_block_marker in fc_usb_verify_config_text else 'no fc_usb block'
+      }] }}
+
+- name: Record the udev rule check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'fc_usb',
+        'check': fc_usb_udev_rule_path ~ ' matches ' ~ fc_usb_vendor_id ~ ':' ~ fc_usb_product_id,
+        'status': 'PASS' if (('ATTRS{idVendor}=="' ~ fc_usb_vendor_id ~ '"') in fc_usb_verify_rule_text
+                             and ('ATTRS{idProduct}=="' ~ fc_usb_product_id ~ '"') in fc_usb_verify_rule_text
+                             and ('SYMLINK+="' ~ fc_usb_symlink_name ~ '"') in fc_usb_verify_rule_text) else 'FAIL',
+        'detail': 'rule present' if fc_usb_verify_rule.content is defined else 'missing'
+      }] }}
+
+- name: Record the port-probing units check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'fc_usb',
+        'check': (fc_usb_conflicting_units | join(', ')) ~ ' not active',
+        'status': 'FAIL' if fc_usb_verify_running_units | length > 0 else 'PASS',
+        'detail': fc_usb_verify_units.stdout_lines | default([]) | join(', ')
+      }] }}
+
+- name: Record the FC device check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'fc_usb',
+        'check': fc_device_symlink ~ ' present',
+        'status': 'PASS' if fc_usb_verify_device.stat.exists
+                  else ('FAIL' if (fc_require | default(false) | bool) else 'WARN'),
+        'detail': ('-> ' ~ fc_usb_verify_device.stat.lnk_target | default('')) if fc_usb_verify_device.stat.exists
+                  else ('absent (FC not plugged in; fc_require is ' ~ (fc_require | default(false) | string) ~ ')')
+      }] }}

@@ -1,0 +1,38 @@
+---
+# Spec 4.5. fc_device_symlink, fc_usb_vendor_id, fc_usb_product_id and fc_require are shared variables from
+# inventory/group_vars/drones/main.yml.
+
+# USB host driver of the OTG port: dwc2 | dwc_otg.
+# dwc2 = upstream driver in host mode (config.txt block below, one reboot). dwc_otg = Pi OS default (FIQ); the block is
+# removed, one reboot. Reason: with dwc_otg, opening the ArduPilot FC's /dev/ttyACM0 froze drone1 (4 of 4, spec 4.5).
+fc_usb_host_driver: dwc2
+fc_usb_host_drivers: [dwc2, dwc_otg]
+
+# config.txt block (spec 4.2): the first line is [all] so the block applies regardless of the
+# [cm4]/[cm5]/[pi5] filter sections of the stock file. dr_mode=host is mandatory: dwc2 without it is gadget/OTG mode.
+fc_usb_config_lines:
+  - "[all]"
+  - dtoverlay=dwc2,dr_mode=host
+
+# Platform device of the USB controller on the Zero 2W (BCM2837); the bound driver is a symlink below
+# /sys/bus/platform/drivers/<driver>/<controller>
+fc_usb_controller: 3f980000.usb
+fc_usb_sysfs_drivers: /sys/bus/platform/drivers
+
+# udev rule (SYMLINK is relative to /dev; the name comes from the shared fc_device_symlink)
+fc_usb_udev_rule_path: /etc/udev/rules.d/90-swarm-fc.rules
+fc_usb_symlink_name: "{{ fc_device_symlink | basename }}"
+fc_usb_interface_num: "00"            # the FC exposes one CDC interface; ignore any other interface
+fc_usb_device_group: dialout
+fc_usb_device_mode: "0660"
+
+# Units that probe every ttyACM device and would grab the FC port. Stopped, disabled and masked only if they exist.
+fc_usb_conflicting_units:
+  - ModemManager.service
+
+# ---- verify ----
+# Same file as boot_config_config_txt; repeated here because playbooks/verify.yml runs without the boot_config role's defaults.
+fc_usb_config_txt: /boot/firmware/config.txt
+# Marker of the managed block (boot_config convention) and the line that must be in it for dwc2.
+fc_usb_block_marker: "# BEGIN ANSIBLE MANAGED: fc_usb"
+fc_usb_block_line: dtoverlay=dwc2,dr_mode=host

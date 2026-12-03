@@ -1,0 +1,14 @@
+---
+# Notified only when the rule file changed. Trigger the tty subsystem only: a blanket `udevadm trigger` re-fires
+# every device (including the USB bus and the ESP32 UART).
+- name: Reload udev rules
+  ansible.builtin.command:
+    argv: [udevadm, control, --reload-rules]
+  changed_when: true
+  listen: Apply the FC udev rule
+
+- name: Trigger udev for the tty subsystem
+  ansible.builtin.command:
+    argv: [udevadm, trigger, --subsystem-match=tty, --action=add]
+  changed_when: true
+  listen: Apply the FC udev rule

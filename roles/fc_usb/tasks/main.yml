@@ -1,0 +1,47 @@
+---
+- name: Validate the USB host driver knob
+  ansible.builtin.assert:
+    that: fc_usb_host_driver in fc_usb_host_drivers
+    fail_msg: "fc_usb_host_driver must be one of {{ fc_usb_host_drivers | join(' | ') }}, got '{{ fc_usb_host_driver }}'"
+    quiet: true
+  tags: [always]
+
+# dwc2: block present. dwc_otg: block removed (the OS default driver). Either way a change notifies `reboot required`.
+- name: Manage the fc_usb config.txt block
+  ansible.builtin.include_role:
+    name: boot_config
+    tasks_from: block
+  vars:
+    boot_config_block_name: fc_usb
+    boot_config_block_lines: "{{ fc_usb_config_lines }}"
+    boot_config_block_state: "{{ 'present' if fc_usb_host_driver == 'dwc2' else 'absent' }}"
+
+- name: Install the flight controller udev rule
+  ansible.builtin.template:
+    src: 90-swarm-fc.rules.j2
+    dest: "{{ fc_usb_udev_rule_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Apply the FC udev rule
+
+- name: Gather service facts
+  ansible.builtin.service_facts:
+  check_mode: false
+
+# ModemManager probes ttyACM devices. Absent on Raspberry Pi OS Lite trixie: then nothing happens.
+- name: Stop and disable the units that probe the FC port (only those that exist)
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: false
+    state: stopped
+  loop: "{{ fc_usb_conflicting_units }}"
+  when: item in ansible_facts['services']
+
+- name: Mask the units that probe the FC port (only those that exist)
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    masked: true
+    daemon_reload: true
+  loop: "{{ fc_usb_conflicting_units }}"
+  when: item in ansible_facts['services']

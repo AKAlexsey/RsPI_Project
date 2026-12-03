@@ -46,10 +46,21 @@
       when: not (features.i2c | default(false))
       tags: [i2c]
 
-    # - name: Apply role fc_usb                # M5
-    #   ansible.builtin.import_role: { name: fc_usb }
-    #   when: features.fc_usb | default(false)
-    #   tags: [fc_usb]
+    # track A: M5 fc_usb (USB host driver knob, /dev/fc udev rule)
+    - name: Apply role fc_usb
+      ansible.builtin.import_role:
+        name: fc_usb
+      when: features.fc_usb | default(false)
+      tags: [fc_usb]
+    - name: Remove the fc_usb boot block when the feature is off
+      ansible.builtin.include_role:
+        name: boot_config
+        tasks_from: block
+      vars:
+        boot_config_block_name: fc_usb
+        boot_config_block_state: absent
+      when: not (features.fc_usb | default(false))
+      tags: [fc_usb]
     # - name: Apply role servo_bench_pwm       # optional
     #   ansible.builtin.import_role: { name: servo_bench_pwm }
     #   when: features.servo_bench_pwm | default(false)

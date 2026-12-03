@@ -1,0 +1,13 @@
+---
+galaxy_info:
+  author: swarm-pi
+  description: USB host driver (dwc2 or dwc_otg) for the Pi Zero 2W OTG port, udev rule /dev/fc for the flight controller, ModemManager off
+  license: proprietary
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Debian
+      versions:
+        - bookworm
+        - trixie
+  galaxy_tags: []
+dependencies: []
