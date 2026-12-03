@@ -203,7 +203,7 @@
       }] }}
   vars:
     common_verify_avahi_published: >-
-      {{ common_verify_avahi_name.stdout | default('') | regex_search('^s "(.*)"', '\1') | first | default('', true) }}
+      {{ (common_verify_avahi_name.stdout | default('') | regex_search('^s "(.*)"', '\1') or ['']) | first }}
   when: common_avahi_manage | bool
 
 # ---- Wi-Fi link heartbeat ----
