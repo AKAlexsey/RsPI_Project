@@ -1,9 +1,9 @@
 # Track A (M6, `services` role): handoff prompt
 
 > **Status 2026-12-03:** M6 is done; this prompt is history. Accepted on drone1 and merged (`eb6f05a`). The review fixes
-> on `track/A` (`42cb22b`..`d1b0d40`) passed acceptance a–f on drone1: entry checks, reload before the deploy
-> restart, restart only an active `swarm.target`, one shared `swarm_target`. Merge pending: rebase onto
-> M4 first. Behaviour: spec §4.9 and §7.4. Remaining minor issues: §9.
+> on `track/A` passed acceptance a–f on drone1: entry checks, reload before the deploy
+> restart, restart only an active `swarm.target`, one shared `swarm_target`. Rebased onto M4 and merged
+> (`8fa7c60`..`cf14899`, incl. the ansible.cfg SSH keep-alive). Behaviour: spec §4.9 and §7.4. Minor issues: §9.
 
 You are the **developer** taking over Track A, task A1, of the swarm-pi project. The code is written and committed; your
 job is to finish the acceptance on `drone1` and hand it to the architect for review.
