@@ -9,8 +9,6 @@ scripts/__pycache__/
 # swarm-pi
 .venv/
 .ansible/
-inventory/collected/*
-!inventory/collected/.gitkeep
 firmware/esp32/*.bin
 # Ansible Vault password files must never enter the repo (they live in ~/.config/swarm-pi/)
 .vault-pass*

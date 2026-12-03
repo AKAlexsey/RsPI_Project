@@ -1,0 +1,4 @@
+# ANSIBLE MANAGED: esp32 (merged by the esp32 role; other keys are kept)
+---
+esp32_fw: a92b660
+esp32_mac: 8C:94:DF:60:CD:A4
