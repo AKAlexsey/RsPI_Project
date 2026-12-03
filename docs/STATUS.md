@@ -14,11 +14,11 @@ This file records where we stopped and how to resume.
 | M3 `python_env`, `app_deploy`, helpers, scripts | **Software done**, ToF OK, ESP32 echo open | Deploy 3–5 s, `i2c_scan` OK, owner-refusal OK, verify 60 PASS / 1 WARN / 0 FAIL. ToF through the mux verified 2026-12-02 |
 | M3b-1 `common`: Wi-Fi link heartbeat (`swarm-linkmon`) | **Done** (`19acf9e`) | 2nd run `changed=0`, off/on toggle idempotent, verify 0 FAIL, lines every 60 s |
 | M3b-2 `common`: watchdog knob | **Deferred** (README Nice to have). Code parked on branch `parked/m3b-2-watchdog` | Decided 2026-12-02 (option A): on by default, managed explicitly, can be switched off. Spec §4.1 |
-| M4 `esp32` + `esp32ctl` (uart_ota) | **Firmware (Track C) done on laptop USB; Pi side (Track B) waits for phase 3 on drone1** | Firmware `a92b660` (repo `swarm-esp32-fw`, published in `swarm-coord/firmware/esp32/`), contract v1. Passed on the ESP32 over USB: C1 protocol, C2 OTA at 460800/921600, corrupt/abort/timeout/rollback, conformance with `esp32ctl` (8c2628e), cable pull mid-OTA (old fw boots). Open: B finding `flash --force` on USB; Track B phase 3 (loopback test, rewiring, M4 acceptance on drone1). How to flash: README "Flash the ESP32", `docs/INSTALL.md` |
+| M4 `esp32` + `esp32ctl` (uart_ota) | **Done** (`28f091b`, collected facts `dca80e0`) | Verified on drone1 2026-12-03 (Track B phase 3): UART link, reset/hello, `make flash FORCE=1` through the Pi, corrupted image rejected (`sha256`), second flash skips, `--no-confirm` rollback, setup pair `changed=0`, MAC/fw in `inventory/collected/drone1.yml`. Firmware `a92b660` (Track C), ESP32 id `DRONE_1`. Open: `bootloader` method waits for the DevKitC V4 boards |
 | M6 `services` | **Done** (`eb6f05a`, review fixes `8fa7c60`..`cf14899`) | Verified on drone1 2026-12-03: 2nd `make setup` `changed=0`, verify 0 FAIL, kill → restart in ~2 s, item removal, deploy restarts `swarm.target` only if active, entry checks. Minor known issues: README Known Issues, [A1 handoff §9](Development_tasks/parallel/A1_M6_handoff.md) |
 | M5 `fc_usb` + `mavlink_router` | Prompt ready (`parallel/A2_*`), **waits for the user to flash ArduPilot** (FC ran Betaflight) | Propellers removed |
 | M7 `wifi_guard` | **Deferred** (README Nice to have) | |
-| M8 `verify` summary | Last, after everything else | |
+| M8 `verify` summary | **Not started** (`playbooks/verify.yml` still prints debug output) | Spec §6 (line "Includes `tasks/verify.yml` of every enabled role…"), §12 row M8 |
 
 ## Open hardware items (blocking)
 
@@ -29,7 +29,7 @@ This file records where we stopped and how to resume.
    Open: channels 0/1 read 0–7 mm over half the grid (something on or near the lens, e.g. protective film); recheck aimed at a wall.
    A live browser viewer (`tof_web.py`) is being written separately.
 2. **ESP32 now powered via VIN at 4.8 V** (2026-12-02). Earlier it ran at **3.9 V** on its 3V3 pin (absolute max 3.6 V).
-   Before M4: run a UART loopback test (jumper GPIO14↔GPIO15) to confirm Pi GPIO15 survived 3.9 V logic.
+   ~~UART loopback test~~ done: the Pi↔ESP32 UART link works (M4 phase 3 on drone1, 2026-12-03).
    ESP32 sketch: replaced by the Track C firmware `a92b660` (2026-12-03).
 3. **Update 2026-12-03:** the outages follow the router's hourly Wi-Fi group-key renewal (about :23 past each hour,
    4 of 4 on 2026-12-03). The Speedport setting can't be changed; accepted, no drone runs between :20 and :30.
@@ -67,7 +67,7 @@ This file records where we stopped and how to resume.
 
 ## Drone1 facts
 
-- IP **192.168.2.169** (the laptop is .160). If `drone1.local` fails, try the IP or `drone1-2.local`.
+- **Use `drone1.local`, never an IP:** the address changes between boots (.169, .145, .146 so far). If `drone1.local` fails, try the IP or `drone1-2.local`.
   An avahi name conflict after quick reboots renamed it once; `sudo systemctl restart avahi-daemon` fixes it.
 - Passwordless sudo via `/etc/sudoers.d/010_akalexsey-nopasswd` (manual). No `vault.yml` exists yet;
   run `make vault-init` to store the sudo password for future drones.

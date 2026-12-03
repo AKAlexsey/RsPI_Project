@@ -15,11 +15,11 @@ Keep it simple: **own branch, own folder, one drone lock, one board file.**
 Start each track in its own terminal: `cd <folder> && claude --agent developer`, then paste the track prompt.
 Track C has no `.claude/agents` folder, so start it with plain `claude`.
 
-### 1.1 Status (2026-12-03 13:15; the board has the live state)
+### 1.1 Status (2026-12-03 14:30; the board has the live state)
 
 | Track | Status | Next |
 |---|---|---|
-| A | M6 merged (`eb6f05a`). Review fixes (A2 on the board) `READY: track/A d1b0d40`, not yet rebased onto B's merge | Rebase onto `automate-setup`, re-run `make lint && make test`, then architect review. M5 starts after the user flashes ArduPilot to the FC (`A2_M5_fc_mavlink.md`) |
+| A | **M6 done.** Review fixes + SSH keep-alive merged (`cf14899`, 14:18). Nothing open on `track/A` | M5 (`A2_M5_fc_mavlink.md`) starts after the user flashes ArduPilot to the FC. Rebase onto `automate-setup` first |
 | B | **Done.** M4 `uart_ota` passed on drone1 and was merged (`28f091b`). ESP32 id set to `DRONE_1` | `bootloader` method waits for the DevKitC V4 boards. `inventory/collected/` is committed (option B, `dca80e0`): commit it whenever a run changes it |
 | C | **Done.** `FW READY a92b660`, acceptance a-d passed (cable-pull included) | Nothing until a firmware change is needed |
 
