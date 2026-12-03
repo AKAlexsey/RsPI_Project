@@ -2,7 +2,7 @@
 
 **Precondition (user):**
 - **ArduPilot (ArduCopter) is flashed on the GEPRC Taker H743.** On 2026-12-02 it still ran Betaflight 4.5.1
-  (`0483:5740`). The user re-flashes it and announces when it's done.
+  (`0483:5740`). **Flashed with ArduPilot on 2026-12-03** (the user is configuring it in Mission Planner).
 - The flight controller is connected to the Pi's USB **data** port through an OTG adapter.
 - **Propellers are removed.**
 - The FC is powered: USB alone is enough for MAVLink on most H743 boards. If the battery is connected, the ESCs are live,
@@ -30,10 +30,12 @@ you're unsure.
 ## Step 0: facts on the target (read-only, before you write code)
 `ssh drone1.local 'lsusb; ls -l /dev/ttyACM* /dev/serial/by-id/ 2>&1; udevadm info -q property -n /dev/ttyACM0 | grep -E "ID_VENDOR_ID|ID_MODEL_ID|ID_SERIAL"; systemctl status ModemManager --no-pager 2>&1 | head -3; free -m'`.
 Put the real VID/PID in group_vars if they differ, and note them on the board.
-- **Expected:** ArduPilot `1209:5740`, with `ID_VENDOR` containing "ArduPilot". If you still see `0483:5740` / "Betaflight",
-  **stop**: the FC hasn't been re-flashed. Report it on the board and to the user.
-- While the ArduPilot bootloader is active, the board can briefly show a different PID (for example `1209:5741`).
-  Match the application ID only.
+- **Seen on the laptop on 2026-12-03 after the ArduPilot flash, with Mission Planner connected:** `1209:5741`,
+  `ID_VENDOR=ArduPilot`, `ID_MODEL=GEPRC_TAKER_H743` (no `-BL` suffix, so this is the application, not the bootloader),
+  one interface `if00`, serial `ArduPilot_GEPRC_TAKER_H743_31004C001351333335333233`. So the application PID on this
+  board is probably **`5741`**, not the `5740` in group_vars. Confirm it on the Pi and set `fc_usb_product_id` to what you see.
+  If you still see `0483:5740` / "Betaflight", **stop**: the FC hasn't been re-flashed. Report it on the board and to the user.
+- The bootloader announces itself with a `-BL` model name and may use a different PID. The rule must match the application only.
 - Also confirm that the FC speaks MAVLink on USB before you write roles. Use a read-only pymavlink one-shot on
   `/dev/ttyACM0` from the venv (wait for one HEARTBEAT, print `autopilot`, `type`, and the `base_mode` armed bit),
   run under the drone lock.
