@@ -577,10 +577,30 @@ def test_a_signal_mid_transfer_unwinds_like_an_error(fake_device, run, image, st
     rc, out, err = run("--port", fake.port, "--services-file", stack.path, "--json", "flash", image)
 
     assert rc == 1 and f"interrupted by {signal.Signals(signum).name}" in err and json.loads(out)["result"] == "error"
+    assert "unconfirmed" not in err  # only a signal after ota_end says the new image may be running
     assert "abort" in fake.events and fake.flashed is None and "ota_end" not in fake.events  # the device left the OTA
     assert fake.host_baud() == 115200
     assert stack.events[-3:] == ["close", "start swarm-comm", "start swarm-comm-bench"]
     assert {s: signal.getsignal(s) for s in before} == before
+
+
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
+def test_a_signal_after_ota_end_says_the_new_image_may_run_unconfirmed(fake_device, run, image, signum):
+    """No abort once ota_end is out (as before), but the message must not hide that the ESP32 now has the new image."""
+    fake = fake_device(Mode(no_hello=True))  # the host is still waiting for the hello when the signal comes
+    end = fake.cmd_ota_end
+    fake.cmd_ota_end = lambda cmd: (end(cmd), fake._schedule(0.05, lambda: os.kill(os.getpid(), signum)))
+
+    rc, out, err = run("--port", fake.port, "--no-gpio", "--json", "flash", image)
+
+    doc = json.loads(out)
+    name = signal.Signals(signum).name
+    assert rc == 1 and doc["result"] == "error" and doc["exit_code"] == 1
+    for text in (doc["error"], err):
+        assert f"interrupted by {name}" in text and "unconfirmed" in text and "30 s" in text and "rolls back" in text
+    assert "ota_end" in fake.events and "abort" not in fake.events  # no abort after ota_end
+    assert fake.pending and fake.fw == "2.0.0"  # what the message warns about is really the case
+    assert fake.host_baud() == 115200
 
 
 class SignalDuringStart(FakeSystemctl):

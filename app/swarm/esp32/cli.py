@@ -18,7 +18,7 @@ import json
 import signal
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -56,6 +56,7 @@ class Interrupted(BaseException):
     def __init__(self, signum: int) -> None:
         super().__init__(signum)
         self.signum = signum
+        self.after_ota_end = False  # set by `flash` when ota_end was (about to be) sent
 
 
 @dataclass
@@ -217,6 +218,7 @@ def cmd_flash(ns: argparse.Namespace, st: Settings, t: Timeouts) -> Report:
     plan = services.Plan()
     systemctl = make_systemctl()
     report: Report | None = None
+    end_sent: list[bool] = []
     try:
         try:
             if st.use_gpio:  # --no-gpio (laptop) also means: no services of ours to stop
@@ -227,7 +229,10 @@ def cmd_flash(ns: argparse.Namespace, st: Settings, t: Timeouts) -> Report:
                     raise CliError(str(exc)) from None
             _require_free(st.port)
             with link.Link(open_serial(st.port, st.baud), st.baud) as lk:
-                report = _flash_on_link(lk, image, sha, ns, st, t)
+                report = _flash_on_link(lk, image, sha, ns, st, t, on_end_sent=lambda: end_sent.append(True))
+        except Interrupted as exc:
+            exc.after_ota_end = bool(end_sent)
+            raise
         finally:
             with ignoring_signals():  # first statement: a signal now must not leave the services stopped
                 if plan.stopped:
@@ -246,7 +251,8 @@ def cmd_flash(ns: argparse.Namespace, st: Settings, t: Timeouts) -> Report:
     return report
 
 
-def _flash_on_link(lk: link.Link, image: bytes, sha: str, ns: argparse.Namespace, st: Settings, t: Timeouts) -> Report:
+def _flash_on_link(lk: link.Link, image: bytes, sha: str, ns: argparse.Namespace, st: Settings, t: Timeouts,
+                   on_end_sent: Callable[[], None] | None = None) -> Report:
     # Always read `info` first, --force or not: its retries ride out the boot that opening the port may have caused (a USB
     # board resets on open; the Pi may meet an ESP32 that is mid-boot). A lone ota_begin sent too early is simply lost.
     try:
@@ -284,7 +290,8 @@ def _flash_on_link(lk: link.Link, image: bytes, sha: str, ns: argparse.Namespace
 
     options = ota.OtaOptions(baud=st.ota_baud, chunk=st.chunk, base_baud=st.baud, confirm=not ns.no_confirm)
     try:
-        outcome = ota.flash(lk, image, options, t, progress=_progress(), log=log, recover=recover)
+        outcome = ota.flash(lk, image, options, t, progress=_progress(), log=log, recover=recover,
+                            on_end_sent=on_end_sent)
     except ota.OtaError as exc:
         raise CliError(str(exc)) from None
     fields = device_fields(outcome.hello)
@@ -467,7 +474,11 @@ def main(argv: list[str] | None = None) -> int:
         with signal_guard():
             report = COMMANDS[namespace.command](namespace, st, TIMEOUTS)
     except Interrupted as exc:
-        return _fail(f"interrupted by {signal.Signals(exc.signum).name}", EXIT_DEVICE, json_mode)
+        message = f"interrupted by {signal.Signals(exc.signum).name}"
+        if exc.after_ota_end:
+            message += (" after ota_end was sent: the ESP32 may be running the new image unconfirmed and rolls back to the "
+                        "previous firmware within 30 s of boot")
+        return _fail(message, EXIT_DEVICE, json_mode)
     except settings.SettingsError as exc:
         return _fail(str(exc), EXIT_USAGE, json_mode)
     except CliError as exc:

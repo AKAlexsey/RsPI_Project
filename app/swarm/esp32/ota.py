@@ -70,8 +70,12 @@ def flash(
     progress: Progress = _noop,
     log: Log = _noop,
     recover: Callable[[], None] | None = None,
+    on_end_sent: Callable[[], None] | None = None,
 ) -> OtaResult:
-    """Stream `image` to the ESP32. `recover` resets the board when it stays silent after an abort (esp32ctl reset)."""
+    """Stream `image` to the ESP32. `recover` resets the board when it stays silent after an abort (esp32ctl reset).
+
+    `on_end_sent` is called just before `ota_end` is written: from then on the device may run the new image unconfirmed.
+    """
     t = timeouts or Timeouts()
     if not image:
         raise OtaError("the image is empty")
@@ -110,6 +114,8 @@ def flash(
         frames, resends = _transfer(link, image, chunk, t, progress)
         elapsed = time.monotonic() - started
 
+        if on_end_sent is not None:
+            on_end_sent()  # before the write: from here on the device may have the command
         link.send("ota_end")
         state = "ended"
 
