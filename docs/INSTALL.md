@@ -114,4 +114,5 @@ Today `make flash` in the main folder answers "not implemented yet (M4)".
 | Port busy | Close Arduino IDE / serial monitors; `fuser -v /dev/ttyUSB0` |
 | Old firmware boots after a USB write | Repeat step 1.4 (erase, then the merged image) |
 | ESP32 silent on the Pi | `swarm-stop`, check TX/RX crossing, GND and VIN; then step 1 over USB, harness disconnected |
-| `drone1.local` not found | Use the IP address; check the router |
+| `drone1.local` not found | Use the IP address; check the router. After a reboot the Pi may have renamed itself `drone1-2.local` (avahi name conflict): `ssh drone1-2.local sudo systemctl restart avahi-daemon` (task A4 makes the heartbeat do this automatically) |
+| `Incorrect sudo password` at `Gathering Facts` | The vault still holds the example value: `make vault-edit`, set `vault_swarm_become_password` to the Pi's password |

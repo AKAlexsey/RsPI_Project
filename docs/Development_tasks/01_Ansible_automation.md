@@ -295,7 +295,12 @@ Every role:
 - Verify: `/dev/i2c-1` exists; `i2cdetect -y 1` output contains every address in `i2c_expected_addresses` (warn, don't fail, if the sensor harness is unplugged — controlled by var `i2c_require_devices: false`).
 
 ### 4.5 `fc_usb`
-- Do **not** enable `dtoverlay=dwc2` gadget mode (the port must stay in host mode).
+- The USB port must stay in **host** mode: never enable `dtoverlay=dwc2` without `dr_mode=host` (gadget/OTG mode).
+- USB host driver knob `fc_usb_host_driver: dwc2 | dwc_otg` (default `dwc2`). `dwc2` = config.txt block (through
+  `boot_config`) `dtoverlay=dwc2,dr_mode=host`, one reboot. Reason (2026-12-03, drone1): with the Pi OS default `dwc_otg`
+  (FIQ) driver, opening the ArduPilot FC's `/dev/ttyACM0` froze the Pi 4 of 4 times with no kernel message, also with
+  the FC on battery power. `dwc_otg` stays selectable for comparison.
+- Verify: the active host driver matches the knob (`/sys/bus/platform/drivers/<driver>` bound to the USB controller).
 - udev rule `/etc/udev/rules.d/90-swarm-fc.rules`: match `fc_usb_vendor_id`/`fc_usb_product_id`, `SYMLINK+="fc"`, `GROUP="dialout"`, `MODE="0660"`. Reload rules + trigger.
 - Disable ModemManager if installed (it probes ttyACM devices).
 - Verify: `/dev/fc` exists when the FC is plugged in (warn-only if absent, var `fc_require: false`).

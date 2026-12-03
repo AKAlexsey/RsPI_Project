@@ -45,7 +45,7 @@ Put the real VID/PID in group_vars if they differ, and note them on the board.
    - udev rule `/etc/udev/rules.d/90-swarm-fc.rules` (VID/PID match, `SYMLINK+="fc"`, `GROUP="dialout"`, `MODE="0660"`).
    - Reload and trigger the rules **only when the rule file changed**.
    - Disable and mask ModemManager if it's installed.
-   - Never enable `dtoverlay=dwc2`.
+   - USB host driver: spec §4.5 (`fc_usb_host_driver`, default `dwc2` with `dr_mode=host`). Never `dwc2` without `dr_mode=host`.
    - `verify.yml`: `/dev/fc` present (WARN if absent, knob `fc_require: false`).
 2. `roles/mavlink_router/`:
    - Build mavlink-router from source at a **pinned release tag** (knob `mavlink_router_version`; check the
