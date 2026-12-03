@@ -1,116 +1,123 @@
 # swarm-pi: progress and handover
 
-Last updated: 2026-12-03. Branch `automate-setup`, nothing pushed.
+Last updated: **2026-12-03 evening** (end of day). Branch `automate-setup`, nothing pushed.
 
 The binding spec is [01_Ansible_automation.md](Development_tasks/01_Ansible_automation.md).
 This file records where we stopped and how to resume.
+
+## Where we stopped
+
+- **drone1 was re-imaged today** (Pi OS Lite 64-bit, Debian 13.8, kernel 6.18.65) and provisioned from scratch with
+  Ansible. That was the first clean-install test of the whole playbook. It works:
+  - `make setup` twice, second run `changed=0`;
+  - `make verify` 86 PASS / 1 WARN / 0 FAIL;
+  - the sudo password now comes from the encrypted vault, no manual sudoers.
+- **The FC freeze is fixed.** With the Pi OS default USB driver `dwc_otg` (FIQ), opening the ArduPilot FC's port froze
+  the Pi 4 of 4 times. With the `dwc2` driver (task A5), the read-only probe works: ArduPilot quad, disarmed,
+  `SERIAL0_PROTOCOL` = 2.
+- **The avahi rename is fixed** (task A4): after reboots the Pi stays `drone1.local`. 5 + 3 test reboots, all fine.
+- **Next step: A2 = M5 part 2 (`mavlink_router`).** Prompt: [A2_M5_fc_mavlink.md](Development_tasks/parallel/A2_M5_fc_mavlink.md).
+  The architect starts it as a developer task once the user says "go A2".
+- drone1's physical state at the end of the day: FC on USB (`/dev/fc`), battery connected, **propellers off**.
+  ESP32 wired to the Pi (UART), runs `a92b660`, id `DRONE_1`. 5 ToF sensors on mux channels 0–4.
+  **Disconnect the battery overnight.**
 
 ## Milestones (spec §12)
 
 | # | Status | Notes |
 |---|---|---|
-| M1 skeleton, `common`, `boot_config`, vault | **Done** | Verified on drone1: 2nd run `changed=0`, verify all PASS |
+| M1 skeleton, `common`, `boot_config`, vault | **Done** | Vault path tested on the re-imaged drone 2026-12-03 |
 | M2 `uart_esp32` + `i2c` + reboot | **Done** | One automatic reboot. `/dev/serial0`→`ttyAMA0`, no getty, `/dev/i2c-1`, `0x70` PASS |
-| M3 `python_env`, `app_deploy`, helpers, scripts | **Software done**, ToF OK, ESP32 echo open | Deploy 3–5 s, `i2c_scan` OK, owner-refusal OK, verify 60 PASS / 1 WARN / 0 FAIL. ToF through the mux verified 2026-12-02 |
-| M3b-1 `common`: Wi-Fi link heartbeat (`swarm-linkmon`) | **Done** (`19acf9e`) | 2nd run `changed=0`, off/on toggle idempotent, verify 0 FAIL, lines every 60 s |
-| M3b-2 `common`: watchdog knob | **Deferred** (README Nice to have). Code parked on branch `parked/m3b-2-watchdog` | Decided 2026-12-02 (option A): on by default, managed explicitly, can be switched off. Spec §4.1 |
-| M4 `esp32` + `esp32ctl` (uart_ota) | **Done** (`28f091b`, collected facts `dca80e0`) | Verified on drone1 2026-12-03 (Track B phase 3): UART link, reset/hello, `make flash FORCE=1` through the Pi, corrupted image rejected (`sha256`), second flash skips, `--no-confirm` rollback, setup pair `changed=0`, MAC/fw in `inventory/collected/drone1.yml`. Firmware `a92b660` (Track C), ESP32 id `DRONE_1`. Open: `bootloader` method waits for the DevKitC V4 boards |
-| M6 `services` | **Done** (`eb6f05a`, review fixes `8fa7c60`..`cf14899`) | Verified on drone1 2026-12-03: 2nd `make setup` `changed=0`, verify 0 FAIL, kill → restart in ~2 s, item removal, deploy restarts `swarm.target` only if active, entry checks. Minor known issues: README Known Issues, [A1 handoff §9](Development_tasks/parallel/A1_M6_handoff.md) |
-| M5 `fc_usb` + `mavlink_router` | **Part 1 done** (A5, `6115eda`), **freeze fixed**. With `dwc2`, on 2026-12-03 20:44 the FC (battery-powered, propellers off) showed up as `/dev/fc -> ttyACM0` (`1209:5741`, group `dialout`). A read-only probe opened it with no freeze: HEARTBEAT autopilot 3 (ArduPilot), type 2 (quad), disarmed; `SERIAL0_PROTOCOL` 2, `FRAME_CLASS` 1; 72 messages in 60 s; same boot afterwards, `throttled=0x0`. `ARMING_CHECK` didn't answer (possibly renamed in newer ArduPilot). **Next:** A2 (`mavlink_router`), with a longer soak under traffic | Prompts `parallel/A5_*` (done), `parallel/A2_*` (next) |
-| M7 `wifi_guard` | **Deferred** (README Nice to have) | |
-| M8 `verify` summary | **Done** (`5dbfffc`) | Verified on drone1 2026-12-03: `make verify` 78 PASS / 1 WARN / 0 FAIL, exit 0; `-e drone_id=drone9` and a stopped `swarm-tof` → FAIL named, exit 2; setup pair 2nd run `changed=0`; `site.yml --tags verify` prints the full table. Registry `verify_roles`; `fc_usb`, `mavlink_router`, `wifi_guard` listed as not implemented yet. Follow-ups done (`82d5eb6`): dead `result_format` line removed (JSON output kept: YAML folds long table rows), `drone2` commented out of the inventory until its Pi is set up |
+| M3 `python_env`, `app_deploy`, helpers, scripts | **Done** | ToF through the mux verified 2026-12-02. The ESP32 link was proven in M4 |
+| M3b-1 `common`: Wi-Fi link heartbeat (`swarm-linkmon`) | **Done** (`19acf9e`) | Since A4 the line ends with `mdns=<name>` |
+| A4 `common`: stable mDNS name | **Done** (`be13fbe`, `cd8a6e1`) | avahi `use-ipv6=no` + heartbeat self-heal. 5 reboots → `drone1.local`; a forced rename healed in 19 s |
+| M4 `esp32` + `esp32ctl` (uart_ota) | **Done** (`28f091b`, `dca80e0`) | Flash through the Pi, corrupted image rejected, rollback, skip on unchanged sha. Firmware `a92b660` (Track C) |
+| M6 `services` | **Done** (`eb6f05a`..`cf14899`) | Stub services, restart on kill, `swarm.target` |
+| M8 `verify` summary | **Done** (`5dbfffc`, `82d5eb6`) | One table per drone, FAIL fails the play, registry `verify_roles` |
+| M5 part 1 `fc_usb` (A5) | **Done** (`6115eda`) | `fc_usb_host_driver: dwc2` (host mode), `/dev/fc` rule for `1209:5741`, ModemManager off. Reversible (dwc_otg ↔ dwc2). Probe OK 2026-12-03 20:44 |
+| **M5 part 2 `mavlink_router` (A2)** | **Next** | Source build on the Pi (10–20 min), UDP endpoints, replug test (user), 30-min soak |
+| M3b-2 `common`: watchdog knob | **Deferred** (README Nice to have) | Code on branch `parked/m3b-2-watchdog`, not tested on the drone |
+| M7 `wifi_guard` | **Deferred** (README Nice to have) | Needs M5 part 2 |
 
-## Open hardware items (blocking)
+## What's left from the initial plan
 
-1. ~~VL53L5CX firmware upload fails through the TCA9548A mux~~ **Resolved 2026-12-02** after the supply voltages were fixed
-   (mux on 3.3 V, each ToF on 4.8 V). Three sensors on mux channels 0, 1, 2: upload 2.5–3.5 s at 400 kHz with 0 I2C errors
-   (9 uploads); all three ranging together at 15 Hz each for 30 s, 0 errors in 4956 transfers, no kernel I2C messages.
-   The 6-sensor design keeps the mux (no LPn address reassignment needed).
-   Open: channels 0/1 read 0–7 mm over half the grid (something on or near the lens, e.g. protective film); recheck aimed at a wall.
-   A live browser viewer (`tof_web.py`) is being written separately.
-2. **ESP32 now powered via VIN at 4.8 V** (2026-12-02). Earlier it ran at **3.9 V** on its 3V3 pin (absolute max 3.6 V).
-   ~~UART loopback test~~ done: the Pi↔ESP32 UART link works (M4 phase 3 on drone1, 2026-12-03).
-   ESP32 sketch: replaced by the Track C firmware `a92b660` (2026-12-03).
-3. **Update 2026-12-03:** the outages follow the router's hourly Wi-Fi group-key renewal (about :23 past each hour,
-   4 of 4 on 2026-12-03). The Speedport setting can't be changed; accepted. Since 2026-12-03 15:25 (user): no time window; on an outage post OUTAGE and the user restarts the drone.
-   **Update 15:20:** the drone journal also shows NetworkManager `conflict detected for IP address ... with host
-   00:00:00:00:00:00` every hour at **xx:18:13** (every hour since 2026-11-29, 5 min before each rekey), and the 15:18 outage
-   began at that conflict, before the rekey. The user sees no fixed time (the address changes some 30-40 min after a
-   start); the cause is open.
-   See [Extend_drone_connection_length.md](Extend_drone_connection_length.md). Earlier notes:
-   **Drone1 unreachable from the laptop on 2026-12-02 (~12:26 and ~13:21), NOT a Pi freeze.**
-   During the 13:21 outage the heartbeat kept logging (Wi-Fi associated, −49 dBm, gateway ping OK 5–6 ms), the watchdog
-   correctly did nothing, and the Pi's Wi-Fi still answered ARP; only laptop→Pi IP traffic (ping, SSH) failed.
-   Both outages were preceded by NetworkManager `conflict detected for IP address 192.168.2.169 with host 00:00:00:00:00:00`
-   (12:18:13 and 13:18:12; never seen on Nov 29). Working hypothesis: IP/ARP conflict on the home LAN (router or another device).
-   Actions: DHCP reservation for drone1 (MAC `88:a2:9e:e1:99:ec` → .169) and check the router's client list.
-   Next occurrence, before restarting: `arping -I wlo1 -c3 192.168.2.169` from the laptop (two MACs answering = conflict),
-   `ip neigh`, and `journalctl -b -1 -t swarm-linkmon` after the restart.
-4. **The power distribution board's AMS1117 3.3 V output is faulty** (3.9 V under load). Don't use it.
+**Iteration 1 (spec §12):**
+1. **M5 part 2, `mavlink_router` (A2):** the only milestone still open. After it, M5 acceptance is complete
+   (`swarm-run fc_heartbeat.py` gets HEARTBEAT through UDP 14553).
+2. **Rollout to drones 2–5:** per drone:
+   - a Pi Imager card (hostname `droneN`, user, SSH key, Wi-Fi);
+   - `inventory/hosts.yml` + `host_vars/droneN.yml` (`drone_id: DRONE_N`);
+   - the ESP32 flashed once over USB (`docs/INSTALL.md` §1), then `make setup HOST=droneN` twice + `make verify`;
+   - FC: ArduPilot + `SERIAL0_PROTOCOL` 2;
+   - `drone2` is commented out in the inventory until its Pi exists.
+3. **Deferred by decision** (README "Nice to have"): M7 Wi-Fi flight guard, M3b-2 watchdog knob.
+4. **Waiting for hardware:** the ESP32 `bootloader` flash method (DevKitC V4 / WROOM-32U boards).
+5. **Optional in the spec, not started:** `servo_bench_pwm` (§4.12). The servo is on hold (user decision).
 
-## Hardware check 2026-12-02 16:15 (drone1 fully assembled, battery connected 25.2 V)
+**Hardware/bench items (not Ansible):**
+- ToF sensor 6 (mux channel 5) doesn't answer: missing, miswired or unpowered. Skipped for now.
+- 5 sensors share the 400 kHz bus at 9.6 Hz each (target 15 Hz). Options: `i2c_baudrate: 1000000`, 4×4 mode,
+  or a lower rate.
+- ToF channels 0/1 read 0–7 mm on half the grid (lens film?).
+- Gripper: needs an FC output set as gripper (`SERVOx_FUNCTION=28`, `GRIP_ENABLE=1`), then `gripper_test.py`.
+  Propellers off.
+- FC setup in Mission Planner (accel, compass, radio, failsafes, battery monitor) is needed to fly, not to develop.
+- Final power wiring of the drone. Spec §1.1/§1.2/Appendix A power changes are on hold until it's decided.
 
-- **Flight controller:** USB OK (`/dev/ttyACM0`, `0483:5740`), but it runs **Betaflight 4.5.1** (target GEPRC_TAKER, STM32H743),
-  **not ArduPilot** as the spec assumes (§1.3.5). Read-only MSP probe: disarmed, IMU + baro alive, vbat 25.2 V; the current
-  reading is 25.4 A at idle (uncalibrated current sensor). Betaflight has no MAVLink over USB, so M5, the gripper via
-  `MAV_CMD_DO_GRIPPER`, M7 and the avoidance plan all need ArduPilot. **Decided (F1 = A): the user flashes ArduPilot**,
-  then announces it; M5 (prompt `parallel/A2_M5_fc_mavlink.md`) starts after that.
-- **ToF:** mux OK; sensors on channels 0–4 (5 of 6). **Channel 5: nothing answers** (sensor 6 missing/miswired/unpowered). Skipped for now (user decision).
-  All 5 ranging together for 20 s: 0 I2C errors in 2768 transfers, but only **9.6 Hz each** (target 15 Hz): the shared
-  400 kHz bus limits the total to ~48 frames/s. Options later: `i2c_baudrate: 1000000`, 4×4 only, or a lower per-sensor rate.
-- **ESP32:** on the laptop USB (not wired to the Pi). Track C done 2026-12-03; next: user rewires it for Track B phase 3.
-- **Servo:** not touched for now (user decision). Existing: `gripper_test.py` (MAVLink, needs ArduPilot + an FC output set
-  as gripper); the `servo_bench_pwm` role (Pi GPIO18) is not implemented.
+**Out of scope for iteration 1** (spec §13): UWB, swarm behaviour logic, obstacle avoidance (`OBSTACLE_DISTANCE`),
+ESP-NOW mesh firmware, ArduPilot parameter management, golden SD image.
 
-## Current bench wiring (drone1, temporary)
+## How to resume tomorrow
 
-- TCA9548A on 3.3 V, SDA/SCL→pins 3/5. Three ToF breakouts on **mux channels 0, 1, 2**, each on 4.8 V. Common GND.
-- ESP32 on VIN 4.8 V (UART loopback test still pending).
-- Spec changes to the power wiring (§1.1, §1.2 pin 1/17 powering the mux, Appendix A "no separate 3.3 V rail")
-  are **on hold** until the final drone wiring is decided.
+1. Power drone1 (battery or bench supply). Propellers off. Check: `make ping HOST=drone1`, then
+   `ssh akalexsey@drone1.local 'ls -l /dev/fc; uptime; journalctl -t swarm-linkmon -n1 -o cat'`
+   (expect `/dev/fc -> ttyACM0` and `mdns=drone1.local`).
+2. Read the board: `/home/akalexsey/AI_Projects/swarm-coord/BOARD.md` (the end of the file has the latest entries).
+3. Tell the architect "go A2". It starts the A2 prompt as a developer task in `swarm-wt-A` (track/A).
+   During A2 the user is needed once: unplug the FC USB for 10 s and plug it back in (replug test).
+4. After A2: architect review, merge with `git merge --ff-only track/A`, update this file. Then decide on rollout or M7.
+
+Rules, tracks, drone lock, file ownership: [00_COORDINATION.md](Development_tasks/parallel/00_COORDINATION.md).
+Worktrees: `swarm-wt-A` (`track/A`, = `automate-setup` after A5), `swarm-wt-B` (`track/B`, idle). Firmware repo:
+`/home/akalexsey/AI_Projects/swarm-esp32-fw`. Firmware builds: `swarm-coord/firmware/esp32/`.
 
 ## Drone1 facts
 
-- **Use `drone1.local`, never an IP:** the address changes between boots (.169, .145, .146 so far). If `drone1.local` fails, try the IP or `drone1-2.local`.
-  The avahi rename to `drone1-2.local` after a reboot is **fixed** (task A4, 2026-12-03): IPv6 off for avahi, plus a
-  heartbeat self-heal. 5 reboots in a row came back as `drone1.local`.
-- Passwordless sudo via `/etc/sudoers.d/010_akalexsey-nopasswd` (manual). No `vault.yml` exists yet;
-  run `make vault-init` to store the sudo password for future drones.
-- **Hardware watchdog is ON by default on this image:** `raspberrypi-sys-mods` ships
-  `/usr/lib/systemd/system.conf.d/40-rpi-enable-watchdog.conf` (`RuntimeWatchdogSec=1m`, `RebootWatchdogSec=2m`);
-  PID 1 holds `/dev/watchdog0` (BCM2835, timeout 60 s). So a real kernel/PID 1 freeze reboots the Pi within ~1 min;
-  the earlier hangs that needed a power cycle were therefore probably not full system freezes.
-- `iw` is in `/sbin` (not in a normal user's PATH); `vcgencmd` needs `/dev/vcio` (root-only).
-- Leftover drift: config.txt **line 6** `dtparam=i2c_arm=on,i2c_arm_baudrate=400000` (added by raspi-config).
-  It is harmless and verify WARNs about it. Restore it by hand:
-  `sudo sed -i '6s/^dtparam=i2c_arm=on,i2c_arm_baudrate=400000$/#dtparam=i2c_arm=on/' /boot/firmware/config.txt`
-- Several unexplained hangs earlier today. One was the broken harness wire, one was the avahi rename,
-  others are unexplained. The Wi-Fi heartbeat (M3b) will tell a Wi-Fi stall from a system freeze next time.
-  Before power-cycling, note the green ACT LED (off or solid = frozen, flickering = alive).
+- **Use `drone1.local`, never an IP.** The address changes between boots (.169, .145, .146, .147 so far). The laptop's
+  `known_hosts` still has the old image's key for the bare IP (`Host key verification failed` by IP); remove it with
+  `ssh-keygen -R 192.168.2.147` if needed.
+- **Sudo needs the password since the re-image.** Ansible reads it from `inventory/group_vars/drones/vault.yml`
+  (encrypted, key `~/.config/swarm-pi/vault-pass`; back that key up). Manual `sudo` asks for it. Without sudo:
+  `journalctl -t swarm-linkmon -n1 -o cat` shows throttling, Wi-Fi and the mDNS name every minute.
+- The hardware watchdog is on by default (Pi OS, 1 min): a real freeze reboots the Pi within about 1 min.
+- USB host driver: `dwc2` (A5). Check: `ls /sys/bus/platform/drivers/dwc2/` lists `3f980000.usb`.
+- FC: GEPRC Taker H743, ArduPilot, USB `1209:5741`, serial `ArduPilot_GEPRC_TAKER_H743_31004C001351333335333233`.
+- ESP32: DOIT DevKit V1, MAC `8C:94:DF:60:CD:A4`, fw `a92b660`, id `DRONE_1`. Wiring: VIN ← 5 V, GND,
+  TX0 → GPIO15, RX0 ← GPIO14, EN ← 1 kΩ ← GPIO23. Its USB stays unplugged while it's wired to the Pi.
+- Pi power: USB power-only cable from the power distribution board (4.9 V). The PDB's AMS1117 3.3 V output is faulty
+  (3.9 V under load): don't use it.
 
-## Questions waiting for the user
+## Known issues
 
-1. ~~Add the avahi self-heal to the heartbeat?~~ Done in task A4 (2026-12-03).
-2. Set a DHCP reservation for drone1 at 192.168.2.169 (MAC `88:a2:9e:e1:99:ec`) and check the router client list for `.169`. Now **urgent** (outages, open item 3).
-3. ~~Which ESP32 sketch should run for M4?~~ Answered: the Track C firmware (`a92b660`), flashed over USB per README "Flash the ESP32".
+- **Laptop loses drone1 roughly hourly** (router Wi-Fi group-key renewal; NetworkManager logs an IP conflict at xx:18).
+  The Pi stays up. The Speedport setting can't be changed; accepted. On an outage, post `OUTAGE` on the board; the user
+  restarts the drone. Details: [Extend_drone_connection_length.md](Extend_drone_connection_length.md).
+- Each `make setup` takes about 8–9 minutes on the Zero 2W; a reboot inside a play adds 1–2 minutes.
+- In `make check`, verify shows FAIL for settings not yet applied (for example avahi on a fresh drone). Check mode
+  never fails the play.
+- The `dwc_otg` module still prints its init lines at boot under `dwc2`; it's built in, and nothing is bound to it.
+
+## Untracked files in the main tree (decide)
+
+- `inventory/group_vars/drones/vault.yml`: encrypted (lint checks it). By design it can be committed. User decision.
+- `clean_install.log`, `clean_install2.log`, `fc_dmesg.log`: today's evidence. Delete or move out of the repo.
+- `firmware/esp32/esp32/`: the ESP32 artifacts one level too deep. Move them up:
+  `mv firmware/esp32/esp32/* firmware/esp32/ && rmdir firmware/esp32/esp32`.
 
 ## Notes for the code
 
 - `vl53l5cx_ctypes` must be initialised from the **main thread**: a worker-thread init segfaults on aarch64.
-  Relevant for the `swarm-tof` service (M6).
-- `tof_read.py` aborts after 5 consecutive I2C errors or a 30 s init timeout (exit code 3). Its hint text still
-  suggests a lower `i2c_baudrate`; reword it once the root cause is known.
-- `make check` / `make setup` take 3–7 minutes (mostly apt). A reboot inside a play takes 3–4 minutes.
-  Prefer `--tags common` / `--tags watchdog` for toggle tests; full `make setup` only for the idempotency pair.
-
-## How to resume (parallel development since 2026-12-02)
-
-- Rules, tracks, drone lock, board: `docs/Development_tasks/parallel/00_COORDINATION.md`.
-- Board (cross-track messages): `/home/akalexsey/AI_Projects/swarm-coord/BOARD.md`. Read it first.
-- Track prompts: `docs/Development_tasks/parallel/` (`A1_M6_services.md`, `A2_M5_fc_mavlink.md` (when the FC is connected),
-  `B_M4_esp32ctl.md`, `C_esp32_firmware.md`).
-- Worktrees: `/home/akalexsey/AI_Projects/swarm-wt-A` (`track/A`), `/home/akalexsey/AI_Projects/swarm-wt-B` (`track/B`);
-  firmware repo `/home/akalexsey/AI_Projects/swarm-esp32-fw` (created by Track C).
-- User to-dos: DHCP reservation for drone1 (`88:a2:9e:e1:99:ec` → .169) and `sudo apt install iputils-arping`;
-  later the FC on USB (props off), the UART loopback jumper and the ESP32 rewiring (Track B phase 3).
-- Architect: review each `READY:` on the board, merge with `git merge --ff-only track/X`, keep this table current.
+  Relevant for the real `swarm-tof` service.
+- A role's `verify.yml` must not use another role's defaults, and must guard filters against empty probe output
+  (`docs/ADDING_A_ROLE.md` §5).
+- Prefer `--tags <role>` for toggle tests; run the full `make setup` only for the idempotency pair.

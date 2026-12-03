@@ -15,13 +15,13 @@ Keep it simple: **own branch, own folder, one drone lock, one board file.**
 Start each track in its own terminal: `cd <folder> && claude --agent developer`, then paste the track prompt.
 Track C has no `.claude/agents` folder, so start it with plain `claude`.
 
-### 1.1 Status (2026-12-03 16:40; the board has the live state)
+### 1.1 Status (2026-12-03 evening; the board has the live state)
 
 | Track | Status | Next |
 |---|---|---|
-| A | **M6 done.** Review fixes + SSH keep-alive merged (`cf14899`, 14:18). Nothing open on `track/A` | M5 (`A2_M5_fc_mavlink.md`) starts after the user flashes ArduPilot to the FC. Rebase onto `automate-setup` first; `fc_usb`/`mavlink_router` `verify.yml` are picked up by `verify_roles` (already registered) |
-| B | M4 **done** (`28f091b`, `dca80e0`). M8 `verify` **done** (`5dbfffc`, 16:35). Nothing open on `track/B` | `bootloader` method waits for the DevKitC V4 boards. Commit `inventory/collected/` whenever a run changes it |
-| C | **Done.** `FW READY a92b660`, acceptance a-d passed (cable-pull included) | Nothing until a firmware change is needed |
+| A | M6, A4 (avahi), A5 (`fc_usb`, `dwc2`) merged; `track/A` = `automate-setup` | **A2: M5 part 2 `mavlink_router`** (`A2_M5_fc_mavlink.md`), started by the architect after the user's "go A2" |
+| B | M4 and M8 done and merged | Idle. `bootloader` method waits for the DevKitC V4 boards |
+| C | `FW READY a92b660` | Nothing until a firmware change is needed |
 
 ## 2. Coordination folder (outside all repos)
 
