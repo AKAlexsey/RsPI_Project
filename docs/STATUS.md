@@ -110,7 +110,6 @@ Worktrees: `swarm-wt-A` (`track/A`, = `automate-setup` after A5), `swarm-wt-B` (
 ## Untracked files in the main tree (decide)
 
 - `inventory/group_vars/drones/vault.yml`: encrypted (lint checks it). By design it can be committed. User decision.
-- `clean_install.log`, `clean_install2.log`, `fc_dmesg.log`: today's evidence. Delete or move out of the repo.
 - `firmware/esp32/esp32/`: the ESP32 artifacts one level too deep. Move them up:
   `mv firmware/esp32/esp32/* firmware/esp32/ && rmdir firmware/esp32/esp32`.
 
