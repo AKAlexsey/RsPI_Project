@@ -3,6 +3,14 @@
 **Goal:** stop the hourly drone1 outages by making the router renew its Wi-Fi group key much less often.
 Decided by the user on 2026-12-03 (option A).
 
+> **Status 2026-12-03: not possible.** The router is a Deutsche Telekom Speedport with locked firmware; the setting
+> can't be changed. The outages are accepted for now. Interim rules:
+> - Don't start drone runs between :20 and :30 past each hour (the renewal is at about :23).
+> - Ansible's SSH keep-alive (`ansible.cfg`, since `cf14899`) makes a play fail within about a minute instead of hanging.
+> - If drone1 goes offline, a restart brings it back. Option B (the drone reconnects its Wi-Fi by itself) is deferred.
+>
+> The rest of this file applies if the drones later use a router or access point where the setting exists.
+
 ## Why
 
 The Speedport router renews the Wi-Fi group key every hour (on drone1 at about :23:20 past each hour). Each renewal
