@@ -5,7 +5,7 @@ Decided by the user on 2026-12-03 (option A).
 
 > **Status 2026-12-03: not possible.** The router is a Deutsche Telekom Speedport with locked firmware; the setting
 > can't be changed. The outages are accepted for now. Interim rules:
-> - Don't start drone runs between :15 and :30 past each hour (the renewal is at about :23; see the note below about :18).
+> - No time window for drone runs (user, 2026-12-03 15:25). On an outage: post OUTAGE, the user restarts the drone.
 > - Ansible's SSH keep-alive (`ansible.cfg`, since `cf14899`) makes a play fail within about a minute instead of hanging.
 > - If drone1 goes offline, a restart brings it back. Option B (the drone reconnects its Wi-Fi by itself) is deferred.
 >

@@ -32,10 +32,11 @@ This file records where we stopped and how to resume.
    ~~UART loopback test~~ done: the Pi↔ESP32 UART link works (M4 phase 3 on drone1, 2026-12-03).
    ESP32 sketch: replaced by the Track C firmware `a92b660` (2026-12-03).
 3. **Update 2026-12-03:** the outages follow the router's hourly Wi-Fi group-key renewal (about :23 past each hour,
-   4 of 4 on 2026-12-03). The Speedport setting can't be changed; accepted, no drone runs between :15 and :30.
+   4 of 4 on 2026-12-03). The Speedport setting can't be changed; accepted. Since 2026-12-03 15:25 (user): no time window; on an outage post OUTAGE and the user restarts the drone.
    **Update 15:20:** the drone journal also shows NetworkManager `conflict detected for IP address ... with host
    00:00:00:00:00:00` every hour at **xx:18:13** (every hour since 2026-11-29, 5 min before each rekey), and the 15:18 outage
-   began at that conflict, before the rekey. Which of the two hourly events cuts the laptop off is open.
+   began at that conflict, before the rekey. The user sees no fixed time (the address changes some 30-40 min after a
+   start); the cause is open.
    See [Extend_drone_connection_length.md](Extend_drone_connection_length.md). Earlier notes:
    **Drone1 unreachable from the laptop on 2026-12-02 (~12:26 and ~13:21), NOT a Pi freeze.**
    During the 13:21 outage the heartbeat kept logging (Wi-Fi associated, −49 dBm, gateway ping OK 5–6 ms), the watchdog

@@ -95,7 +95,7 @@ f. **Real breakage, reversible, under the lock:**
    Don't stop `swarm-comm`: it owns the ESP32 UART.
 g. `make verify` without `HOST` runs too (only drone1 exists in the inventory now, so it's the same as d).
 
-Timing: the laptop loses drone1 once an hour, starting about :18 past the hour. Don't start drone runs between :15 and :30.
+Timing: no time window. If drone1 goes offline, stop, post OUTAGE on the board and tell the user; the user restarts it.
 
 ## Finish
 - Commits: `feat(verify): verify role, registry, summary table, FAIL fails the play`, then fixes as needed.
