@@ -1,5 +1,43 @@
 ---
 # Data-driven swarm units (spec 7). One unit per swarm_services item, rendered from one template.
+# The shapes are checked first: a string where a list is expected would render silently wrong (`after: mavlink-router`
+# becomes one After= entry per character, `devices: esp32_uart` a string that esp32ctl rejects), so fail early instead.
+- name: Check that swarm_services is a list
+  ansible.builtin.assert:
+    that:
+      - swarm_services is sequence
+      - swarm_services is not string
+      - swarm_services is not mapping
+    fail_msg: swarm_services must be a list of mappings (spec 7.2), got {{ swarm_services | to_json }}
+    quiet: true
+
+# One list of problems per item: it is both the condition (empty = valid) and the text of the failure message.
+- name: Check the swarm_services items
+  ansible.builtin.assert:
+    that:
+      - services_item_problems | length == 0
+    fail_msg: "swarm_services item {{ item | to_json }} is invalid: {{ services_item_problems | join('; ') }}"
+    quiet: true
+  vars:
+    services_item_problems: >-
+      {{ ['it is not a mapping'] if item is not mapping else (
+           (['`name` must be a non-empty string']
+              if not (item.name is defined and item.name is string and item.name | length > 0) else [])
+           + (['`exec` must be a non-empty string']
+              if not (item.exec is defined and item.exec is string and item.exec | length > 0) else [])
+           + (['`after` must be a list']
+              if not (item.after is not defined
+                      or (item.after is sequence and item.after is not string and item.after is not mapping)) else [])
+           + (['`devices` must be a list']
+              if not (item.devices is not defined
+                      or (item.devices is sequence and item.devices is not string and item.devices is not mapping)) else [])
+           + (['`enabled` must be a boolean (true/false, yes/no, on/off, 1/0)']
+              if not (item.enabled is not defined or (item.enabled | string | lower in services_bool_values)) else [])
+         ) }}
+  loop: "{{ swarm_services }}"
+  loop_control:
+    label: "{{ item.name if (item is mapping and item.name is defined) else item | to_json }}"
+
 - name: Check the service names
   ansible.builtin.assert:
     that:

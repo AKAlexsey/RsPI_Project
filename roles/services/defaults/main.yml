@@ -32,3 +32,6 @@ services_reserved_names: [swarm-linkmon, swarm-wifi-guard]
 
 # Unit file names that the current list renders (lazy: follows swarm_services, also with -e overrides).
 services_expected_units: "{{ swarm_services | map(attribute='name') | map('regex_replace', '$', '.service') | list }}"
+
+# Values `| bool` accepts for an item's `enabled` (compared lower-case as a string, so true/false and 1/0 pass too).
+services_bool_values: ["true", "false", "yes", "no", "on", "off", "1", "0"]

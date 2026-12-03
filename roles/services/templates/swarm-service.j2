@@ -2,7 +2,7 @@
 # Rendered by the swarm-pi `services` role from the swarm_services list. Do not edit; change the inventory instead.
 # systemd has no inline comments: a `# ...` after a value becomes part of the value, so comments get their own line.
 [Unit]
-Description=Swarm: {{ item.description | default(item.name) }}
+Description=Swarm: {{ item.description if item.description is defined and item.description is not none else item.name }}
 After={{ (services_after_base + (item.after | default([])) | map('regex_replace', '^([^.]+)$', '\\1.service') | list) | join(' ') }}
 PartOf={{ services_target }}
 # Restart rate limit (services_start_limit_interval_sec, 0 = never give up).
@@ -16,7 +16,7 @@ Environment=PYTHONUNBUFFERED=1
 WorkingDirectory={{ swarm_app_dir }}
 ExecStart={{ item.exec }}
 Restart=always
-RestartSec={{ item.restart_sec | default(services_restart_sec_default) }}
+RestartSec={{ item.restart_sec if item.restart_sec is defined and item.restart_sec is not none else services_restart_sec_default }}
 # /run/swarm is shared by every swarm service (the ipc:// sockets of the bus). Each unit that declares
 # RuntimeDirectory=swarm makes systemd create it (owner User=) at start and, by default, remove it when that unit
 # stops, which would delete the sockets of all the other services. RuntimeDirectoryPreserve=yes keeps it until
