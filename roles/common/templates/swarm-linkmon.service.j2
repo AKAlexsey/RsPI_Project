@@ -8,3 +8,7 @@ ExecStart={{ common_linkmon_script }}
 {% for option in common_linkmon_hardening %}
 {{ option }}
 {% endfor %}
+{% if common_linkmon_avahi_selfheal | bool %}
+RuntimeDirectory={{ common_linkmon_state_dir_name }}
+RuntimeDirectoryPreserve=yes
+{% endif %}

@@ -71,6 +71,13 @@ common_linkmon_accuracy: 1s         # AccuracySec of the timer
 common_linkmon_script: /usr/local/sbin/swarm-linkmon
 common_linkmon_identifier: swarm-linkmon   # syslog identifier: journalctl -t swarm-linkmon
 common_linkmon_ping_timeout_s: 2
+common_linkmon_avahi_selfheal: true        # restart avahi-daemon when the published name != <hostname>.local
+common_linkmon_avahi_restart_gap_s: 300    # at most one self-heal restart per this many seconds
+# State lives in a systemd RuntimeDirectory: writable under ProtectSystem=strict, kept between timer runs, gone at reboot
+common_linkmon_state_dir_name: swarm-linkmon
+common_linkmon_avahi_state_file: "/run/{{ common_linkmon_state_dir_name }}/avahi-restart"
+common_linkmon_systemctl_timeout_s: 30     # a hung restart must not wedge the heartbeat
+common_linkmon_busctl_timeout_s: 5         # avahi busy starting must not stall the heartbeat
 common_linkmon_path: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin   # PATH inside the script (iw lives in /sbin)
 common_linkmon_unit_dir: /etc/systemd/system
 common_linkmon_unit_name: swarm-linkmon
@@ -82,6 +89,24 @@ common_linkmon_hardening:
   - ProtectHome=yes
   - PrivateTmp=yes
   - NoNewPrivileges=yes
+
+# ---- Stable mDNS name (avahi). A global IPv6 address arriving after boot made avahi see its own AAAA record as a
+# host-name conflict and rename the host to <name>-2.local, so Ansible lost <name>.local after the reboot. IPv6 off
+# for avahi (the Wi-Fi network itself keeps IPv6) removes the trigger; linkmon self-heals anything else. ----
+common_avahi_manage: true
+common_avahi_conf: /etc/avahi/avahi-daemon.conf
+common_avahi_service: avahi-daemon.service
+common_avahi_use_ipv6: false
+common_avahi_publish_aaaa_on_ipv4: false
+common_avahi_options:
+  - section: server
+    option: use-ipv6
+    value: "{{ 'yes' if common_avahi_use_ipv6 | bool else 'no' }}"
+  - section: publish
+    option: publish-aaaa-on-ipv4
+    value: "{{ 'yes' if common_avahi_publish_aaaa_on_ipv4 | bool else 'no' }}"
+common_avahi_dbus_name: org.freedesktop.Avahi
+common_avahi_hostname_suffix: .local
 
 # ---- Developer helpers installed to common_helpers_dir (spec 9). esp32ctl (M4) and wifi-guard (M7) come with their roles ----
 common_helpers_dir: /usr/local/bin

@@ -28,3 +28,10 @@
     state: restarted
   when: common_linkmon_enable | bool and common_linkmon_timer_stat.stat.exists
   listen: Restart the linkmon timer
+
+# The existing SSH connection (ControlPersist, by IP) survives; only mDNS republishes for a few seconds.
+- name: Restart avahi-daemon
+  ansible.builtin.systemd_service:
+    name: "{{ common_avahi_service }}"
+    state: restarted
+  listen: Restart avahi-daemon

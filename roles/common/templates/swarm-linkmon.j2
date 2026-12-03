@@ -9,6 +9,15 @@ export PATH="{{ common_linkmon_path }}"
 IFACE="{{ common_wifi_interface }}"
 TAG="{{ common_linkmon_identifier }}"
 PING_TIMEOUT="{{ common_linkmon_ping_timeout_s }}"
+AVAHI_BUS_NAME="{{ common_avahi_dbus_name }}"
+HOSTNAME_SUFFIX="{{ common_avahi_hostname_suffix }}"
+BUSCTL_TIMEOUT="{{ common_linkmon_busctl_timeout_s }}"
+{% if common_linkmon_avahi_selfheal | bool %}
+AVAHI_SERVICE="{{ common_avahi_service }}"
+AVAHI_STATE_FILE="{{ common_linkmon_avahi_state_file }}"
+AVAHI_RESTART_GAP="{{ common_linkmon_avahi_restart_gap_s }}"
+SYSTEMCTL_TIMEOUT="{{ common_linkmon_systemctl_timeout_s }}"
+{% endif %}
 GATEWAY=""
 TO_STDOUT=0
 
@@ -73,7 +82,40 @@ if command -v vcgencmd > /dev/null 2>&1; then
   fi
 fi
 
-line="up=${up}s ${wifi} gw=${gw} ${ping_state} throttled=${throttled}"
+# mDNS name avahi publishes (D-Bus, no extra package). A name other than <hostname>.local means avahi hit a name
+# conflict and renamed itself (<hostname>-2.local): the drone is then unreachable as <hostname>.local.
+mdns="n/a"
+if command -v busctl > /dev/null 2>&1; then
+  mdns_out="$(timeout "${BUSCTL_TIMEOUT}" busctl call "${AVAHI_BUS_NAME}" / "${AVAHI_BUS_NAME}.Server" GetHostNameFqdn 2> /dev/null || true)"
+  mdns="$(printf '%s\n' "${mdns_out}" | sed -n 's/^s "\(.*\)"$/\1/p' | head -n 1)"
+  [ -n "${mdns}" ] || mdns="n/a"
+fi
+{% if common_linkmon_avahi_selfheal | bool %}
+
+# Self-heal: restart avahi so it republishes the real name; at most once per AVAHI_RESTART_GAP seconds.
+if [ "${mdns}" != "n/a" ]; then
+  host_short="$(hostname 2> /dev/null || true)"
+  host_short="${host_short%%.*}"
+  want="${host_short}${HOSTNAME_SUFFIX}"
+  if [ -n "${host_short}" ] && [ "$(printf '%s' "${mdns}" | tr 'A-Z' 'a-z')" != "$(printf '%s' "${want}" | tr 'A-Z' 'a-z')" ]; then
+    last=""
+    [ -r "${AVAHI_STATE_FILE}" ] && read -r last < "${AVAHI_STATE_FILE}" || true
+    case "${last}" in '' | *[!0-9]*) last="" ;; esac
+    if [ -z "${last}" ] || [ "$((up - last))" -ge "${AVAHI_RESTART_GAP}" ] || [ "${up}" -lt "${last}" ]; then
+      logger -t "${TAG}" -p "user.warning" -- "avahi name ${mdns} != ${want}, restarting avahi-daemon"
+      printf '%s\n' "${up}" > "${AVAHI_STATE_FILE}" 2> /dev/null || true
+      if timeout "${SYSTEMCTL_TIMEOUT}" systemctl restart "${AVAHI_SERVICE}" > /dev/null 2>&1; then
+        logger -t "${TAG}" -p "user.info" -- "avahi-daemon restarted"
+      else
+        logger -t "${TAG}" -p "user.warning" -- "avahi-daemon restart failed"
+      fi
+      warn=1
+    fi
+  fi
+fi
+{% endif %}
+
+line="up=${up}s ${wifi} gw=${gw} ${ping_state} throttled=${throttled} mdns=${mdns}"
 if [ "${warn}" -eq 1 ]; then prio="user.warning"; else prio="user.info"; fi
 
 logger -t "${TAG}" -p "${prio}" -- "${line}" || true

@@ -110,6 +110,11 @@
   when: not (common_wifi_powersave_disable | bool)
   notify: Reload NetworkManager configuration
 
+- name: Keep the mDNS host name stable (avahi)
+  ansible.builtin.import_tasks: avahi.yml
+  when: common_avahi_manage | bool
+  tags: [avahi]
+
 - name: Install the developer helper commands
   ansible.builtin.template:
     src: "{{ item }}.j2"

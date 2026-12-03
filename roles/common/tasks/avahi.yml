@@ -1,0 +1,24 @@
+---
+# Stable mDNS name: keep avahi off IPv6 so a late global IPv6 address cannot trigger a host-name conflict
+# (<name>.local -> <name>-2.local). Existing options and comments in the file are preserved.
+- name: Check that the avahi daemon configuration exists
+  ansible.builtin.stat:
+    path: "{{ common_avahi_conf }}"
+  register: common_avahi_conf_stat
+  check_mode: false
+
+- name: Set the avahi options that keep the host name stable
+  community.general.ini_file:
+    path: "{{ common_avahi_conf }}"
+    section: "{{ item.section }}"
+    option: "{{ item.option }}"
+    value: "{{ item.value }}"
+    no_extra_spaces: true
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ common_avahi_options }}"
+  loop_control:
+    label: "[{{ item.section }}] {{ item.option }}={{ item.value }}"
+  when: common_avahi_conf_stat.stat.exists
+  notify: Restart avahi-daemon

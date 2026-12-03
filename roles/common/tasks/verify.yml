@@ -154,6 +154,58 @@
       }] }}
   when: common_wifi_powersave_disable | bool
 
+# ---- Stable mDNS name (avahi) ----
+- name: Read the avahi daemon configuration
+  ansible.builtin.slurp:
+    src: "{{ common_avahi_conf }}"
+  register: common_verify_avahi_conf
+  check_mode: false
+  failed_when: false
+  when: common_avahi_manage | bool
+
+# The name avahi publishes right now (D-Bus, no extra package); the linkmon self-heal fixes a mismatch within a minute
+- name: Read the published mDNS host name
+  ansible.builtin.command:
+    argv: [busctl, call, "{{ common_avahi_dbus_name }}", /, "{{ common_avahi_dbus_name }}.Server", GetHostNameFqdn]
+  register: common_verify_avahi_name
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: common_avahi_manage | bool
+
+- name: Record the avahi option checks
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'common',
+        'check': 'avahi [' + item.section + '] ' + item.option + '=' + item.value,
+        'status': 'PASS' if (common_verify_avahi_conf.content is defined and
+                             (common_verify_avahi_conf.content | b64decode | regex_findall('(?m)^\s*' + item.option + '\s*=\s*(\S+)\s*$')
+                              | last | default('')) == item.value) else 'FAIL',
+        'detail': common_avahi_conf
+      }] }}
+  loop: "{{ common_avahi_options }}"
+  loop_control:
+    label: "{{ item.option }}"
+  when: common_avahi_manage | bool
+
+- name: Record the published mDNS name check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'common',
+        'check': 'avahi publishes ' + ansible_facts['hostname'] + common_avahi_hostname_suffix,
+        'status': 'PASS' if (common_verify_avahi_published | lower == (ansible_facts['hostname'] + common_avahi_hostname_suffix) | lower)
+                  else 'WARN',
+        'detail': ('published ' + (common_verify_avahi_published | default('n/a', true)))
+                  + ('' if common_verify_avahi_published | lower == (ansible_facts['hostname'] + common_avahi_hostname_suffix) | lower
+                     else '; the linkmon self-heal restarts avahi within a minute')
+      }] }}
+  vars:
+    common_verify_avahi_published: >-
+      {{ common_verify_avahi_name.stdout | default('') | regex_search('^s "(.*)"', '\1') | first | default('', true) }}
+  when: common_avahi_manage | bool
+
 # ---- Wi-Fi link heartbeat ----
 - name: Check the linkmon unit files
   ansible.builtin.stat:
