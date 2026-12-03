@@ -136,9 +136,11 @@ all:
     drones:
       hosts:
         drone1: { ansible_host: drone1.local }
-        drone2: { ansible_host: drone2.local }
+        # drone2: { ansible_host: drone2.local }   # enable when drone2's Pi is set up
         # drone3..5 added later
 ```
+Only drones whose Pi is set up are listed: an unreachable host makes every run without `HOST` exit non-zero.
+`host_vars/drone2.yml` may exist ahead of time.
 
 ### 3.2 `inventory/host_vars/drone1.yml`
 ```yaml
