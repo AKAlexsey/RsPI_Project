@@ -15,6 +15,14 @@ Keep it simple: **own branch, own folder, one drone lock, one board file.**
 Start each track in its own terminal: `cd <folder> && claude --agent developer`, then paste the track prompt.
 Track C has no `.claude/agents` folder, so start it with plain `claude`.
 
+### 1.1 Status (2026-12-03 13:15; the board has the live state)
+
+| Track | Status | Next |
+|---|---|---|
+| A | M6 merged (`eb6f05a`). Review fixes (A2 on the board) `READY: track/A d1b0d40`, not yet rebased onto B's merge | Rebase onto `automate-setup`, re-run `make lint && make test`, then architect review. M5 starts after the user flashes ArduPilot to the FC (`A2_M5_fc_mavlink.md`) |
+| B | **Done.** M4 `uart_ota` passed on drone1 and was merged (`28f091b`). ESP32 id set to `DRONE_1` | `bootloader` method waits for the DevKitC V4 boards. Open design question: `drone.yaml` loses `esp32_mac`/`esp32_fw` when setup runs from a checkout without `inventory/collected/drone1.yml` |
+| C | **Done.** `FW READY a92b660`, acceptance a-d passed (cable-pull included) | Nothing until a firmware change is needed |
+
 ## 2. Coordination folder (outside all repos)
 
 `/home/akalexsey/AI_Projects/swarm-coord/`
@@ -41,10 +49,17 @@ flock -w 3600 $LOCK sh -c 'make deploy HOST=drone1 && ssh drone1.local "swarm-ru
 - `make deploy` rsyncs **your tree's** `app/` with `delete: true`, so the drone runs whatever was deployed last.
   Always deploy and test inside the same `flock` call.
 - Keep the lock as short as possible. Never hold it while you write code.
+- Two trees deploying to the same drone undo each other's files: the first `make setup` after another track's run
+  reports changes. That is not an idempotency failure. Prove `changed=0` only with a setup pair inside ONE lock call.
+- Use `drone1.local`, never an IP: the address changes between boots (`.169`, `.145`, `.146` so far).
+- Give Ansible your own SSH control directory, e.g. `ANSIBLE_SSH_CONTROL_PATH_DIR=~/.ansible/cp-<track>`: a shared
+  connection left over from an old address stalls plays.
 - **If drone1 becomes unreachable:** stop, release the lock, and run
-  `ping -c3 192.168.2.169; ping -c3 drone1.local; arping -I wlo1 -c3 192.168.2.169` (if installed).
+  `getent hosts drone1.local; ping -c3 drone1.local; arping -I wlo1 -c3 <that address>` (arping if installed).
   Post the output and the time on the board, then wait. Don't retry in a loop. Never power-cycle the drone
-  yourself; the user decides.
+  yourself; the user decides. Known cause so far: the laptop loses the path to the Pi after NetworkManager logs an IP
+  conflict, while the Pi itself stays up (its `swarm-linkmon` journal lines keep reaching the gateway). Wait a few
+  minutes before asking the user for a power-cycle.
 
 ## 4. File ownership (to avoid merge conflicts)
 
@@ -68,7 +83,7 @@ Don't touch another track's files. If you need a change there, ask on the board.
 | Interface | Producer → consumer | Definition |
 |---|---|---|
 | ESP32 UART protocol v1 | C ↔ B | `docs/contracts/esp32_uart_protocol.md` (architect-owned; propose changes on the board) |
-| `{{ swarm_etc }}/services.yaml` | A → B | Rendered by the `services` role: `services: [{name, devices: [..], enabled: bool}]`, from `swarm_services`. `esp32ctl flash` reads it to stop/start the services whose `devices` contain `esp32_uart`. Missing file = no services to stop. |
+| `{{ swarm_etc }}/services.yaml` | A → B | Rendered by the `services` role: `services: [{name, devices: [..], enabled: bool}]`, from `swarm_services`. `esp32ctl flash` reads it to stop/start the services whose `devices` contain `esp32_uart`. Missing file = no services to stop. In use since M6 + M4 (verified on drone1 2026-12-03). |
 | Firmware artifacts | C → B | `swarm-coord/firmware/esp32/` with `firmware.bin` (app image), `firmware-merged.bin`, `VERSION`, `SHA256SUMS`. B copies them into its tree's `firmware/esp32/` (gitignored). |
 
 ## 6. Merge flow (target branch: `automate-setup`)
@@ -85,8 +100,10 @@ Don't touch another track's files. If you need a change there, ask on the board.
 
 ## 7. Physical hardware ownership
 
-- **ESP32:** belongs to **Track C** until C posts `FW READY`. It's then on the laptop's USB and **disconnected from the
-  Pi harness** (VIN, TX/RX, EN, GND). Never connect both. After that, the user rewires it to the Pi for B phase 3.
+- **ESP32:** **wired to the Pi since 2026-12-03** (VIN ← 5 V, GND, TX0 → GPIO15, RX0 ← GPIO14, EN ← 1 kΩ ← GPIO23).
+  It runs `a92b660`, id `DRONE_1`, MAC `8C:94:DF:60:CD:A4`. Update it only through the Pi (`make flash`, `esp32ctl`).
+  Its USB stays unplugged; never connect USB and the Pi harness at the same time. Laptop USB work needs the user to
+  disconnect it from the Pi first. (Until `FW READY` it belonged to Track C on the laptop's USB.)
 - **ToF sensors / I2C:** free for the user's bench work. M6 stub services don't open devices.
 - **Flight controller:** Track A (M5) once the user connects it. **Propellers removed**, always.
 
