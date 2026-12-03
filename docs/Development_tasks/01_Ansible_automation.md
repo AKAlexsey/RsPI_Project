@@ -206,6 +206,7 @@ mavlink_router_endpoints:
   - { name: tools,  port: 14553 }   # for ad-hoc SSH test scripts / mavproxy
 
 # ---- Services (data-driven; see §7) ----
+swarm_target: swarm.target          # the one name of the stack's target; services, app_deploy and the helpers use it
 services_autostart: true            # set false on a bench drone to keep services stopped for manual testing
 swarm_services: [...]               # see §7.2
 ```
@@ -399,7 +400,8 @@ Wiring adds Pi GPIO24 → 1 kΩ → ESP32 IO0.
 
 ### 4.9 `app_deploy` (scripts & code — requirement: "load scripts and test over SSH")
 - `ansible.posix.synchronize` (rsync) `app/` → `{{ swarm_app_dir }}`, `delete: true`, excluding `__pycache__`, `.venv`, `*.pyc`.
-- If the sync changed files and `restart_on_deploy: true` (default true), restart `swarm.target`.
+- If the sync changed files and `restart_on_deploy: true` (default true), restart `swarm.target` **only if it is active**
+  (a stack stopped with `swarm-stop` or by `services_autostart: false` stays stopped). Agreed 2026-12-03.
 - Must be runnable alone and fast: `make deploy HOST=drone1` (< 15 s for a typical change).
 - Scripts in `app/scripts/` are runnable over SSH with `swarm-run <script> [args]` (§9). Ship at least:
   `esp32_echo_test.py`, `esp32_monitor.py` (prints JSON events from the ESP32), `i2c_scan.py`, `tof_read.py` (one sensor / all channels; ST UM2884 target_status: 5 = valid, 6/9 = valid with lower confidence, 13 = inconsistent (e.g. crosstalk/reflection), 255 = no target), `fc_heartbeat.py` (via UDP 14553), `gripper_test.py` (MAV_CMD_DO_GRIPPER open/close via FC).
