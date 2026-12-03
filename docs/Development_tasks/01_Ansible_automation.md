@@ -94,7 +94,7 @@ swarm-pi/
 │   │       └── vault.yml.example # plaintext template with dummy values
 │   ├── host_vars/
 │   │   └── drone1.yml            # drone_id, per-drone overrides (use host_vars/droneN/{main,vault}.yml for a per-drone secret)
-│   └── collected/                # written BY Ansible: per-host facts (ESP32 MAC etc.) — gitignored
+│   └── collected/                # written BY Ansible: per-host facts (ESP32 MAC etc.) — committed (§4.8.4)
 ├── site.yml                      # full provisioning
 ├── playbooks/
 │   ├── deploy.yml                # app + scripts only (fast path)
@@ -396,6 +396,8 @@ Wiring adds Pi GPIO24 → 1 kΩ → ESP32 IO0.
   Record the hash after success.
 - Read MAC (`esp32ctl mac`) → set fact → write into `/etc/swarm/drone.yaml` and
   **fetch to `inventory/collected/<host>.yml`** on the laptop (also record `fw` version).
+  These files are **committed to git** (decided 2026-12-03): every checkout then renders the same `drone.yaml`.
+  When a run changes one, commit it like any other change. One file per drone, so tracks rarely conflict.
 - Firmware build is **not** done on the Pi: the developer builds on the laptop with PlatformIO.
   One firmware image for all drones; the drone ID is not compiled in (assigned at runtime via `{"cmd":"set_id",...}`).
 
