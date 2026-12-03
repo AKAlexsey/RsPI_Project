@@ -5,7 +5,7 @@ Decided by the user on 2026-12-03 (option A).
 
 > **Status 2026-12-03: not possible.** The router is a Deutsche Telekom Speedport with locked firmware; the setting
 > can't be changed. The outages are accepted for now. Interim rules:
-> - Don't start drone runs between :20 and :30 past each hour (the renewal is at about :23).
+> - Don't start drone runs between :15 and :30 past each hour (the renewal is at about :23; see the note below about :18).
 > - Ansible's SSH keep-alive (`ansible.cfg`, since `cf14899`) makes a play fail within about a minute instead of hanging.
 > - If drone1 goes offline, a restart brings it back. Option B (the drone reconnects its Wi-Fi by itself) is deferred.
 >
@@ -17,6 +17,12 @@ The Speedport router renews the Wi-Fi group key every hour (on drone1 at about :
 on 2026-12-03 was followed by a loss of contact with drone1 (11:25, 12:23, 13:27). In each case, the drone kept running and
 could still reach the router, but the laptop could not reach it and `drone1.local` stopped resolving. This
 points to the Pi Zero 2W Wi-Fi chip handling the renewal badly.
+
+**Open (2026-12-03 15:20):** 5 minutes before each renewal, at about :18:13 every hour, NetworkManager on the drone logs
+`conflict detected for IP address <its address> with host 00:00:00:00:00:00`, and the 15:18 outage began at that event,
+before the renewal. So the conflict event may be the trigger instead. A longer group key interval alone might not fix
+the outages. Check:
+`ssh akalexsey@drone1.local 'journalctl -u NetworkManager --no-pager | grep "conflict detected"'`.
 
 The drone journal shows each renewal:
 
