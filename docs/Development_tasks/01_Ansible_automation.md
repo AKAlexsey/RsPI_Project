@@ -423,7 +423,11 @@ See §8.
 
 ### 4.13 `verify`
 - Includes `tasks/verify.yml` of every enabled role, collects results, prints one summary table (PASS / WARN / FAIL per check), fails the play only on FAIL.
-- Also: services in `swarm_services` with `enabled: true` are active; `NRestarts` per service reported; disk space and CPU temperature reported.
+- Roles are listed in the registry `verify_roles` (`roles/verify/defaults/main.yml`, order as §6, each with its feature flag).
+  A registered role without `tasks/verify.yml` yet is skipped and named in a "not implemented yet" line, not a WARN.
+- In check mode the table is printed but the play doesn't fail.
+- Also: services in `swarm_services` with `enabled: true` are active; `NRestarts` per service reported (by the `services` verify);
+  disk space and CPU temperature reported (PASS/WARN/FAIL by knobs); `vcgencmd get_throttled` reported (WARN only).
 
 ---
 

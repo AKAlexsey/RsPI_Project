@@ -65,6 +65,10 @@ Put the real VID/PID in group_vars if they differ, and note them on the board.
        (WARN without FC). Remember that with a UDP server endpoint the client must send first; check how
        `fc_heartbeat.py` handles this.
 3. `site.yml`: uncomment the `fc_usb` entry (before the flush) and the `mavlink_router` entry (after `python_env`), in place.
+4. Verify registration:
+   - **If M8 is merged** (`roles/verify/` exists): `fc_usb` and `mavlink_router` are already in the registry
+     `verify_roles`, so your `tasks/verify.yml` is picked up automatically. Don't edit `roles/verify/` or `playbooks/verify.yml`.
+   - **If M8 isn't merged yet:** add two includes to `playbooks/verify.yml` in a `# track A: M5` block. M8's rebase removes them.
 
 ## Acceptance (trimmed output; PLAY RECAP lines verbatim)
 a. `make lint`, `make test` clean.

@@ -8,7 +8,7 @@ Keep it simple: **own branch, own folder, one drone lock, one board file.**
 | Track | What | Where it works | Branch | Needs drone1? |
 |---|---|---|---|---|
 | A | Ansible on drone1: **M6 services** now, **M5 FC** when the FC is connected | `/home/akalexsey/AI_Projects/swarm-wt-A` (git worktree) | `track/A` | yes (lock) |
-| B | **M4 Pi side:** `esp32ctl`, OTA host, `esp32` role | `/home/akalexsey/AI_Projects/swarm-wt-B` (git worktree) | `track/B` | phase 3 only (lock) |
+| B | **M4 Pi side** (done), then **M8 `verify`** | `/home/akalexsey/AI_Projects/swarm-wt-B` (git worktree) | `track/B` | yes (lock) |
 | C | **ESP32 firmware** (JSON lines + UART OTA with rollback) | `/home/akalexsey/AI_Projects/swarm-esp32-fw` (separate git repo) | its own `main` | no (ESP32 on laptop USB) |
 | main tree | user's own work + architect (docs, reviews, merges) | `/home/akalexsey/AI_Projects/Swarm_Intelligence` | `automate-setup` | as needed (lock) |
 
@@ -20,7 +20,7 @@ Track C has no `.claude/agents` folder, so start it with plain `claude`.
 | Track | Status | Next |
 |---|---|---|
 | A | **M6 done.** Review fixes + SSH keep-alive merged (`cf14899`, 14:18). Nothing open on `track/A` | M5 (`A2_M5_fc_mavlink.md`) starts after the user flashes ArduPilot to the FC. Rebase onto `automate-setup` first |
-| B | **Done.** M4 `uart_ota` passed on drone1 and was merged (`28f091b`). ESP32 id set to `DRONE_1` | `bootloader` method waits for the DevKitC V4 boards. `inventory/collected/` is committed (option B, `dca80e0`): commit it whenever a run changes it |
+| B | M4 **done** (`28f091b`, `dca80e0`). **Next: M8 `verify`** (`B2_M8_verify.md`) | `bootloader` method waits for the DevKitC V4 boards. Commit `inventory/collected/` whenever a run changes it |
 | C | **Done.** `FW READY a92b660`, acceptance a-d passed (cable-pull included) | Nothing until a firmware change is needed |
 
 ## 2. Coordination folder (outside all repos)
@@ -66,7 +66,7 @@ flock -w 3600 $LOCK sh -c 'make deploy HOST=drone1 && ssh drone1.local "swarm-ru
 | Track | Owns (creates/edits freely) |
 |---|---|
 | A | `roles/services/`, `roles/fc_usb/`, `roles/mavlink_router/`, `playbooks/services.yml`, `app/swarm/{runtime,comm,tof,fc,logic}.py`, `app/scripts/fc_heartbeat.py`, `app/scripts/gripper_test.py`, their tests |
-| B | `roles/esp32/`, `playbooks/esp32_flash.yml`, `app/swarm/esp32/` (new package), `app/scripts/esp32_*.py`, `tests/test_esp32*.py`, `tests/fake_esp32.py` |
+| B | `roles/esp32/`, `playbooks/esp32_flash.yml`, `app/swarm/esp32/` (new package), `app/scripts/esp32_*.py`, `tests/test_esp32*.py`, `tests/fake_esp32.py`; M8: `roles/verify/`, `playbooks/verify.yml`, `tests/test_verify*.py` |
 | C | everything in its own repo |
 | architect | `docs/**`, `README.md`, `CLAUDE.md`, the spec |
 
