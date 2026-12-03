@@ -330,7 +330,8 @@ Implements ESP32 reset and firmware updates **through the Pi**, with two switcha
 esp32ctl reset            # pulse EN low 100 ms, release → normal boot            (both methods)
 esp32ctl release          # set GPIO lines to input (high-Z) — the normal resting state
 esp32ctl info             # {"cmd":"info"} → prints id, mac, fw version, running app sha256   (needs running firmware)
-esp32ctl flash <bin>      # update firmware using the configured method (below)
+esp32ctl flash <bin> [--sha256 HEX]  # update firmware using the configured method (below); --sha256: the hash the image
+                                     # must have (e.g. from SHA256SUMS); the ESP32 checks it, so a damaged file is rejected
 esp32ctl mac              # MAC address: via `info` (uart_ota) or esptool read-mac (bootloader)
 esp32ctl bootloader       # bootloader method only: hold GPIO0 low, pulse EN, hold until exit
 ```
@@ -626,7 +627,7 @@ Parallel tracks and their rules: `docs/Development_tasks/parallel/00_COORDINATIO
 | M1 | Skeleton: repo layout, ansible.cfgIfile, `common`, `boot_config`, lint clean | `make ping` OK; `make setup` idempotent; `/etc/swarm/drone.env` correct; runs both with and without `vault.yml`; lint rejects a plaintext `vault.yml` |
 | M2 | `uart_esp32` + `i2c` + reboot handling | after one automatic reboot: `/dev/serial0`→`ttyAMA0`, no getty, `/dev/i2c-1`, `i2cdetect` shows `0x70` |
 | M3 | `python_env` + `app_deploy` + helpers + test scripts | `make deploy` < 15 s; `swarm-run i2c_scan.py`, `swarm-run esp32_echo_test.py` work over SSH |
-| M4 | `esp32` role + `esp32ctl` (method `uart_ota`) | ESP32 pre-flashed once over USB with OTA-capable firmware; `make flash FORCE=1` updates it through the Pi; `esp32ctl info` shows the new fw version; a deliberately corrupted image is rejected (sha256) and the old firmware keeps running; `esp32ctl mac` matches known MAC; second `make flash` skips; MAC in `inventory/collected/`. (Repeat with `bootloader` method once DevKitC V4 boards are installed.) |
+| M4 | `esp32` role + `esp32ctl` (method `uart_ota`) | ESP32 pre-flashed once over USB with OTA-capable firmware; `make flash FORCE=1` updates it through the Pi; `esp32ctl info` shows the new fw version; a deliberately corrupted image is rejected (sha256) and the old firmware keeps running (`esp32ctl flash bad.bin --sha256 <hash of the good image>`; without `--sha256` a damaged file is rejected as `write` by image validation); `esp32ctl mac` matches known MAC; second `make flash` skips; MAC in `inventory/collected/`. (Repeat with `bootloader` method once DevKitC V4 boards are installed.) |
 | M5 | `fc_usb` + `mavlink_router` | `/dev/fc` present; `swarm-run fc_heartbeat.py` receives HEARTBEAT via UDP 14553 |
 | M6 | `services` | stub services start on boot; `kill -9` of a service → restarted within ~2 s; `swarm-stop` frees devices; removing a list item removes its unit |
 | M7 | `wifi_guard` | default `off`: service inactive, Wi-Fi untouched. `monitor`: arming (props off!) only logs. `enforce`: arming blocks Wi-Fi; disarm → back after ~10 s; FC unplugged → stays on; jumper → forced on; `wifi-guard off` restores Wi-Fi immediately; next Ansible run re-applies inventory mode |

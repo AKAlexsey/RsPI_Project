@@ -74,12 +74,16 @@ Snapshot values: `track/B` = `8c2628e`, clean, 3 commits, not merged; `automate-
   - EN (GPIO23) is only driven low, then set back to input. GPIO24 is untouched with `uart_ota`.
   - Services are restarted on every exit, also after a signal.
 
-## 5. Open question for the user (ask once, don't wait for it in phase 2)
+## 5. Decided 2026-12-03 by the user: option A, `esp32ctl flash --sha256 HEX`
 
-The acceptance test "corrupted image rejected with `sha256`" can't be run with `esp32ctl`: `app/swarm/esp32/ota.py`
-announces the hash of the file it sends, so a corrupted file matches its own hash. It would be rejected later, probably
-as `write` (inferred from the code, not run). Proposal: `esp32ctl flash --sha256 HEX`, announcing that hash instead,
-with a test against `fake_esp32.py`. **The user has not agreed yet. Don't implement it without a yes.** It's needed for phase 3.
+The acceptance test "corrupted image rejected with `sha256`" needs it: without it `esp32ctl` announces the hash of the
+file it sends, so a damaged file is only rejected later, as `write` (Track C measured this on hardware).
+- `--sha256 HEX` (64 hex chars, normalised to lower case) is announced in `ota_begin` instead of the file's hash.
+  If it differs from the file's hash, print a warning that the ESP32 will reject the image, then send it anyway.
+- Skip/confirm/pending decisions keep using the file's real hash. The `hello` check uses the announced hash.
+- The `esp32` role doesn't use it yet. Spec §4.8.1 and §12 (M4) name it.
+- Acceptance: `esp32ctl flash bad.bin --sha256 <sha256 of the good firmware.bin>` → `ota_error sha256`, exit 1,
+  `esp32ctl info` still shows the old `fw`.
 
 ## 6. Next steps
 
@@ -98,8 +102,7 @@ Re-read the file right before editing; change only the Track B section.
    ```
    Cover contract §7: `info`, `ping`, `set-id DRONE_1`, `mac` (expect `8C:94:DF:60:CD:A4`), flash X → Y, `--no-confirm`
    rollback; then the same at `--ota-baud 921600` (default 460800).
-4. Corrupted image, as long as §5 is open: `swarm-esp32-fw/tools/ota_send.py --fault corrupt` (usage in C's README). Say
-   in the evidence that it was not `esp32ctl`.
+4. Corrupted image: `esp32ctl flash bad.bin --sha256 <good hash>` (§5).
 5. Limits on USB:
    - Every port open resets the board, and any reset rolls back an unconfirmed image. So a later `info` doesn't prove the
      30 s rule, and confirming a still-pending image on a re-run can't be tested here.
@@ -145,7 +148,7 @@ the board is not merge approval.
 - **Flight controller:** propellers off, confirmed by the user, before any test that could arm it.
 - **Leftovers:** `/tmp/role-harness-w8uvplza` and `/tmp/role-harness-zjuxke93` are old test folders. A delete was denied
   by the permission system; leave them to the user.
-- **Stop and ask the user** for anything physical, anything that changes spec §1.3, any design change, and the question in §5.
+- **Stop and ask the user** for anything physical, anything that changes spec §1.3, any design change, and any change to the decision in §5.
 
 ## 8. Report
 
