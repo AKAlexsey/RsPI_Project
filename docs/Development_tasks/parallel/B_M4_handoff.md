@@ -4,7 +4,7 @@ You are the **developer** taking over Track B of the swarm-pi project. This file
 points to everything else. Your job: finish M4 from phase 2 on. Phase 1 (laptop-only code) is done and reviewed.
 
 - Work only in `/home/akalexsey/AI_Projects/swarm-wt-B` (git worktree, branch `track/B`). Use absolute paths.
-- Facts below are a snapshot from **2026-12-02 17:46**. Other agents work in parallel, so run §3 before you act.
+- Facts below are a snapshot from **2026-12-03 11:40**. Other agents work in parallel, so run §3 before you act.
 - If this file disagrees with the spec or the contract, they win. Tell the user about the difference.
 
 ## 1. Context to read first
@@ -57,16 +57,23 @@ fuser -v swarm-coord/drone1.lock      # empty = free
 cd swarm-wt-B && make lint && make test
 ```
 
-Snapshot values: `track/B` = `8c2628e`, clean, 3 commits, not merged; `automate-setup` has moved ahead of its base (left number above).
-`track/A` (M6) is uncommitted. Firmware build `a92b660` is published: `FW BUILD` yes, `FW READY` no.
+Snapshot values: `track/B` = `17b7ecd`, clean, rebased onto `automate-setup` `d134c9d` (contains Track A's M6), not merged.
+Track A works on A2 (follow-up fixes to `app_deploy`/`common`): expect one more rebase. Firmware `a92b660` is published and
+runs on the ESP32 (confirmed): `FW BUILD` yes, `FW READY` no (Track C's cable-pull test is open; the user decides whether it runs).
 
 ## 4. What exists
 
 - **Code:** `app/swarm/esp32/` (`esp32ctl`), `tests/fake_esp32.py` and `tests/test_esp32_*.py`, `roles/esp32/`,
   `playbooks/esp32_flash.yml`, blocks marked `# track B:` in `site.yml`, `Makefile`, `playbooks/verify.yml`, `requirements-dev.txt`.
-- **Verified at `8c2628e`:** `make lint` clean, `make test` 257 passed, `make check HOST=drone1` ok=60 failed=0 (firmware
-  artifact missing, so the flash and MAC steps were skipped).
-- **Not verified:** real ESP32, real GPIO, Pi UART, interactive `sudo`, `make setup`/`make flash` on `drone1`, idempotency there.
+- **Verified at `17b7ecd`:** `make lint` clean, `make test` 318 passed (~30 s, at the limit). `make check HOST=drone1` last passed at
+  `8c2628e` (ok=60 failed=0, before the rebase onto M6); not re-run since.
+- **Done since phase 1:** rebase onto M6, a test that `esp32ctl` reads the `services.yaml` M6 renders, `flash` reads `info` first
+  also with `--force` (Track C finding), a foreign unconfirmed image is refused before `ota_begin`, a late-signal message,
+  `flash --sha256` (§5).
+- **Phase 2 done by Track C** (2026-12-02 17:44-17:52, `esp32ctl` over USB, board section of `BOARD.md`): info/ping/mac/set-id,
+  flash X→Y→X at 460800 and 921600, skip, `--no-confirm` rollback after 30.0 s, SIGINT mid-transfer. Re-check on the real board:
+  `flash --force` and `flash bad.bin --sha256 <good hash>` (both were added after that run).
+- **Not verified:** real GPIO, Pi UART, interactive `sudo`, `make setup`/`make flash` on `drone1`, idempotency there.
 - **Agreed design, keep it:**
   - Flash if forced, if the running sha is `""`, or if the file differs from both `flashed.sha256` and the running sha.
   - The file's image running but unconfirmed (`ota_pending`) is confirmed, not transferred. Its hash is never recorded while pending.
@@ -88,32 +95,19 @@ file it sends, so a damaged file is only rejected later, as `write` (Track C mea
 ## 6. Next steps
 
 ### Step 1: board
-Update Track B's `STATUS` line (stale: it still says "waiting for architect re-review") and its "250 passed" line (257).
-Re-read the file right before editing; change only the Track B section.
+Read the Track B section; keep its `STATUS` line true.
 
-### Step 2: phase 2, laptop + real ESP32 over USB
-1. Track C owns `/dev/ttyUSB0` and the ESP32. Post on the board that you want to run the conformance tests, and **wait for
-   C's agreement** (or the user's) before opening the port. C's `FW READY` waits for this run, so don't wait for `FW READY`.
-   The older board line "B does NOT open /dev/ttyUSB0 until C posts FW READY" was written before this was clear.
-2. Ask C for a second build with a different `fw`: the board already runs `a92b660`.
-3. Run from `swarm-wt-B`:
-   ```bash
-   PYTHONPATH=app .venv/bin/python -m swarm.esp32.cli --port /dev/ttyUSB0 --no-gpio <command>
-   ```
-   Cover contract §7: `info`, `ping`, `set-id DRONE_1`, `mac` (expect `8C:94:DF:60:CD:A4`), flash X → Y, `--no-confirm`
-   rollback; then the same at `--ota-baud 921600` (default 460800).
-4. Corrupted image: `esp32ctl flash bad.bin --sha256 <good hash>` (§5).
-5. Limits on USB:
-   - Every port open resets the board, and any reset rolls back an unconfirmed image. So a later `info` doesn't prove the
-     30 s rule, and confirming a still-pending image on a re-run can't be tested here.
-   - A USB-flashed image reports `"sha256":""`; after an OTA it reports the file's hash.
-6. Fix your own bugs (failing test first). Report firmware bugs to C on the board, with the transcript.
+### Step 2: optional laptop re-check (only if the user plugs the ESP32 into the laptop USB)
+Track C owns `/dev/ttyUSB0`: post on the board and wait for C's or the user's agreement before opening it. Run from `swarm-wt-B`:
+`PYTHONPATH=app .venv/bin/python -m swarm.esp32.cli --port /dev/ttyUSB0 --no-gpio flash <file> [--force | --sha256 HEX]`.
+On USB every port open resets the board, and a reset rolls back an unconfirmed image. Skip this step if the ESP32 goes
+straight to the Pi: phase 3 covers both.
 
 ### Step 3: before phase 3
-1. Wait until Track A's M6 is merged into `automate-setup`. It provides `/etc/swarm/services.yaml`. Deploying B's tree
-   earlier would replace A's app files on the drone (rsync `delete: true`).
-2. `git rebase automate-setup` in `swarm-wt-B`. Likely conflict in `requirements-dev.txt`: keep both `numpy` and `pyserial`.
-   Other shared files: keep both sides. Then `make lint && make test`.
+1. M6 is merged (it provides `/etc/swarm/services.yaml`). If Track A's A2 is merged by then, rebase onto it first; deploying an
+   older tree would undo A's newer files on the drone (rsync `delete: true`).
+2. `git rebase automate-setup` in `swarm-wt-B` if it moved. Shared files: keep both sides. Then `make lint && make test`, and
+   `make check HOST=drone1` under the lock.
 3. Copy `firmware.bin` from `swarm-coord/firmware/esp32/` to `swarm-wt-B/firmware/esp32/` (gitignored).
 
 ### Step 4: phase 3 on drone1 (ask the user before starting)
