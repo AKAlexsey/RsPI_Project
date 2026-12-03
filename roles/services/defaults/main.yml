@@ -1,5 +1,5 @@
 ---
-# swarm_services (the list, spec 7.2), services_autostart, swarm_user, swarm_etc and swarm_app_dir are shared
+# swarm_services (the list, spec 7.2), swarm_target, services_autostart, swarm_user, swarm_etc and swarm_app_dir are shared
 # variables from inventory/group_vars/drones/main.yml. The defaults below are the role's own knobs.
 
 # true: enabled items are started and swarm.target is enabled. false: swarm.target is disabled and enabled items are not
@@ -7,7 +7,7 @@
 services_autostart: true
 
 services_unit_dir: /etc/systemd/system
-services_target: swarm.target
+services_target: "{{ swarm_target }}"
 services_target_wanted_by: multi-user.target
 services_env_file: "{{ swarm_etc }}/drone.env"
 services_yaml_path: "{{ swarm_etc }}/services.yaml"      # interface for esp32ctl (Track B)

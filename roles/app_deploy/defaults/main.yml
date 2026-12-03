@@ -1,5 +1,5 @@
 ---
-# swarm_app_dir and restart_on_deploy are shared variables from inventory/group_vars/drones/main.yml.
+# swarm_app_dir, swarm_target and restart_on_deploy are shared variables from inventory/group_vars/drones/main.yml.
 
 # Control-node tree to push; the trailing slash makes rsync copy its CONTENTS into swarm_app_dir.
 # inventory_dir (not playbook_dir) so the path resolves the same from site.yml and playbooks/*.yml
@@ -19,8 +19,8 @@ app_deploy_excludes:
 app_deploy_rsync_opts:
   - --chmod=D0755
 
-# `swarm.target` is rendered by the services role (M6). It is restarted after a deploy only if it exists.
-app_deploy_target: swarm.target
+# `swarm.target` is rendered by the services role (M6). It is restarted after a deploy only if it is active.
+app_deploy_target: "{{ swarm_target }}"
 
 # ---- verify ----
 # Paths (relative to swarm_app_dir) that must exist after a deploy

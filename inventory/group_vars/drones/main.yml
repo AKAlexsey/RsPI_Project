@@ -62,6 +62,9 @@ mavlink_router_endpoints:
   - { name: guard, port: 14552 }
   - { name: tools, port: 14553 }    # for ad-hoc SSH test scripts / mavproxy
 
+# track A: the one name of the stack's target (spec 3.3); services, app_deploy and common default to it
+swarm_target: swarm.target
+
 # ---- Services (data-driven; see §7) ----
 services_autostart: true            # set false on a bench drone to keep services stopped for manual testing
 restart_on_deploy: true             # restart swarm.target after app_deploy changed files

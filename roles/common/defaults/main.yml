@@ -91,7 +91,7 @@ common_helpers:
   - swarm-start
   - swarm-status
   - swarm-logs
-common_swarm_target: swarm.target
+common_swarm_target: "{{ swarm_target }}"
 common_scripts_subdir: scripts
 common_logs_tail_lines: 50
 # journalctl -u patterns followed by `swarm-logs` without an argument
