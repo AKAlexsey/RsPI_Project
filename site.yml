@@ -79,6 +79,7 @@
         name: esp32
       when: features.esp32 | default(false)
       tags: [esp32]
+    # track A: M6 services
     - name: Apply role services
       ansible.builtin.import_role:
         name: services
