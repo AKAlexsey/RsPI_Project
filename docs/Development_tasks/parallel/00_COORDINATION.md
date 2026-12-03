@@ -20,7 +20,7 @@ Track C has no `.claude/agents` folder, so start it with plain `claude`.
 | Track | Status | Next |
 |---|---|---|
 | A | M6 merged (`eb6f05a`). Review fixes (A2 on the board) `READY: track/A d1b0d40`, not yet rebased onto B's merge | Rebase onto `automate-setup`, re-run `make lint && make test`, then architect review. M5 starts after the user flashes ArduPilot to the FC (`A2_M5_fc_mavlink.md`) |
-| B | **Done.** M4 `uart_ota` passed on drone1 and was merged (`28f091b`). ESP32 id set to `DRONE_1` | `bootloader` method waits for the DevKitC V4 boards. Open design question: `drone.yaml` loses `esp32_mac`/`esp32_fw` when setup runs from a checkout without `inventory/collected/drone1.yml` |
+| B | **Done.** M4 `uart_ota` passed on drone1 and was merged (`28f091b`). ESP32 id set to `DRONE_1` | `bootloader` method waits for the DevKitC V4 boards. `inventory/collected/` is committed (option B, `dca80e0`): commit it whenever a run changes it |
 | C | **Done.** `FW READY a92b660`, acceptance a-d passed (cable-pull included) | Nothing until a firmware change is needed |
 
 ## 2. Coordination folder (outside all repos)
