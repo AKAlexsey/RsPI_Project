@@ -85,7 +85,11 @@ Never edit `/boot/firmware/config.txt` or `cmdline.txt` directly.
 
 - `status` is `PASS`, `WARN` or `FAIL`. Use `WARN` for hardware that may legitimately be unplugged on the
   bench, and control it with a `<name>_require` knob (for example `i2c_require_devices`, `fc_require`).
-- Register the file with the `verify` role so `make verify` includes it.
+- Register the role in `verify_roles` (`roles/verify/defaults/main.yml`), in its `site.yml` position, with its feature
+  flag: `- { name: <name>, feature: <name> }` (no `feature` = always runs). The `verify` role then runs your
+  `tasks/verify.yml` and puts your checks in the summary table. Until the file exists, the role is listed under the table
+  as "not implemented yet". Any FAIL fails `make verify` and `make setup` (not `make check`).
+- The `verify` role includes your file in a loop with `loop_var: verify_role`, so your own loops can use `item`.
 
 ## 6. Long-running processes
 

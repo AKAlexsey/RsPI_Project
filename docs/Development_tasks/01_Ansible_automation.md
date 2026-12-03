@@ -603,6 +603,7 @@ One-off override from the laptop without editing files: `make services HOST=dron
 
 To add a capability later (e.g. an SPI peripheral):
 1. `roles/<name>/` with `defaults/main.yml`, `tasks/main.yml`, `tasks/verify.yml`, optional `templates/`, `handlers/`.
+   Register it in `verify_roles` (`roles/verify/defaults/main.yml`, §4.13).
 2. Add `features.<name>: false` to `group_vars/drones/main.yml`.
 3. Add the role to `site.yml` at the right position with `when` + `tags`.
 4. Boot-file changes → own `blockinfile` block via `boot_config` conventions; never edit another role's block.

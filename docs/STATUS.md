@@ -18,7 +18,7 @@ This file records where we stopped and how to resume.
 | M6 `services` | **Done** (`eb6f05a`, review fixes `8fa7c60`..`cf14899`) | Verified on drone1 2026-12-03: 2nd `make setup` `changed=0`, verify 0 FAIL, kill → restart in ~2 s, item removal, deploy restarts `swarm.target` only if active, entry checks. Minor known issues: README Known Issues, [A1 handoff §9](Development_tasks/parallel/A1_M6_handoff.md) |
 | M5 `fc_usb` + `mavlink_router` | Prompt ready (`parallel/A2_*`), **waits for the user to flash ArduPilot** (FC ran Betaflight) | Propellers removed |
 | M7 `wifi_guard` | **Deferred** (README Nice to have) | |
-| M8 `verify` summary | **Not started** (`playbooks/verify.yml` still prints debug output) | Spec §4.13, §12 row M8 |
+| M8 `verify` summary | **Done** (`5dbfffc`) | Verified on drone1 2026-12-03: `make verify` 78 PASS / 1 WARN / 0 FAIL, exit 0; `-e drone_id=drone9` and a stopped `swarm-tof` → FAIL named, exit 2; setup pair 2nd run `changed=0`; `site.yml --tags verify` prints the full table. Registry `verify_roles`; `fc_usb`, `mavlink_router`, `wifi_guard` listed as not implemented yet. Follow-ups: `ansible.cfg` `result_format` key is ignored (should be `callback_result_format`); `drone2` in the inventory makes runs without `HOST` exit 2 |
 
 ## Open hardware items (blocking)
 
