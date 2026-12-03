@@ -14,7 +14,7 @@ This file records where we stopped and how to resume.
 | M3 `python_env`, `app_deploy`, helpers, scripts | **Software done**, ToF OK, ESP32 echo open | Deploy 3–5 s, `i2c_scan` OK, owner-refusal OK, verify 60 PASS / 1 WARN / 0 FAIL. ToF through the mux verified 2026-12-02 |
 | M3b-1 `common`: Wi-Fi link heartbeat (`swarm-linkmon`) | **Done** (`19acf9e`) | 2nd run `changed=0`, off/on toggle idempotent, verify 0 FAIL, lines every 60 s |
 | M3b-2 `common`: watchdog knob | **Deferred** (README Nice to have). Code parked on branch `parked/m3b-2-watchdog` | Decided 2026-12-02 (option A): on by default, managed explicitly, can be switched off. Spec §4.1 |
-| M4 `esp32` + `esp32ctl` (uart_ota) | **Parallel tracks B (Pi side) + C (firmware)** | Contract `docs/contracts/esp32_uart_protocol.md` v1 |
+| M4 `esp32` + `esp32ctl` (uart_ota) | **Firmware (Track C) done on laptop USB; Pi side (Track B) waits for phase 3 on drone1** | Firmware `a92b660` (repo `swarm-esp32-fw`, published in `swarm-coord/firmware/esp32/`), contract v1. Passed on the ESP32 over USB: C1 protocol, C2 OTA at 460800/921600, corrupt/abort/timeout/rollback, conformance with `esp32ctl` (8c2628e), cable pull mid-OTA (old fw boots). Open: B finding `flash --force` on USB; Track B phase 3 (loopback test, rewiring, M4 acceptance on drone1). How to flash: README "Flash the ESP32", `docs/INSTALL.md` |
 | M6 `services` | **Track A, task A1** | Runs before M4/M5 (order change agreed) |
 | M5 `fc_usb` + `mavlink_router` | Prompt ready (`parallel/A2_*`), **waits for the user to flash ArduPilot** (FC ran Betaflight) | Propellers removed |
 | M7 `wifi_guard` | **Deferred** (README Nice to have) | |
@@ -30,7 +30,7 @@ This file records where we stopped and how to resume.
    A live browser viewer (`tof_web.py`) is being written separately.
 2. **ESP32 now powered via VIN at 4.8 V** (2026-12-02). Earlier it ran at **3.9 V** on its 3V3 pin (absolute max 3.6 V).
    Before M4: run a UART loopback test (jumper GPIO14↔GPIO15) to confirm Pi GPIO15 survived 3.9 V logic.
-   Find out which sketch is on the ESP32: it was silent at 115200.
+   ESP32 sketch: replaced by the Track C firmware `a92b660` (2026-12-03).
 3. **Drone1 unreachable from the laptop on 2026-12-02 (~12:26 and ~13:21), NOT a Pi freeze.**
    During the 13:21 outage the heartbeat kept logging (Wi-Fi associated, −49 dBm, gateway ping OK 5–6 ms), the watchdog
    correctly did nothing, and the Pi's Wi-Fi still answered ARP; only laptop→Pi IP traffic (ping, SSH) failed.
@@ -51,7 +51,7 @@ This file records where we stopped and how to resume.
 - **ToF:** mux OK; sensors on channels 0–4 (5 of 6). **Channel 5: nothing answers** (sensor 6 missing/miswired/unpowered). Skipped for now (user decision).
   All 5 ranging together for 20 s: 0 I2C errors in 2768 transfers, but only **9.6 Hz each** (target 15 Hz): the shared
   400 kHz bus limits the total to ~48 frames/s. Options later: `i2c_baudrate: 1000000`, 4×4 only, or a lower per-sensor rate.
-- **ESP32:** on the laptop USB for Track C (not wired to the Pi).
+- **ESP32:** on the laptop USB (not wired to the Pi). Track C done 2026-12-03; next: user rewires it for Track B phase 3.
 - **Servo:** not touched for now (user decision). Existing: `gripper_test.py` (MAVLink, needs ArduPilot + an FC output set
   as gripper); the `servo_bench_pwm` role (Pi GPIO18) is not implemented.
 
@@ -84,7 +84,7 @@ This file records where we stopped and how to resume.
 
 1. Add the avahi self-heal to the heartbeat? (If the announced name isn't `<hostname>.local`, warn and restart avahi.)
 2. Set a DHCP reservation for drone1 at 192.168.2.169 (MAC `88:a2:9e:e1:99:ec`) and check the router client list for `.169`. Now **urgent** (outages, open item 3).
-3. Which ESP32 sketch should run for M4? (The OTA-capable firmware must be flashed once over USB from the laptop.)
+3. ~~Which ESP32 sketch should run for M4?~~ Answered: the Track C firmware (`a92b660`), flashed over USB per README "Flash the ESP32".
 
 ## Notes for the code
 
