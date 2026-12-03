@@ -262,6 +262,17 @@ Every role:
   hardened with `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `NoNewPrivileges=yes`. Priority `info` when
   the ping succeeds, `warning` when it fails or there is no default route; the script always exits 0 (a failed check
   is data, not a unit failure). Knob false → timer stopped/disabled, units and script removed.
+  The line also ends with `mdns=<name>`, the name avahi publishes (`busctl call org.freedesktop.Avahi /
+  org.freedesktop.Avahi.Server GetHostNameFqdn`, `n/a` if unreadable). **Self-heal** (knob
+  `common_linkmon_avahi_selfheal: true`): if that name isn't `<hostname>.local`, log
+  `avahi name X != Y, restarting avahi-daemon` (warning) and restart avahi-daemon, at most once per
+  `common_linkmon_avahi_restart_gap_s` (300). State file in `RuntimeDirectory=swarm-linkmon` (the one exception to
+  `ProtectSystem=strict`).
+- Stable mDNS name (avahi, tag `avahi`, knob `common_avahi_manage: true`): `/etc/avahi/avahi-daemon.conf`
+  `[server] use-ipv6=no`, `[publish] publish-aaaa-on-ipv4=no` (`community.general.ini_file`), restart avahi-daemon
+  only when changed. Reason (2026-12-03, re-imaged drone1): the global IPv6 address arriving after boot made avahi see
+  its own AAAA record as a conflict and rename the host `drone1-2.local`, so Ansible's reboot handler never reconnected.
+  Verify: both options (PASS/FAIL), published name = `<hostname>.local` (PASS, else WARN).
 - Hardware watchdog (BCM2835, `/dev/watchdog0`, petted by systemd PID 1): a full kernel/PID 1 freeze reboots the Pi.
   Raspberry Pi OS already enables it (`/usr/lib/systemd/system.conf.d/40-rpi-enable-watchdog.conf`,
   `RuntimeWatchdogSec=1m`); this role makes it explicit and switchable. Knobs: `common_watchdog_enable: true`,

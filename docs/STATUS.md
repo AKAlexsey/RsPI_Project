@@ -72,7 +72,8 @@ This file records where we stopped and how to resume.
 ## Drone1 facts
 
 - **Use `drone1.local`, never an IP:** the address changes between boots (.169, .145, .146 so far). If `drone1.local` fails, try the IP or `drone1-2.local`.
-  An avahi name conflict after quick reboots renamed it once; `sudo systemctl restart avahi-daemon` fixes it.
+  The avahi rename to `drone1-2.local` after a reboot is **fixed** (task A4, 2026-12-03): IPv6 off for avahi, plus a
+  heartbeat self-heal. 5 reboots in a row came back as `drone1.local`.
 - Passwordless sudo via `/etc/sudoers.d/010_akalexsey-nopasswd` (manual). No `vault.yml` exists yet;
   run `make vault-init` to store the sudo password for future drones.
 - **Hardware watchdog is ON by default on this image:** `raspberrypi-sys-mods` ships
@@ -89,7 +90,7 @@ This file records where we stopped and how to resume.
 
 ## Questions waiting for the user
 
-1. Add the avahi self-heal to the heartbeat? (If the announced name isn't `<hostname>.local`, warn and restart avahi.)
+1. ~~Add the avahi self-heal to the heartbeat?~~ Done in task A4 (2026-12-03).
 2. Set a DHCP reservation for drone1 at 192.168.2.169 (MAC `88:a2:9e:e1:99:ec`) and check the router client list for `.169`. Now **urgent** (outages, open item 3).
 3. ~~Which ESP32 sketch should run for M4?~~ Answered: the Track C firmware (`a92b660`), flashed over USB per README "Flash the ESP32".
 
