@@ -1,5 +1,10 @@
 # Track A (M6, `services` role): handoff prompt
 
+> **Status 2026-12-03:** M6 is done; this prompt is history. Accepted on drone1 and merged (`eb6f05a`). The review fixes
+> on `track/A` (`42cb22b`..`d1b0d40`) passed acceptance a–f on drone1: entry checks, reload before the deploy
+> restart, restart only an active `swarm.target`, one shared `swarm_target`. Merge pending: rebase onto
+> M4 first. Behaviour: spec §4.9 and §7.4. Remaining minor issues: §9.
+
 You are the **developer** taking over Track A, task A1, of the swarm-pi project. The code is written and committed; your
 job is to finish the acceptance on `drone1` and hand it to the architect for review.
 
@@ -119,9 +124,16 @@ From the architect:
 
 ## 8. Open points
 
-- **User decision, not blocking:** after a deploy that changes files, the `app_deploy` handler restarts `swarm.target`, which also starts services
-  that were stopped with `swarm-stop` or by `services_autostart: false`. Architect's proposal: restart it only if it is
-  running. The user hasn't answered; don't change it without a yes.
+- **Resolved 2026-12-03:** the user agreed. A deploy restarts `swarm.target` only if it is active (spec §4.9); a
+  stopped stack stays stopped.
 - **For the architect's review:** spec §7.3 doesn't show `RuntimeDirectoryPreserve=yes` yet (waits for the single-service stop
   test). `try-restart` reports `changed` also for units that weren't running (cosmetic, only when a unit file changed).
 - `WatchdogSec` set on an item whose app doesn't call `sd_notify` would make systemd kill it. No item uses it.
+
+
+## 9. Known Issues
+
+| Issue | Severity | Where it stands |
+|---|---|---|
+| **Double restart.** When a unit file and the app change in the same run, the changed services restart twice: first the `app_deploy` handler restarts `swarm.target`, then the services role runs `try-restart` on the changed units (seen on drone1 at 12:44:28 and 12:44:30-35) | Minor bug, harmless: a few seconds of extra downtime, only on runs that change both | Accepted by the user on 2026-12-03, not fixed. A fix would skip the `try-restart` when the target was just restarted |
+| **Error message tested on the laptop only.** The message that names the wrong field of a bad `swarm_services` item was checked locally; the stop before any change was tested on drone1 | Minor | Accepted by the user on 2026-12-03, also listed in the README Known Issues |

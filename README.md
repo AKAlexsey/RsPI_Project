@@ -332,7 +332,8 @@ flock -w 3600 "$DRONE_LOCK" make verify HOST=drone1     # services checks should
 ```
 
 `make setup HOST=drone1` also includes the services role. To deploy application changes, use
-`make deploy HOST=drone1`; changed app files restart the application stack with the default settings.
+`make deploy HOST=drone1`; changed app files restart the application stack (`swarm.target`) only if it is
+running. A stack stopped with `swarm-stop` stays stopped after a deployment.
 During parallel development, run drone commands under the shared lock described in
 [the coordination rules](docs/Development_tasks/parallel/00_COORDINATION.md#3-the-drone-lock-the-only-orchestration-needed).
 
@@ -358,18 +359,22 @@ Use these commands as needed:
 
 `swarm-stop` leaves `swarm-linkmon.timer` running. Stop the application stack before bench tools only when
 the services use the same devices; today's stubs do not. Finish the bench tool before running `swarm-start`.
-Stopping services is temporary: with the defaults, a reboot, `make services`, `make setup`, or a deployment
-that changes app files can start them again.
+Stopping services is temporary: with the defaults, a reboot, `make services` or `make setup` can start them
+again. A deployment does not start a stopped stack.
 
 **Change which services run:** edit `swarm_services` in
 [inventory/group_vars/drones/main.yml](inventory/group_vars/drones/main.yml), then run `make services HOST=drone1`.
 Set an item's `enabled: false` to stop it and disable it. Removing an item also removes its old managed unit;
 units owned by other roles, such as link monitoring, are preserved.
 
+Each item is checked before anything on the drone changes: `name` and `exec` must be non-empty text, `after` and
+`devices` must be lists (`after: [mavlink-router]`, not `after: mavlink-router`), and `enabled` must be true or
+false. A bad item stops the run with a message that names the item and the wrong field.
+
 `services_autostart: true` is the default and stays enabled on drone1. Setting it to `false` disables target
 autostart and leaves already running enabled services alone; use `swarm-stop` to stop them immediately.
-With `restart_on_deploy: true`, deploying changed app files still restarts the target, including when
-`services_autostart` is `false`.
+With `restart_on_deploy: true`, deploying changed app files restarts the target only if it is active, so a
+stack that is stopped (by `swarm-stop` or because `services_autostart` is `false`) stays stopped.
 
 
 ## Nice to have (deferred)
@@ -381,3 +386,10 @@ Agreed with the user on 2026-12-02. These are not needed for the current develop
 | **M3b-2: hardware watchdog setting** (`common_watchdog_enable`, spec §4.1) | Raspberry Pi OS already enables the watchdog (1 min). The setting only makes it explicit and lets you switch it off | Code written, lint clean, **not tested on the drone**: branch `parked/m3b-2-watchdog` (`78f9a1a`). The branch also contains the M3b-1 review fix (the heartbeat verify check WARNs on any warning-level line, not only `ping=fail`) |
 | **M7: Wi-Fi flight guard** (`wifi_guard`, spec §8) | Only needed for real flights at distance. The default mode is `off` anyway | Not started. Needs M5 (mavlink-router UDP 14552). Propellers removed for every test |
 | **Avahi self-heal** in the heartbeat | Fixed more simply by the router's DHCP reservation for each drone and connecting by IP when `.local` fails | Not started |
+
+
+## Known Issues
+
+| Issue | Impact | Where it stands |
+|---|---|---|
+| **Service list error message tested on the laptop only** (`services` role, M6) | None expected. A run with a bad `swarm_services` item still stops before any change; that was tested on drone1. Only the newer message, which names the wrong field, was not seen on a drone run | Accepted by the user on 2026-12-03. Check it the next time a bad item reaches a drone |

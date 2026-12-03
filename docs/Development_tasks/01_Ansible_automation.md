@@ -518,6 +518,20 @@ WantedBy=swarm.target
   `/run` is cleared, and is recreated on the next service start.
 - Inter-process data (ToF → logic, comm → logic, fc → logic): ZeroMQ PUB/SUB on `ipc:///run/swarm/<name>.sock` (`RuntimeDirectory=swarm` in units). The agent creates a tiny `swarm/bus.py` helper; topic payloads are JSON.
 
+### 7.4 Input checks and change order
+Agreed 2026-12-03 (M6 review).
+- **Checks before any change.** `swarm_services` must be a list of mappings. Per item: `name` and `exec` are
+  non-empty strings; `after` and `devices`, when given, are lists (a string would render one `After=` entry per
+  character, and `esp32ctl` rejects a non-list `devices`); `enabled`, when given, is boolean-like (true/false,
+  yes/no, on/off, 1/0). One failed assert names the item and every wrong field. The name rules follow (regex,
+  unique, not reserved). `description: null` and `restart_sec: null` count as unset; `restart_sec: 0` is kept.
+- **Order of a run:** render the units and `swarm.target`, remove orphans → `daemon-reload` **task**, only when one
+  of those changed → `meta: flush_handlers` (the `app_deploy` handler restarts `swarm.target` if it is active, §4.9)
+  → enable/start → `try-restart` of changed units. The reload is a task, not a handler: handlers of imported roles
+  run in definition order, so `app_deploy`'s restart would otherwise run on stale unit definitions.
+- Known minor issue: when a unit file and the app change in the same run, the changed services restart twice
+  (target restart, then `try-restart`). Harmless; accepted.
+
 ---
 
 ## 8. Wi-Fi flight guard
