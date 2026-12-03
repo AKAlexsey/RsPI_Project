@@ -1,0 +1,31 @@
+---
+# Runs the checks of every registered role, then the verify role's own probes, then prints the table and fails on FAIL.
+# Read-only: nothing here reports `changed`.
+- name: Start a fresh result list so a site.yml run never reports a check twice
+  ansible.builtin.set_fact:
+    verify_results: []
+
+- name: Select the roles to verify
+  ansible.builtin.import_tasks: select.yml
+
+# loop_var is not `item`: the included verify.yml files loop over `item` themselves.
+# apply.tags: tasks of a dynamically included role do not inherit the tag of this role, so `--tags verify` would drop them.
+- name: Run the checks of every selected role
+  ansible.builtin.include_role:
+    name: "{{ verify_role }}"
+    tasks_from: verify
+    apply:
+      tags: [verify]
+  loop: "{{ verify_selected }}"
+  loop_control:
+    loop_var: verify_role
+    label: "{{ verify_role }}"
+
+- name: Probe disk space, CPU temperature and power state
+  ansible.builtin.import_tasks: probes.yml
+
+- name: Record the probe results
+  ansible.builtin.import_tasks: evaluate.yml
+
+- name: Print the summary table and fail on FAIL
+  ansible.builtin.import_tasks: summary.yml

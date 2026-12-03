@@ -1,0 +1,20 @@
+---
+# Registry selection as data: verify_selected (run these) and verify_skipped (enabled but no tasks/verify.yml yet).
+# A disabled feature is in neither list. `is file` runs on the controller, where the roles live.
+- name: Split the registry into roles to run and roles not implemented yet
+  ansible.builtin.set_fact:
+    verify_selected: "{{ verify_split.selected }}"
+    verify_skipped: "{{ verify_split.skipped }}"
+  vars:
+    verify_split: >-
+      {%- set out = {'selected': [], 'skipped': []} -%}
+      {%- for r in verify_roles -%}
+        {%- if r.feature is not defined or (features | default({})).get(r.feature, false) | bool -%}
+          {%- if (role_path | dirname ~ '/' ~ r.name ~ '/tasks/verify.yml') is file -%}
+            {%- set _ = out.selected.append(r.name) -%}
+          {%- else -%}
+            {%- set _ = out.skipped.append(r.name) -%}
+          {%- endif -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ out }}

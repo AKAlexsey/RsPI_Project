@@ -1,0 +1,79 @@
+---
+# Turns the probe output (verify_df, verify_thermal, verify_throttled) into verify_results entries (role "verify").
+# Split from probes.yml so tests/test_verify_summary.py can feed it fixtures.
+- name: Record the disk space check
+  ansible.builtin.set_fact:
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'verify',
+        'check': 'disk free on ' ~ verify_disk_path,
+        'status': disk_status,
+        'detail': disk_detail
+      }] }}
+  vars:
+    disk_fields: "{{ ((verify_df.stdout_lines | default([]) | list)[1] | default('')) | split }}"
+    disk_ok: >-
+      {{ verify_df.rc | default(1) == 0 and disk_fields | length >= 4 and disk_fields[2] is match('^[0-9]+$')
+         and disk_fields[3] is match('^[0-9]+$') and (disk_fields[2] | int) + (disk_fields[3] | int) > 0 }}
+    # Compared unrounded; only the detail text is rounded.
+    disk_free_pct: "{{ (disk_fields[3] | int) * 100.0 / ([(disk_fields[2] | int) + (disk_fields[3] | int), 1] | max) }}"
+    disk_free_mb: "{{ (disk_fields[3] | int) // 1024 }}"
+    disk_status: >-
+      {{ 'WARN' if not disk_ok else
+         ('FAIL' if disk_free_pct | float <= verify_disk_fail_pct | float else
+          ('WARN' if disk_free_pct | float <= verify_disk_warn_pct | float else 'PASS')) }}
+    disk_detail: >-
+      {{ ('cannot read df ' ~ verify_disk_path ~ ' (rc=' ~ verify_df.rc | default('?') ~ ')') if not disk_ok else
+         (disk_free_mb ~ ' MB (' ~ (disk_free_pct | float | round(1)) ~ '%) free, warn at ' ~ verify_disk_warn_pct
+          ~ '%, fail at ' ~ verify_disk_fail_pct ~ '%') }}
+
+- name: Record the CPU temperature check
+  ansible.builtin.set_fact:
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'verify',
+        'check': 'CPU temperature',
+        'status': temp_status,
+        'detail': temp_detail
+      }] }}
+  vars:
+    temp_raw: "{{ (verify_thermal.content | b64decode | trim) if verify_thermal.content is defined else '' }}"
+    temp_ok: "{{ temp_raw is match('^[0-9]+$') }}"
+    temp_c: "{{ (temp_raw | int) / 1000 }}"
+    temp_status: >-
+      {{ 'WARN' if not temp_ok else
+         ('FAIL' if temp_c | float >= verify_temp_fail_c | float else
+          ('WARN' if temp_c | float >= verify_temp_warn_c | float else 'PASS')) }}
+    temp_detail: >-
+      {{ ('cannot read ' ~ verify_thermal_path) if not temp_ok else
+         ((temp_c | float | round(1)) ~ ' C, warn at ' ~ verify_temp_warn_c ~ ' C, fail at ' ~ verify_temp_fail_c ~ ' C') }}
+
+- name: Record the throttling check
+  ansible.builtin.set_fact:
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'verify',
+        'check': 'throttling (' ~ verify_vcgencmd ~ ' get_throttled)',
+        'status': thr_status,
+        'detail': thr_detail
+      }] }}
+  vars:
+    thr_hex: "{{ verify_throttled.stdout | default('') | regex_findall('throttled=(0x[0-9a-fA-F]+)') | first | default('') }}"
+    thr_value: "{{ thr_hex | int(0, 16) }}"
+    # Names of the set bits; whatever is left after the known bits is shown as hex.
+    thr_names: >-
+      {%- set out = [] -%}
+      {%- set rest = {'v': thr_value | int} -%}
+      {%- for f in verify_throttle_flags -%}
+        {%- if (thr_value | int // (2 ** f.bit)) % 2 == 1 -%}
+          {%- set _ = out.append(f.name) -%}
+          {%- set _ = rest.update({'v': rest.v - (2 ** f.bit)}) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {%- if rest.v != 0 -%}{%- set _ = out.append('unknown bits ' ~ ('0x%x' % rest.v)) -%}{%- endif -%}
+      {{ out }}
+    thr_status: "{{ 'WARN' if (thr_hex == '' or thr_value | int != 0) else 'PASS' }}"
+    thr_detail: >-
+      {{ ('no usable output from ' ~ verify_vcgencmd ~ ' get_throttled (rc=' ~ verify_throttled.rc | default('?') ~ ')') if thr_hex == '' else
+         (thr_hex ~ ': ' ~ thr_names | join(', ')) if thr_value | int != 0 else
+         (thr_hex ~ ' (no under-voltage or throttling since boot)') }}

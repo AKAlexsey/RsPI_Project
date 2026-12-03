@@ -1,0 +1,40 @@
+---
+# Registry of the roles whose tasks/verify.yml is run, in the order of spec 6 (the table keeps this order).
+# `feature` is the key in `features`; no `feature` = always runs. An enabled role without roles/<name>/tasks/verify.yml
+# is skipped and listed as "not implemented yet" under the table (not a WARN). A new role registers itself with one line here.
+verify_roles:
+  - { name: common }
+  - { name: boot_config }
+  - { name: uart_esp32, feature: uart_esp32 }
+  - { name: i2c, feature: i2c }
+  - { name: fc_usb, feature: fc_usb }
+  - { name: servo_bench_pwm, feature: servo_bench_pwm }
+  - { name: python_env, feature: python_env }
+  - { name: mavlink_router, feature: mavlink_router }
+  - { name: app_deploy, feature: app_deploy }
+  - { name: esp32, feature: esp32 }
+  - { name: services, feature: services }
+  - { name: wifi_guard, feature: wifi_guard }
+
+# ---- the verify role's own probes (role name "verify" in the table) ----
+# Free space: WARN at or below verify_disk_warn_pct, FAIL at or below verify_disk_fail_pct (percent of the filesystem still free).
+verify_disk_path: /
+verify_disk_warn_pct: 15
+verify_disk_fail_pct: 5
+
+# CPU temperature: WARN at or above verify_temp_warn_c, FAIL at or above verify_temp_fail_c (degrees Celsius).
+verify_thermal_path: /sys/class/thermal/thermal_zone0/temp
+verify_temp_warn_c: 75
+verify_temp_fail_c: 82
+
+# Power / throttling: `vcgencmd get_throttled` is WARN only (never FAIL) and decoded with this bit table.
+verify_vcgencmd: vcgencmd
+verify_throttle_flags:
+  - { bit: 0, name: under-voltage now }
+  - { bit: 1, name: arm frequency capped now }
+  - { bit: 2, name: throttled now }
+  - { bit: 3, name: soft temperature limit active now }
+  - { bit: 16, name: under-voltage has occurred }
+  - { bit: 17, name: arm frequency cap has occurred }
+  - { bit: 18, name: throttling has occurred }
+  - { bit: 19, name: soft temperature limit has occurred }

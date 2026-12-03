@@ -1,61 +1,8 @@
 ---
-# Health checks only (read-only). M3: common + boot_config + uart_esp32 + i2c + python_env + app_deploy; the summary table and the
-# `verify` role replace the debug output in M8.
+# Health checks only (read-only). The verify role runs the checks of every registered role (verify_roles), adds disk, CPU
+# temperature and throttling probes, prints the summary table and fails the play when a check is FAIL.
 - name: Verify swarm drone
   hosts: drones
   become: true
-  tasks:
-    - name: Run the common checks
-      ansible.builtin.include_role:
-        name: common
-        tasks_from: verify
-
-    - name: Run the boot_config checks
-      ansible.builtin.include_role:
-        name: boot_config
-        tasks_from: verify
-
-    - name: Run the uart_esp32 checks
-      ansible.builtin.include_role:
-        name: uart_esp32
-        tasks_from: verify
-      when: features.uart_esp32 | default(false)
-
-    - name: Run the i2c checks
-      ansible.builtin.include_role:
-        name: i2c
-        tasks_from: verify
-      when: features.i2c | default(false)
-
-    - name: Run the python_env checks
-      ansible.builtin.include_role:
-        name: python_env
-        tasks_from: verify
-      when: features.python_env | default(false)
-
-    - name: Run the app_deploy checks
-      ansible.builtin.include_role:
-        name: app_deploy
-        tasks_from: verify
-      when: features.app_deploy | default(false)
-
-    # track A
-    - name: Run the services checks
-      ansible.builtin.include_role:
-        name: services
-        tasks_from: verify
-      when: features.services | default(false)
-
-    # track B: esp32 checks
-    - name: Run the esp32 checks
-      ansible.builtin.include_role:
-        name: esp32
-        tasks_from: verify
-      when: features.esp32 | default(false)
-
-    - name: Print verification results
-      ansible.builtin.debug:
-        msg: "[{{ item.status }}] {{ item.role }}: {{ item.check }} - {{ item.detail }}"
-      loop: "{{ verify_results | default([]) }}"
-      loop_control:
-        label: "{{ item.role }}: {{ item.check }}"
+  roles:
+    - role: verify

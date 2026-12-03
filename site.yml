@@ -90,9 +90,10 @@
     #   when: features.wifi_guard | default(false)
     #   tags: [wifi_guard]
 
-    # - name: Flush handlers before verify     # M8
-    #   ansible.builtin.meta: flush_handlers
-    #   tags: [always]
-    # - name: Apply role verify                # M8
-    #   ansible.builtin.import_role: { name: verify }
-    #   tags: [verify]
+    - name: Flush handlers before verify
+      ansible.builtin.meta: flush_handlers
+      tags: [always]
+    - name: Apply role verify
+      ansible.builtin.import_role:
+        name: verify
+      tags: [verify]

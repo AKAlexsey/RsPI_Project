@@ -1,0 +1,24 @@
+---
+# Read-only probes. They never fail the play: a missing file or tool shows up as a WARN in evaluate.yml.
+- name: Read the free space of the filesystem
+  ansible.builtin.command:
+    argv: [df, -Pk, "{{ verify_disk_path }}"]
+  register: verify_df
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Read the CPU temperature
+  ansible.builtin.slurp:
+    src: "{{ verify_thermal_path }}"
+  register: verify_thermal
+  failed_when: false
+  check_mode: false
+
+- name: Read the throttling flags
+  ansible.builtin.command:
+    argv: ["{{ verify_vcgencmd }}", get_throttled]
+  register: verify_throttled
+  changed_when: false
+  failed_when: false
+  check_mode: false

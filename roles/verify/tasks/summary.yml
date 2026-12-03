@@ -1,0 +1,77 @@
+---
+# Prints one table per host from verify_results and fails the play only when a check is FAIL (not in check mode).
+# Inputs: verify_results, verify_skipped. Outputs (facts): verify_table, verify_fail_count, verify_failed.
+# A result with a status other than PASS/WARN/FAIL, or without role/check, is shown as FAIL so a broken check cannot hide.
+- name: Normalise the results
+  ansible.builtin.set_fact:
+    verify_rows: >-
+      {%- set out = [] -%}
+      {%- for r in verify_results | default([]) -%}
+        {%- set shape_ok = r is mapping and r.role is defined and r.check is defined -%}
+        {%- set status_ok = r is mapping and (r.status | default('')) in ['PASS', 'WARN', 'FAIL'] -%}
+        {%- set who = r.role | default('?') if r is mapping else '?' -%}
+        {%- if shape_ok and status_ok -%}
+          {%- set _ = out.append({
+            'status': r.status,
+            'role': r.role | string,
+            'check': r.check | string,
+            'detail': r.detail | default('') | string | replace('\n', ' ')
+          }) -%}
+        {%- elif r is mapping and not status_ok -%}
+          {%- set _ = out.append({
+            'status': 'FAIL',
+            'role': who | string,
+            'check': r.check | default('?') | string,
+            'detail': "bad status '" ~ (r.status | default('')) ~ "' from " ~ who
+          }) -%}
+        {%- else -%}
+          {%- set _ = out.append({
+            'status': 'FAIL',
+            'role': who | string,
+            'check': r.check | default('?') if r is mapping else '?',
+            'detail': 'malformed result (needs role, check, status): ' ~ (r | string | replace('\n', ' '))
+          }) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Count the results
+  ansible.builtin.set_fact:
+    verify_pass_count: "{{ verify_rows | selectattr('status', 'eq', 'PASS') | list | length }}"
+    verify_warn_count: "{{ verify_rows | selectattr('status', 'eq', 'WARN') | list | length }}"
+    verify_fail_count: "{{ verify_rows | selectattr('status', 'eq', 'FAIL') | list | length }}"
+    verify_failed: >-
+      {{ verify_rows | selectattr('status', 'eq', 'FAIL') | map(attribute='role')
+         | zip(verify_rows | selectattr('status', 'eq', 'FAIL') | map(attribute='check')) | map('join', ': ') | list }}
+
+- name: Format the table
+  ansible.builtin.set_fact:
+    verify_table: >-
+      {%- set out = [] -%}
+      {%- set rw = ([4] + verify_rows | map(attribute='role') | map('length') | list) | max -%}
+      {%- set cw = ([5] + verify_rows | map(attribute='check') | map('length') | list) | max -%}
+      {%- set _ = out.append('STATUS | ' ~ 'role'.ljust(rw) ~ ' | ' ~ 'check'.ljust(cw) ~ ' | detail') -%}
+      {%- set _ = out.append('-' * 6 ~ '-+-' ~ '-' * rw ~ '-+-' ~ '-' * cw ~ '-+-' ~ '-' * 6) -%}
+      {%- for r in verify_rows -%}
+        {%- set _ = out.append(r.status.ljust(6) ~ ' | ' ~ r.role.ljust(rw) ~ ' | ' ~ r.check.ljust(cw) ~ ' | ' ~ r.detail) -%}
+      {%- endfor -%}
+      {%- set _ = out.append('-' * 6 ~ '-+-' ~ '-' * rw ~ '-+-' ~ '-' * cw ~ '-+-' ~ '-' * 6) -%}
+      {%- set _ = out.append(inventory_hostname ~ ': ' ~ verify_pass_count ~ ' PASS, ' ~ verify_warn_count ~ ' WARN, ' ~ verify_fail_count ~ ' FAIL') -%}
+      {%- if verify_skipped | default([]) | length > 0 -%}
+        {%- set _ = out.append('not implemented yet: ' ~ verify_skipped | join(', ')) -%}
+      {%- endif -%}
+      {%- if ansible_check_mode and verify_fail_count | int > 0 -%}
+        {%- set _ = out.append('check mode: FAIL does not fail the play') -%}
+      {%- endif -%}
+      {{ out }}
+
+- name: Print the summary table
+  ansible.builtin.debug:
+    msg: "{{ verify_table }}"
+
+- name: Fail the play when a check is FAIL
+  ansible.builtin.fail:
+    msg: "{{ inventory_hostname }}: {{ verify_fail_count }} verify check(s) FAIL: {{ verify_failed | join('; ') }}"
+  when:
+    - verify_fail_count | int > 0
+    - not ansible_check_mode
