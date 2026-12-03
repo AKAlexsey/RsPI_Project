@@ -247,18 +247,33 @@ def cmd_flash(ns: argparse.Namespace, st: Settings, t: Timeouts) -> Report:
 
 
 def _flash_on_link(lk: link.Link, image: bytes, sha: str, ns: argparse.Namespace, st: Settings, t: Timeouts) -> Report:
-    if not ns.force:
-        try:
-            current = lk.info(t)
-        except link.LinkError as exc:
-            log(f"could not read info first ({exc}); trying the update anyway")
-        else:
-            if current.get("sha256") and current["sha256"] == sha:
-                if current.get("ota_pending"):
-                    return _pending_image(lk, current, ns, t)
-                fields = device_fields(current)
-                log("this image is already running; nothing to do (use --force to flash it anyway)")
-                return Report({"result": "skipped", **fields}, ["already running", *_device_lines(fields)])
+    # Always read `info` first, --force or not: its retries ride out the boot that opening the port may have caused (a USB
+    # board resets on open; the Pi may meet an ESP32 that is mid-boot). A lone ota_begin sent too early is simply lost.
+    try:
+        current: dict[str, Any] | None = lk.info(t)
+    except link.LinkError as exc:
+        log(f"could not read info first ({exc}); trying the update anyway")
+        current = None
+
+    if current is not None:
+        if current.get("ota_pending"):
+            # The device refuses ota_begin while an image is pending, so the pending state has to be settled first.
+            if current.get("sha256") != sha:
+                raise CliError(
+                    f"the running image (sha256 {current.get('sha256') or 'unknown'}) is unconfirmed (ota_pending) and is not "
+                    "the file given: it rolls back to the previous firmware within 30 s of its boot, and the ESP32 refuses an "
+                    "update until then; retry after the rollback or after `esp32ctl reset`")
+            if ns.no_confirm and ns.force:
+                raise CliError("this image is running unconfirmed (ota_pending) and the ESP32 refuses an update until it is "
+                               "confirmed: --force needs the confirmation, --no-confirm forbids it")
+            report = _pending_image(lk, current, ns, t)
+            if report.result["result"] != "confirmed" or not ns.force:
+                return report
+            log("--force: transferring the image again")
+        elif not ns.force and current.get("sha256") == sha:
+            fields = device_fields(current)
+            log("this image is already running; nothing to do (use --force to flash it anyway)")
+            return Report({"result": "skipped", **fields}, ["already running", *_device_lines(fields)])
 
     def recover() -> None:
         if st.use_gpio:
@@ -365,7 +380,7 @@ def build_parser() -> argparse.ArgumentParser:
     add("mac", "print the ESP32 MAC (from info)")
     flash = add("flash", "update the firmware over the UART (uart_ota)")
     flash.add_argument("bin", help="app image (firmware.bin)")
-    flash.add_argument("--force", action="store_true", help="flash even if the same image is already running")
+    flash.add_argument("--force", action="store_true", help="transfer the image even if it is already running (info is still read first)")
     flash.add_argument("--no-confirm", action="store_true", help="do not confirm the new image: the ESP32 rolls back after 30 s (test)")
     add("bootloader", "enter the ROM bootloader (bootloader method; not implemented yet)")
     return parser

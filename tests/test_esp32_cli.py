@@ -254,6 +254,79 @@ def test_flash_always_flashes_when_the_running_sha_is_empty(fake_device, run, im
     assert rc == 0 and json.loads(out)["result"] == "flashed" and fake.flashed == IMAGE
 
 
+def begins(fake):
+    return [c for c in fake.commands if c["cmd"] == "ota_begin"]
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_flash_survives_a_reset_on_open_with_or_without_force(fake_device, run, image, force):
+    """Track C finding: --force skipped `info`, so its only ota_begin hit the booting ESP32 and was lost (3/3 on USB)."""
+    fake = fake_device(Mode(reset_on_open_s=0.2))
+    rc, out, err = run("--port", fake.port, "--no-gpio", "--json", "flash", image, *(["--force"] if force else []))
+    doc = json.loads(out)
+    assert rc == 0 and doc["result"] == "flashed" and doc["confirmed"] is True, err
+    assert fake.flashed == IMAGE and len(begins(fake)) == 1
+    names = [c["cmd"] for c in fake.commands]
+    assert names.index("info") < names.index("ota_begin")  # info first, also with --force
+
+
+def test_flash_force_tries_the_update_when_info_gets_no_answer(fake_device, run, image):
+    fake = fake_device(Mode(silent_info_count=3))  # all three tries of the first info go unanswered
+    rc, out, err = run("--port", fake.port, "--no-gpio", "--json", "flash", image, "--force")
+    assert rc == 0 and json.loads(out)["result"] == "flashed" and "could not read info first" in err
+    assert fake.flashed == IMAGE
+
+
+def test_force_confirms_a_pending_copy_of_the_image_then_transfers_it(fake_device, run, image):
+    fake = fake_device()
+    args = ("--port", fake.port, "--no-gpio", "--json", "flash", image)
+    run(*args, "--no-confirm")
+    assert fake.pending
+
+    rc, out, err = run(*args, "--force")
+    doc = json.loads(out)
+    assert rc == 0 and doc["result"] == "flashed" and doc["confirmed"] is True and not fake.pending, err
+    assert fake.events.count("confirm") == 2  # once for the pending image, once after the transfer
+    assert len(begins(fake)) == 2 and "unconfirmed" in err
+    assert [c["cmd"] for c in fake.commands].index("ota_confirm") < [c["cmd"] for c in fake.commands].index("ota_begin", 2)
+
+
+def test_force_with_no_confirm_cannot_replace_a_pending_copy_of_the_image(fake_device, run, image):
+    fake = fake_device()
+    args = ("--port", fake.port, "--no-gpio", "--json", "flash", image, "--no-confirm")
+    run(*args)
+    rc, out, err = run(*args, "--force")
+    assert rc == 1 and json.loads(out)["result"] == "error" and "--no-confirm" in err
+    assert len(begins(fake)) == 1 and fake.pending and "confirm" not in fake.events
+
+
+@pytest.mark.parametrize("extra", [(), ("--force", "--no-confirm")])
+def test_a_foreign_pending_image_is_refused_before_ota_begin(fake_device, run, image, tmp_path, extra):
+    """The device answers ota_begin with `ota_error begin` while an image is pending; say why instead of failing there."""
+    fake = fake_device()
+    run("--port", fake.port, "--no-gpio", "flash", image, "--no-confirm")  # IMAGE is now running, unconfirmed
+    other = tmp_path / "other.bin"
+    other.write_bytes(make_image(3000, "3.0.0"))
+    assert fake.pending and len(begins(fake)) == 1
+
+    rc, out, err = run("--port", fake.port, "--no-gpio", "--json", "flash", other, *extra)
+    doc = json.loads(out)
+    assert rc == 1 and doc["result"] == "error"
+    for text in (doc["error"], err):
+        assert "unconfirmed" in text and "rolls back" in text and "30 s" in text and "esp32ctl reset" in text
+    assert len(begins(fake)) == 1  # no second ota_begin was sent
+    assert fake.pending and "confirm" not in fake.events and fake.flashed == IMAGE
+
+
+def test_a_foreign_pending_image_can_be_replaced_after_the_rollback(fake_device, run, image, tmp_path):
+    fake = fake_device(Mode(confirm_deadline_s=0.15))
+    run("--port", fake.port, "--no-gpio", "flash", image, "--no-confirm")
+    time.sleep(0.3)  # the rollback
+    assert not fake.pending and fake.fw == "1.0.0"
+    rc, out, _ = run("--port", fake.port, "--no-gpio", "--json", "flash", image)
+    assert rc == 0 and json.loads(out)["result"] == "flashed"
+
+
 def test_flash_human_output(fake_device, run, image):
     fake = fake_device()
     rc, out, _ = run("--port", fake.port, "--no-gpio", "flash", image)

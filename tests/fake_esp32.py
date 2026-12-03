@@ -60,6 +60,9 @@ class Mode:
     # --- general
     silent: bool = False  # never answers
     silent_info_count: int = 0  # ignores the first N info commands (still booting)
+    reset_on_open_s: float | None = None  # USB board (CH340 DTR/RTS): every host open of the port resets the ESP32: all input is
+    #                                      ignored for this long (boot, ~0.2 s on the real board), then `hello` (reset "ext");
+    #                                      an unconfirmed image is rolled back by that reset
     info_sha_empty: bool = False  # an image flashed over USB: sha256 "" until the first OTA
     noise: bool = False  # junk lines, a non-object JSON line and an over-long line before every reply
     gap_s: float = 0.2  # inter-byte gap that resets the frame parser (contract: 200 ms)
@@ -112,6 +115,8 @@ class FakeEsp32:
         self.ota: _Ota | None = None
         self._once: set[tuple[str, int]] = set()
         self._info_seen = 0
+        self._slave_closed = True  # no process has the pty slave open (yet): a hangup shows up as EIO on the master
+        self._ignore_until = 0.0
         self._scheduled: list[tuple[float, Callable[[], None]]] = []
         self._parser = _Parser(self)
         self._master, slave = os.openpty()
@@ -156,12 +161,20 @@ class FakeEsp32:
                     ready, _, _ = select.select([self._master], [], [], 0.003)
                     data = os.read(self._master, 8192) if ready else b""
                 except OSError:  # EIO while no process has the slave open
+                    self._slave_closed = True
                     time.sleep(0.002)
                     continue
-                if not data:
-                    if ready:
-                        time.sleep(0.002)  # hangup: slave not open (yet / any more)
+                if ready and not data:
+                    self._slave_closed = True
+                    time.sleep(0.002)  # hangup: slave not open (yet / any more)
                     continue
+                if self._slave_closed:  # first look after a hangup that finds the slave open: the host just opened the port
+                    self._slave_closed = False
+                    self._host_opened()
+                if not data:
+                    continue
+                if time.monotonic() < self._ignore_until:
+                    continue  # the ESP32 is booting after the reset the open caused: it hears nothing
                 if self.host_baud() != self.dev_baud:
                     self.mismatch += 1  # received at the wrong speed: garbage
                     continue
@@ -171,6 +184,25 @@ class FakeEsp32:
                 self._parser.feed(data, time.monotonic())
         except BaseException as exc:  # reported by stop()
             self.errors.append(exc)
+
+    def _host_opened(self) -> None:
+        if self.mode.reset_on_open_s is None:
+            return
+        self._ignore_until = time.monotonic() + self.mode.reset_on_open_s
+        self._parser.state, self._parser.buf = "hunt", bytearray()  # whatever was half received is gone
+        self.ota = None
+        self._schedule(self.mode.reset_on_open_s, self._boot_after_reset)
+
+    def _boot_after_reset(self) -> None:
+        if self.pending:  # the bootloader rolls back any reset of an unconfirmed image
+            self.events.append("rollback")
+            if self._previous is not None:
+                self.fw, self.sha, self.partition = self._previous
+            self.pending = False
+            self.deadline = None
+            self._previous = None
+        self.events.append("reset-on-open")
+        self._boot("ext")
 
     def _tick(self) -> None:
         now = time.monotonic()
@@ -252,6 +284,9 @@ class FakeEsp32:
         m = self.mode
         if self.ota is not None or m.busy:
             self._send({"evt": "ota_error", "reason": "busy"})
+            return
+        if self.pending:  # Track C firmware: the running image is not confirmed yet
+            self._send({"evt": "ota_error", "reason": "begin"})
             return
         size, sha, baud, chunk = cmd.get("size"), cmd.get("sha256"), cmd.get("baud"), cmd.get("chunk")
         if not (isinstance(size, int) and size >= 1 and isinstance(sha, str) and isinstance(baud, int) and isinstance(chunk, int)):
