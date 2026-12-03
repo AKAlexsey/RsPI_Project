@@ -191,8 +191,8 @@ i2c_baudrate: 400000                # may try 1000000 for faster VL53L5CX firmwa
 i2c_expected_addresses: ["0x70"]
 
 fc_device_symlink: /dev/fc
-fc_usb_vendor_id: "1209"            # ArduPilot default — VERIFY with lsusb on target
-fc_usb_product_id: "5740"           # VERIFY
+fc_usb_vendor_id: "1209"            # ArduPilot
+fc_usb_product_id: "5741"           # ArduPilot application on the GEPRC Taker H743 (lsusb, 2026-12-03); the bootloader (-BL) differs
 fc_baud: 115200                     # nominal for USB CDC
 
 ground_mode_gpio: 26
@@ -311,8 +311,11 @@ Every role:
   `boot_config`) `dtoverlay=dwc2,dr_mode=host`, one reboot. Reason (2026-12-03, drone1): with the Pi OS default `dwc_otg`
   (FIQ) driver, opening the ArduPilot FC's `/dev/ttyACM0` froze the Pi 4 of 4 times with no kernel message, also with
   the FC on battery power. `dwc_otg` stays selectable for comparison.
-- Verify: the active host driver matches the knob (`/sys/bus/platform/drivers/<driver>` bound to the USB controller).
-- udev rule `/etc/udev/rules.d/90-swarm-fc.rules`: match `fc_usb_vendor_id`/`fc_usb_product_id`, `SYMLINK+="fc"`, `GROUP="dialout"`, `MODE="0660"`. Reload rules + trigger.
+- Verify: the active host driver matches the knob (`/sys/bus/platform/drivers/<driver>/3f980000.usb` exists), the
+  config.txt block matches the knob, the udev rule has the configured ids, ModemManager not active, `/dev/fc` present.
+  Verified on drone1 2026-12-03 (task A5): `dwc2` bound after one reboot, and `dwc_otg` ↔ `dwc2` reversible.
+- When `features.fc_usb` is off, `site.yml` removes the `fc_usb` boot block (same pattern as `uart_esp32`/`i2c`).
+- udev rule `/etc/udev/rules.d/90-swarm-fc.rules`: match `fc_usb_vendor_id`/`fc_usb_product_id` and interface `ENV{ID_USB_INTERFACE_NUM}=="00"`, `SYMLINK+="fc"`, `GROUP="dialout"`, `MODE="0660"`. Reload rules + trigger.
 - Disable ModemManager if installed (it probes ttyACM devices).
 - Verify: `/dev/fc` exists when the FC is plugged in (warn-only if absent, var `fc_require: false`).
 

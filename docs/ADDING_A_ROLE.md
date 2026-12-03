@@ -75,7 +75,10 @@ Never edit `/boot/firmware/config.txt` or `cmdline.txt` directly.
 ## 5. `tasks/verify.yml`
 
 - Keep it read-only: `changed_when: false`, and `check_mode: false` on probes.
-- It must **never fail**. Record each check by appending to `verify_results`:
+- It must **never fail**: guard every filter against empty or missing probe output (e.g. `regex_search` returns `None`).
+- It must not depend on **another role's** defaults: `playbooks/verify.yml` loads only the `verify` role and each
+  role's own defaults (example: `fc_usb_config_txt` repeats `boot_config_config_txt`).
+- Record each check by appending to `verify_results`:
 
 ```yaml
 - name: Record <check>
