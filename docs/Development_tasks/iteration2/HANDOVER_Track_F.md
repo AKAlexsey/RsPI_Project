@@ -1,5 +1,14 @@
 # Handover: Track F (ESP32 ESP-NOW mesh firmware, milestone N6)
 
+**Resume update, 2026-12-04:** the user authorized implementation and confirmed N1 is complete. The on-disk state
+is ahead of the historical snapshot below: F1b items 2–6 were committed as `b31a2b6`, `866b3fa`, `b251ef5`,
+`724bbd1`; item 7 has an uncommitted draft in `sw_mesh.h`/`sw_mesh.c`. A developer is completing F1b and an
+independent reviewer is checking the inherited commits. The main repository's contract is now explicitly approved
+and includes answers to Q1–Q4 (§8.2a/§8.3); the user-linked `swarm-wt-A` contract is an older v1 copy.
+One spare ESP32 is connected to the laptop at `/dev/ttyUSB0` (CH340, by-id `usb-1a86_USB_Serial-if00-port0`).
+The drone is reserved by another agent: no Track F drone access. Single-board UART/OTA checks can proceed after
+implementation review; two-board radio acceptance and `FW READY` still require a second spare board.
+
 Written by the architect on **2026-12-04 at 15:55 CET**, when the user asked to suspend. A new LLM session, as
 architect or developer, can pick up Track F from this file alone. All the context is linked here.
 

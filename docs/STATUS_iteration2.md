@@ -32,7 +32,7 @@ Integrate all systems and build the basic functions:
 | N3 | `swarm-fc` real service + safety layer + control mode (`swarm-control`) | D | N1, N2, E0 | Not started |
 | N4 | `swarm-tof` real service (frames, sectors, health) | E | N1, E0 | Not started |
 | N5 | Collision avoidance (`OBSTACLE_DISTANCE`) | D | N2, N3, N4 | Not started |
-| N6 | ESP32 ESP-NOW mesh firmware, UWB-ready | F | N1 | **SUSPENDED 2026-12-04 15:55** (user). F1 and F3a code approved; F1b item 1 committed (`148a650`), item 2 WIP. Resume from [HANDOVER_Track_F.md](Development_tasks/iteration2/HANDOVER_Track_F.md). F2 not started; hardware waits for 2 boards |
+| N6 | ESP32 ESP-NOW mesh firmware, UWB-ready | F | N1 | **Resumed 2026-12-04** (user). F1 and F3a code approved; F1b items 1–6 committed through `724bbd1`, remaining send-result work in progress and inherited changes under review. F2 follows F1b approval. One spare laptop ESP32 connected; two-board acceptance remains pending. [Handover](Development_tasks/iteration2/HANDOVER_Track_F.md) |
 | N7 | `swarm-comm` real service (UART v2) | E | N1, N6 `FW READY` | Not started |
 | N8 | API library `swarm.api` (`fc`, `tof`, `esp32`) | E | N1 (+ N3, N4, N7) | Not started |
 | N9 | Servo/gripper through the API | D | N2, N3, N8 | Not started |
