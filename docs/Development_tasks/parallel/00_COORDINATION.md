@@ -8,19 +8,19 @@ Keep it simple: **own branch, own folder, one drone lock, one board file.**
 | Track | What | Where it works | Branch | Needs drone1? |
 |---|---|---|---|---|
 | A | Ansible on drone1: **M6 services** now, **M5 FC** when the FC is connected | `/home/akalexsey/AI_Projects/swarm-wt-A` (git worktree) | `track/A` | yes (lock) |
-| B | **M4 Pi side** and **M8 `verify`** (both done) | `/home/akalexsey/AI_Projects/swarm-wt-B` (git worktree) | `track/B` | yes (lock) |
+| B | **M4 Pi side**, **M8 `verify`** (done), **M7 `wifi_guard`** | `/home/akalexsey/AI_Projects/swarm-wt-B` (git worktree) | `track/B` | yes (lock) |
 | C | **ESP32 firmware** (JSON lines + UART OTA with rollback) | `/home/akalexsey/AI_Projects/swarm-esp32-fw` (separate git repo) | its own `main` | no (ESP32 on laptop USB) |
 | main tree | user's own work + architect (docs, reviews, merges) | `/home/akalexsey/AI_Projects/Swarm_Intelligence` | `automate-setup` | as needed (lock) |
 
 Start each track in its own terminal: `cd <folder> && claude --agent developer`, then paste the track prompt.
 Track C has no `.claude/agents` folder, so start it with plain `claude`.
 
-### 1.1 Status (2026-12-03 evening; the board has the live state)
+### 1.1 Status (2026-12-04 morning; the board has the live state)
 
 | Track | Status | Next |
 |---|---|---|
-| A | M6, A4 (avahi), A5 (`fc_usb`, `dwc2`) merged; `track/A` = `automate-setup` | **A2: M5 part 2 `mavlink_router`** (`A2_M5_fc_mavlink.md`), started by the architect after the user's "go A2" |
-| B | M4 and M8 done and merged | Idle. `bootloader` method waits for the DevKitC V4 boards |
+| A | M6, A4 (avahi), A5 (`fc_usb`, `dwc2`) merged | **A2: M5 part 2 `mavlink_router`** (`A2_M5_fc_mavlink.md`), running since 2026-12-04 09:12 |
+| B | M4 and M8 done and merged | **B3: M7 `wifi_guard` stage 1** (`B3_M7_wifi_guard.md`), laptop only, no drone runs. Stage 2 (drone) after A2 merges |
 | C | `FW READY a92b660` | Nothing until a firmware change is needed |
 
 ## 2. Coordination folder (outside all repos)
@@ -66,7 +66,7 @@ flock -w 3600 $LOCK sh -c 'make deploy HOST=drone1 && ssh drone1.local "swarm-ru
 | Track | Owns (creates/edits freely) |
 |---|---|
 | A | `roles/services/`, `roles/fc_usb/`, `roles/mavlink_router/`, `playbooks/services.yml`, `app/swarm/{runtime,comm,tof,fc,logic}.py`, `app/scripts/fc_heartbeat.py`, `app/scripts/gripper_test.py`, their tests |
-| B | `roles/esp32/`, `playbooks/esp32_flash.yml`, `app/swarm/esp32/` (new package), `app/scripts/esp32_*.py`, `tests/test_esp32*.py`, `tests/fake_esp32.py`; M8: `roles/verify/`, `playbooks/verify.yml`, `tests/test_verify*.py` |
+| B | `roles/esp32/`, `playbooks/esp32_flash.yml`, `app/swarm/esp32/` (new package), `app/scripts/esp32_*.py`, `tests/test_esp32*.py`, `tests/fake_esp32.py`; M8: `roles/verify/`, `playbooks/verify.yml`, `tests/test_verify*.py`; M7: `roles/wifi_guard/`, `app/swarm/wifi_guard/`, `tests/test_wifi_guard*.py`, plus one `# track B: M7` block in `playbooks/services.yml` (A-owned file, allowed by the architect) |
 | C | everything in its own repo |
 | architect | `docs/**`, `README.md`, `CLAUDE.md`, the spec |
 
