@@ -9,3 +9,12 @@
         name: app_deploy
       when: features.app_deploy | default(false)
       tags: [app_deploy]
+
+    # track B: M7 only registers the wifi_guard handlers (no tasks run): they listen to the "Restart swarm target" topic that
+    # app_deploy notifies and restart swarm-wifi-guard.service only if it is active (the guard runs /opt/swarm/app code).
+    - name: Register the wifi_guard restart handler
+      ansible.builtin.import_role:
+        name: wifi_guard
+        tasks_from: handlers_only
+        handlers_from: main
+      tags: [app_deploy]

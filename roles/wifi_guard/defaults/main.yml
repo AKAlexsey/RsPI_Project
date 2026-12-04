@@ -15,6 +15,17 @@ wifi_guard_rfkill_binary: /usr/sbin/rfkill
 # sysfs (type "wlan"), which needs no privilege.
 wifi_guard_rfkill_type: wifi
 
+# ---- lockout protection (independent of wifi_guard_mode, also applied in "off") ----
+# systemd-rfkill saves the wlan soft-block state on every change and restores it at the next boot. If power is cut while the
+# guard has Wi-Fi blocked (armed in enforce, or less than the disarm delay after landing) ExecStopPost never runs, the saved
+# "blocked" is restored at boot and, with the guard in "off" or not yet started, nothing unblocks it: SSH is lost. Masking both
+# units removes the restore; the kernel default for the wlan radio is unblocked. No reboot is needed (the masks act at the next
+# boot, and until then nothing reads the saved state). false leaves the units as the OS ships them (verify then reports WARN).
+wifi_guard_disable_rfkill_restore: true
+wifi_guard_rfkill_restore_units:
+  - systemd-rfkill.socket
+  - systemd-rfkill.service
+
 # ---- installed files ----
 wifi_guard_unit_name: swarm-wifi-guard.service
 wifi_guard_unit_dir: /etc/systemd/system

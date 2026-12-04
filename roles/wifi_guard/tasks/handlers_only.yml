@@ -1,0 +1,5 @@
+---
+# Entry point for playbooks that must only register this role's handlers (playbooks/deploy.yml: `import_role` with
+# `tasks_from: handlers_only` and `handlers_from: main`), without installing or changing anything.
+- name: Register the Wi-Fi guard handlers only
+  ansible.builtin.meta: noop

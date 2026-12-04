@@ -231,8 +231,20 @@ def unit_props(active="active", enabled="enabled", load="loaded", restarts=0):
 WLAN_OK = {"stdout_lines": ["wlan unblocked unblocked", "bluetooth unblocked unblocked"]}
 
 
-def case(mode="enforce", file_mode="enforce", fs=None, props=None, rfkill=WLAN_OK, status=None, require=False):
+def restore_units(*states):
+    """The registered result of the loop over wifi_guard_rfkill_restore_units; each state is one `systemctl show` UnitFileState."""
+    units = ["systemd-rfkill.socket", "systemd-rfkill.service"]
+    return {"results": [{"item": unit, "stdout_lines": [] if state is None else ["LoadState=loaded", f"UnitFileState={state}"]}
+                        for unit, state in zip(units, states, strict=True)]}
+
+
+MASKED = restore_units("masked", "masked")
+
+
+def case(mode="enforce", file_mode="enforce", fs=None, props=None, rfkill=WLAN_OK, status=None, require=False, restore=MASKED,
+         restore_wanted=True):
     return {
+        "wifi_guard_disable_rfkill_restore": restore_wanted, "wifi_guard_verify_restore": restore,
         "wifi_guard_mode": mode, "fc_require": require,
         "wifi_guard_verify_files": fs or files(), "wifi_guard_verify_mode_file": probe(file_mode),
         "wifi_guard_verify_unit": props or unit_props(), "wifi_guard_verify_rfkill": rfkill,
@@ -259,6 +271,7 @@ def run_verify(tmp_path, cases):
 
 
 def test_verify_decisions(tmp_path):
+    # Every row below lists the first five statuses; the last (sixth) row of verify.yml is the rfkill restore check, PASS here.
     no_wlan = {"stdout_lines": ["bluetooth blocked unblocked"]}
     hb_none = status_json(armed=None, heartbeat_age_s=None)
     cases = [
@@ -303,4 +316,134 @@ def test_verify_decisions(tmp_path):
         ("systemctl output empty", case(props={"stdout_lines": []}), ["PASS", "PASS", "FAIL", "PASS", "PASS"]),
         ("systemctl output odd", case(props={"stdout_lines": ["", "garbage", "=", "ActiveState"]}), ["PASS", "PASS", "FAIL", "PASS", "PASS"]),
     ]
+    run_verify(tmp_path, [(name, variables, expected + ["PASS"]) for name, variables, expected in cases])
+
+
+def test_verify_rfkill_restore_check(tmp_path):
+    ok = ["PASS"] * 5
+    cases = [
+        ("both units masked", case(), ok + ["PASS"]),
+        ("socket static, service masked", case(restore=restore_units("static", "masked")), ok + ["FAIL"]),
+        ("socket masked, service static", case(restore=restore_units("masked", "static")), ok + ["FAIL"]),
+        ("both static, as shipped by the OS", case(restore=restore_units("static", "static")), ok + ["FAIL"]),
+        ("enabled", case(restore=restore_units("enabled", "enabled")), ok + ["FAIL"]),
+        ("masked at runtime only (lost at reboot)", case(restore=restore_units("masked-runtime", "masked-runtime")), ok + ["FAIL"]),
+        ("systemctl printed nothing for one unit", case(restore=restore_units("masked", None)), ok + ["FAIL"]),
+        ("systemctl printed nothing at all", case(restore=restore_units(None, None)), ok + ["FAIL"]),
+        ("systemctl printed garbage", case(restore={"results": [{"item": "x", "stdout_lines": ["", "UnitFileState", "="]}]}), ok + ["FAIL"]),
+        ("no results at all", case(restore={"results": []}), ok + ["FAIL"]),
+        ("still FAIL in mode off", case("off", "off", props=unit_props("inactive", "disabled"), status={"rc": 1, "stdout": ""},
+                                        restore=restore_units("static", "static")), ok + ["FAIL"]),
+        ("PASS in mode off when masked", case("off", "off", props=unit_props("inactive", "disabled"), status={"rc": 1, "stdout": ""}),
+         ok + ["PASS"]),
+        ("knob off and units static: WARN", case(restore=restore_units("static", "static"), restore_wanted=False), ok + ["WARN"]),
+    ]
     run_verify(tmp_path, cases)
+
+
+def test_verify_rfkill_restore_names_the_risk(tmp_path):
+    tasks = yaml.safe_load((ROLE / "tasks/verify.yml").read_text())
+    row = copy.deepcopy(next(t for t in tasks if t["name"] == "Record the rfkill restore check"))
+    out = ansible(tmp_path, [{"name": "detail", "hosts": "localhost", "gather_facts": False, "tasks": [
+        {"ansible.builtin.include_vars": str(ROLE / "defaults/main.yml")},
+        {"ansible.builtin.set_fact": {"verify_results": [], "wifi_guard_disable_rfkill_restore": True,
+                                      "wifi_guard_verify_restore_states": ["systemd-rfkill.socket=static", "systemd-rfkill.service=masked"]}},
+        row,
+        {"ansible.builtin.debug": {"msg": "{{ verify_results[0].status }}|{{ verify_results[0].detail }}"}},
+    ]}], name="restore-detail.yml")
+    text = " ".join(out.split())
+    assert "FAIL|systemd-rfkill.socket=static, systemd-rfkill.service=masked - NOT masked" in text
+    assert "lock out SSH" in text and "make setup" in text
+
+
+# ---- lockout protection: the mask task ----
+def test_role_masks_the_rfkill_restore_units_behind_the_knob():
+    tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+    mask = next(t for t in tasks if t["name"].startswith("Mask systemd-rfkill"))
+    assert mask["ansible.builtin.systemd_service"] == {"name": "{{ item }}", "masked": True}
+    assert mask["loop"] == "{{ wifi_guard_rfkill_restore_units }}"
+    assert mask["when"] == "wifi_guard_disable_rfkill_restore | bool"  # the knob, and nothing about wifi_guard_mode
+    assert "wifi_guard_mode" not in json.dumps(mask)
+    assert "state" not in mask["ansible.builtin.systemd_service"]  # never starts, stops or restarts anything
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    assert defaults["wifi_guard_disable_rfkill_restore"] is True
+    assert defaults["wifi_guard_rfkill_restore_units"] == ["systemd-rfkill.socket", "systemd-rfkill.service"]
+
+
+def test_mask_task_comes_before_the_mode_dependent_tasks():
+    names = [t["name"] for t in yaml.safe_load((ROLE / "tasks/main.yml").read_text())]
+    assert names.index("Mask systemd-rfkill so a saved Wi-Fi block is never restored at boot") < names.index("Install the rfkill tool")
+
+
+def test_install_tasks_never_call_rfkill_block_or_unblock():
+    # Comments are not parsed: only task bodies count. The unit's ExecStartPre/ExecStopPost do the unblocking, not Ansible.
+    tasks = json.dumps(yaml.safe_load((ROLE / "tasks/main.yml").read_text()))
+    assert "rfkill block" not in tasks and "unblock" not in tasks.replace("unblocked", "")
+
+
+# ---- make deploy restarts a running guard ----
+def test_deploy_registers_only_the_wifi_guard_handlers():
+    play = yaml.safe_load((ROOT / "playbooks/deploy.yml").read_text())[0]
+    assert play["gather_facts"] is False
+    block = next(t for t in play["tasks"] if t["name"] == "Register the wifi_guard restart handler")
+    assert block["ansible.builtin.import_role"] == {"name": "wifi_guard", "tasks_from": "handlers_only", "handlers_from": "main"}
+    assert "become" not in block
+    tasks = yaml.safe_load((ROLE / "tasks/handlers_only.yml").read_text())
+    assert [next(iter(t.keys() - {"name"})) for t in tasks] == ["ansible.builtin.meta"]  # nothing is installed or changed
+    assert tasks[0]["ansible.builtin.meta"] == "noop"
+
+
+def test_guard_handlers_restart_only_an_active_guard_after_an_app_deploy():
+    handlers = yaml.safe_load((ROLE / "handlers/main.yml").read_text())
+    assert all(h["listen"] == "Restart swarm target" for h in handlers)  # the topic app_deploy notifies
+    probe, restart = handlers
+    assert probe["ansible.builtin.command"]["argv"][:2] == ["systemctl", "is-active"] and probe["changed_when"] is False
+    assert restart["ansible.builtin.systemd_service"]["state"] == "restarted"  # restarted, never started
+    assert "wifi_guard_active_probe.rc | default(1) == 0" in restart["when"]  # inactive (mode off) or unknown: nothing happens
+    app_handlers = yaml.safe_load((ROOT / "roles/app_deploy/handlers/main.yml").read_text())
+    assert {h["listen"] for h in app_handlers} == {"Restart swarm target"}
+    notifiers = [t for t in yaml.safe_load((ROOT / "roles/app_deploy/tasks/main.yml").read_text()) if "notify" in t]
+    assert [t["notify"] for t in notifiers] == ["Restart swarm target"]
+
+
+def run_deploy_play(tmp_path, changed, active_rc, restart_on_deploy=True):
+    """The deploy.yml handler wiring with fake tasks: `changed` stands for the rsync, active_rc for `systemctl is-active`."""
+    role = tmp_path / "roles/wifi_guard"
+    (role / "handlers").mkdir(parents=True)
+    (role / "tasks").mkdir()
+    handlers = yaml.safe_load((ROLE / "handlers/main.yml").read_text())
+    probe, restart = handlers
+    probe["ansible.builtin.command"] = {"argv": ["sh", "-c", f"exit {active_rc}"]}
+    restart.pop("ansible.builtin.systemd_service")
+    restart["ansible.builtin.debug"] = {"msg": "GUARD RESTARTED"}
+    restart.pop("become")
+    probe.pop("become")
+    (role / "handlers/main.yml").write_text(yaml.safe_dump([probe, restart], sort_keys=False))
+    (role / "tasks/handlers_only.yml").write_text((ROLE / "tasks/handlers_only.yml").read_text())
+    play = {"name": "deploy", "hosts": "localhost", "gather_facts": False, "vars": {"restart_on_deploy": restart_on_deploy}, "tasks": [
+        {"name": "rsync stand-in", "ansible.builtin.command": "true", "changed_when": changed, "notify": "Restart swarm target"},
+        {"name": "Register the wifi_guard restart handler", "ansible.builtin.import_role": {
+            "name": "wifi_guard", "tasks_from": "handlers_only", "handlers_from": "main"}},
+    ]}
+    path = tmp_path / "deploy-test.yml"
+    path.write_text(yaml.safe_dump([play], sort_keys=False))
+    env = dict(os.environ, ANSIBLE_LOCAL_TEMP=str(tmp_path / "ansible-local"), ANSIBLE_NOCOLOR="1", ANSIBLE_ROLES_PATH=str(tmp_path / "roles"))
+    result = subprocess.run([str(Path(sys.executable).with_name("ansible-playbook")), "-i", "localhost,", "-c", "local", str(path)],
+                            cwd=tmp_path, env=env, text=True, capture_output=True, timeout=120, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout
+
+
+@pytest.mark.parametrize("changed,active_rc,restarted", [
+    (True, 0, True),       # app changed, guard running: restart
+    (True, 3, False),      # app changed, guard inactive (mode off): never started
+    (False, 0, False),     # nothing changed (second make deploy): no handler, changed=0
+    (False, 3, False),
+])
+def test_deploy_handler_wiring(tmp_path, changed, active_rc, restarted):
+    out = run_deploy_play(tmp_path, changed, active_rc)
+    assert ("GUARD RESTARTED" in out) is restarted, out
+
+
+def test_deploy_handler_respects_restart_on_deploy_false(tmp_path):
+    assert "GUARD RESTARTED" not in run_deploy_play(tmp_path, True, 0, restart_on_deploy=False)

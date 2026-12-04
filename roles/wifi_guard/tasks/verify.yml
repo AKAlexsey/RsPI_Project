@@ -35,6 +35,15 @@
   check_mode: false
   when: (wifi_guard_verify_files.results | last).stat.exists
 
+- name: Read the unit file state of the rfkill restore units
+  ansible.builtin.command:
+    argv: [systemctl, show, "{{ item }}", -p, LoadState, -p, UnitFileState]
+  loop: "{{ wifi_guard_rfkill_restore_units }}"
+  register: wifi_guard_verify_restore
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
 - name: Ask the guard for its status
   ansible.builtin.command:
     argv: "{{ [wifi_guard_wrapper_path] + wifi_guard_verify_status_args }}"
@@ -55,6 +64,14 @@
       {%- for line in (wifi_guard_verify_rfkill.stdout_lines | default([])) -%}
         {%- set fields = line.split() -%}
         {%- if fields | length >= 3 and fields[0] == 'wlan' -%}{%- set _ = out.append(fields) -%}{%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+    # One entry per restore unit: its UnitFileState ("masked" is the only good value), "unknown" when systemctl said nothing.
+    wifi_guard_verify_restore_states: >-
+      {%- set out = [] -%}
+      {%- for r in (wifi_guard_verify_restore.results | default([])) -%}
+        {%- set found = (r.stdout_lines | default([])) | select('match', '^UnitFileState=') | map('regex_replace', '^UnitFileState=', '') | list -%}
+        {%- set _ = out.append(r.item ~ '=' ~ ((found | first | default('unknown', true)) if found | length > 0 else 'unknown')) -%}
       {%- endfor -%}
       {{ out }}
     wifi_guard_verify_info: >-
@@ -147,3 +164,23 @@
           ('armed=' ~ info.armed | default('?') ~ ' heartbeat_age=' ~ hb_age ~ ' s jumper=' ~ info.jumper | default('?') if hb_ok else
            'no FC heartbeat on the guard endpoint (FC not connected or mavlink-router not running; fc_require=' ~
            (fc_require | default(false) | string) ~ ')')) }}
+
+- name: Record the rfkill restore check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'wifi_guard',
+        'check': 'systemd-rfkill restore of a saved Wi-Fi block is disabled (units masked)',
+        'status': status,
+        'detail': detail
+      }] }}
+  vars:
+    states: "{{ wifi_guard_verify_restore_states }}"
+    all_masked: "{{ states | length > 0 and (states | reject('match', '^.*=masked$') | list | length == 0) }}"
+    wanted: "{{ wifi_guard_disable_rfkill_restore | bool }}"
+    status: "{{ ('PASS' if all_masked else 'FAIL') if wanted else 'WARN' }}"
+    detail: >-
+      {{ (states | join(', ')) ~
+         ('' if all_masked or not wanted else
+          ' - NOT masked: a Wi-Fi block saved by systemd-rfkill (guard enforcing, power cut) is restored at boot and can lock out SSH; run make setup') ~
+         (' (restore left enabled: wifi_guard_disable_rfkill_restore=false)' if not wanted else '') }}
