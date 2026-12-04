@@ -148,7 +148,7 @@ class FakeFC:
             if self.on_set:
                 self.on_set(self, pname)
             self.values[pname] = self.set_stored.get(pname, self._stored(pname, value))
-            if pname == "SYSID_THISMAV":
+            if pname in ("SYSID_THISMAV", "MAV_SYSID"):
                 self.sysid = int(self.values[pname])
             if not self._drop(self.set_drops, pname):
                 self._value_msg(pname, NO_INDEX, self.set_echo.get(pname, self.values[pname]))

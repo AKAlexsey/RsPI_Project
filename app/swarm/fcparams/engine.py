@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from swarm.fcparams import values
-from swarm.fcparams.client import SYSID_PARAM, Param
+from swarm.fcparams.client import SYSID_PARAMS, Param
 from swarm.fcparams.errors import Refused, UsageError
 
 
@@ -90,8 +90,8 @@ def differences(entries: Iterable[Entry]) -> list[Entry]:
 
 
 def write_order(entries: Iterable[Entry]) -> list[Entry]:
-    """By name, SYSID_THISMAV last: once it changes, the FC answers to the new id only."""
-    return sorted(entries, key=lambda entry: (entry.name == SYSID_PARAM, entry.name))
+    """By name, the vehicle id parameter (MAV_SYSID / SYSID_THISMAV) last: once it changes, the FC answers to the new id only."""
+    return sorted(entries, key=lambda entry: (entry.name in SYSID_PARAMS, entry.name))
 
 
 def reboot_required(names: Iterable[str], patterns: Iterable[str]) -> list[str]:

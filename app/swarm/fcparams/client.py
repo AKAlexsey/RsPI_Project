@@ -22,7 +22,8 @@ MAV_RESULT_ACCEPTED = 0
 MAV_MODE_FLAG_SAFETY_ARMED = 128
 AUTOPILOT_COMPONENT = 1       # MAV_COMP_ID_AUTOPILOT1: the heartbeat and every answer must come from it
 REBOOT_AUTOPILOT = 1          # PREFLIGHT_REBOOT_SHUTDOWN param1: reboot the autopilot (2 would be shutdown, 3 bootloader)
-SYSID_PARAM = "SYSID_THISMAV"
+# The vehicle id parameter: MAV_SYSID since ArduPilot 4.7 (drone1: 4.7.3), SYSID_THISMAV before. After it changes, the FC answers to the new id only.
+SYSID_PARAMS = ("MAV_SYSID", "SYSID_THISMAV")
 RECV_TYPES = ["HEARTBEAT", "PARAM_VALUE", "COMMAND_ACK"]
 HEARTBEAT_PERIOD_S = 1.0
 RECV_SLICE_S = 0.25
@@ -208,7 +209,7 @@ class FcClient:
         return {name: self.params[name] for name in self.by_index.values()}
 
     def _read_targets(self) -> list[int]:
-        # after SYSID_THISMAV changed, the FC answers only to the new id: try it first, then the old one
+        # after the vehicle id parameter changed, the FC answers only to the new id: try it first, then the old one
         return [self.fc_sysid] + sorted(self.accept_sysids - {self.fc_sysid})
 
     def read_param(self, name: str) -> Param | None:
@@ -226,7 +227,7 @@ class FcClient:
     def set_param(self, name: str, wanted: values.Number, ptype: int) -> Param:
         """One PARAM_SET (disarmed, fresh heartbeat), then the PARAM_VALUE echo and an explicit PARAM_REQUEST_READ must both match."""
         echo: Param | None = None
-        if name == SYSID_PARAM:
+        if name in SYSID_PARAMS:
             self.accept_sysids.add(int(wanted))  # the answer may already come from the new sysid
         for _ in range(self.st.retries):
             self.require_writable()
@@ -242,7 +243,7 @@ class FcClient:
                 f"{name}: wrote {values.format_value(ptype, float(wanted))}, the FC answered {values.format_value(ptype, echo.value)}",
                 parameter=name,
             )
-        if name == SYSID_PARAM:
+        if name in SYSID_PARAMS:
             self.fc_sysid = int(round(echo.value))  # from now on the FC answers to the new id (the old one stays accepted)
         param = self.read_param(name)
         if param is None:

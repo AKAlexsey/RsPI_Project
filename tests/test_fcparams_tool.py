@@ -26,7 +26,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fake_fc import REAL32, FakeClock, FakeFC, build_link, float32, standard_params
+from fake_fc import INT16, REAL32, FakeClock, FakeFC, build_link, float32, standard_params
 
 from swarm.fcparams import cli, client, link
 
@@ -783,7 +783,8 @@ def test_the_default_reboot_patterns_are_the_documented_list():
     from swarm.fcparams import settings
 
     assert settings.DEFAULT_REBOOT_PATTERNS == (
-        "SERIAL*_PROTOCOL", "SERIAL*_BAUD", "FLOW_TYPE", "RNGFND*_TYPE", "PRX*_TYPE", "GRIP_ENABLE", "EK3_SRC*", "SYSID_THISMAV")
+        "SERIAL*_PROTOCOL", "SERIAL*_BAUD", "FLOW_TYPE", "RNGFND*_TYPE", "PRX*_TYPE", "GRIP_ENABLE", "EK3_SRC*", "MAV_SYSID",
+        "SYSID_THISMAV")
 
 
 def test_link_factory_uses_the_b4_api_with_component_194(monkeypatch):
@@ -803,3 +804,27 @@ def test_link_factory_uses_the_b4_api_with_component_194(monkeypatch):
     assert calls == {"mode": "udpout", "host": "127.0.0.1", "port": 14554, "component": 194}
     opened.send_heartbeat()
     assert calls["beat"] == "CONN" and opened.is_autopilot_heartbeat(object())
+
+
+def test_arducopter_4_7_names_the_vehicle_id_mav_sysid(make_fc, run_json, wanted):
+    """drone1 runs 4.7.3: the id is MAV_SYSID (SYSID_THISMAV is gone). Same rules: written last, read back from the new id, reboot flagged."""
+    params = standard_params()
+    del params["SYSID_THISMAV"]
+    params["MAV_SYSID"] = (1, INT16)
+    fc = make_fc(params)
+    rc, doc, _ = run_json("apply", wanted({"MAV_SYSID": 3, "FENCE_ALT_MAX": 1.5, "AVOID_MARGIN": 1}))
+    assert rc == 0, doc
+    assert fc.set_names() == ["AVOID_MARGIN", "FENCE_ALT_MAX", "MAV_SYSID"] and fc.sysid == 3
+    assert doc["reboot_required"] == ["MAV_SYSID"]
+    reads = [args for name, args in fc.sent if name == "param_request_read_send" and args[2] == b"MAV_SYSID"]
+    assert reads and reads[-1][0] == 3
+    assert run_json("diff", wanted({"MAV_SYSID": 3}), "--sysid", "3")[0] == 0
+
+
+def test_the_old_sysid_name_is_refused_on_a_4_7_fc(make_fc, run_json, wanted):
+    params = standard_params()
+    del params["SYSID_THISMAV"]
+    params["MAV_SYSID"] = (1, INT16)
+    fc = make_fc(params)
+    rc, doc, _ = run_json("apply", wanted({"SYSID_THISMAV": 1}))
+    assert rc == 4 and doc["reason"] == "unknown_parameter" and doc["unknown"] == ["SYSID_THISMAV"] and fc.set_names() == []

@@ -151,6 +151,12 @@ def test_plan_refuses_unknown_names_and_bad_values_as_a_whole():
         engine.plan({"A": "x"}, fc_params())
 
 
+def test_write_order_puts_mav_sysid_last():
+    params = {"A": Param("A", 1.0, INT8, 0), "MAV_SYSID": Param("MAV_SYSID", 1.0, INT16, 1), "B": Param("B", 1.0, INT8, 2)}
+    entries = engine.plan({"A": 5, "MAV_SYSID": 4, "B": 9}, params)
+    assert [e.name for e in engine.write_order(entries)] == ["A", "B", "MAV_SYSID"]
+
+
 def test_write_order_puts_sysid_last():
     entries = engine.plan({"A": 5, "SYSID_THISMAV": 4, "B": 9}, fc_params())
     assert [e.name for e in engine.write_order(entries)] == ["A", "B", "SYSID_THISMAV"]

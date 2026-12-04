@@ -15,7 +15,8 @@ from swarm import config
 
 DEFAULT_ENV_FILE = "/etc/swarm/fc_params.env"
 DEFAULT_REBOOT_PATTERNS = (
-    "SERIAL*_PROTOCOL", "SERIAL*_BAUD", "FLOW_TYPE", "RNGFND*_TYPE", "PRX*_TYPE", "GRIP_ENABLE", "EK3_SRC*", "SYSID_THISMAV",
+    "SERIAL*_PROTOCOL", "SERIAL*_BAUD", "FLOW_TYPE", "RNGFND*_TYPE", "PRX*_TYPE", "GRIP_ENABLE", "EK3_SRC*", "MAV_SYSID",
+    "SYSID_THISMAV",
 )
 MAVLINK_SYSID_MIN, MAVLINK_SYSID_MAX = 1, 254  # 0 is broadcast, 255 is reserved for ground stations
 
