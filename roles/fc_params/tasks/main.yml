@@ -1,6 +1,36 @@
 ---
 # Iteration 2, N2: ArduPilot parameters from the inventory. Flow: validate and merge -> install the tool settings -> compare with the FC
 # (read-only, also in --check) -> apply only when something differs (never in --check, never with --reboot) -> fetch the backups.
+- name: Check the vehicle id and the params endpoint
+  ansible.builtin.assert:
+    that:
+      - fc_sysid is defined
+      - fc_sysid | string is match('^[0-9]+$')
+      - fc_sysid | int >= 1
+      - fc_sysid | int <= 254
+      - mavlink_router_endpoints | selectattr('name', 'equalto', fc_params_endpoint_name) | list | length == 1
+    fail_msg: >-
+      fc_sysid must be set (1..254, no default: a missing id never becomes 1; got {{ fc_sysid | default('undefined') | to_json }})
+      and mavlink_router_endpoints needs exactly one endpoint named {{ fc_params_endpoint_name }}.
+    quiet: true
+
+# Two FCs with the same SYSID_THISMAV break the swarm. Over the hosts of this play (a --limit run only sees its own hosts).
+- name: Check that fc_sysid is unique across the drones of this play
+  ansible.builtin.assert:
+    that: fc_params_play_sysids | length == fc_params_play_sysids | map(attribute='sysid') | unique | length
+    fail_msg: >-
+      fc_sysid must be unique per drone (two FCs with one SYSID_THISMAV break the swarm); this play has
+      {{ fc_params_play_sysids | map(attribute='host') | zip(fc_params_play_sysids | map(attribute='sysid')) | map('join', '=') | join(', ') }}.
+    quiet: true
+  run_once: true
+  vars:
+    fc_params_play_sysids: >-
+      {%- set out = [] -%}
+      {%- for h in ansible_play_hosts -%}
+      {%- set _ = out.append({'host': h, 'sysid': hostvars[h]['fc_sysid'] | int}) -%}
+      {%- endfor -%}
+      {{ out }}
+
 - name: Check the parameter sets
   ansible.builtin.assert:
     that:

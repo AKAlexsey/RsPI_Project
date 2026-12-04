@@ -1,6 +1,6 @@
 ---
 # Iteration 2, N2. Shared variables (not repeated here): swarm_user, swarm_etc, swarm_state, swarm_venv, swarm_app_dir,
-# fc_sysid (the vehicle's MAVLink sysid, task B4; falls back to 1 = ArduPilot's default SYSID_THISMAV until it is merged),
+# fc_sysid (the vehicle's MAVLink sysid, task B4; required, there is no fallback: a missing fc_sysid fails the run),
 # mavlink_router_endpoints (the `params` endpoint, UDP 14554, is added in inventory/group_vars/drones/main.yml).
 
 # ---- the wanted values (the data lives in inventory/group_vars/drones/fc_params.yml) ----
@@ -10,7 +10,7 @@
 fc_params_sets: {}
 fc_params_enabled_sets: []
 fc_params_host: {}
-fc_params_sysid: "{{ fc_sysid | default(1) }}"
+fc_params_sysid: "{{ fc_sysid }}"
 
 # ---- installed files ----
 fc_params_wrapper_path: /usr/local/bin/fc-params
@@ -25,7 +25,9 @@ fc_params_drone_env_path: "{{ swarm_etc }}/drone.env"
 
 # ---- the tool's settings (rendered into fc_params_env_path; a command-line flag wins) ----
 fc_params_udp_host: 127.0.0.1
-fc_params_port: 14554                  # mavlink-router endpoint `params`: one client only, so it is not shared with `tools`
+# mavlink-router endpoint `params` (one client only, so it is not shared with `tools`); its port comes from the inventory.
+fc_params_endpoint_name: params
+fc_params_port: "{{ mavlink_router_endpoints | selectattr('name', 'equalto', fc_params_endpoint_name) | map(attribute='port') | first }}"
 fc_params_connect_timeout_s: 5         # wait for the first autopilot heartbeat; none = FC unreachable
 fc_params_heartbeat_max_age_s: 3       # a write needs a heartbeat at most this old (checked again before every PARAM_SET)
 fc_params_dump_timeout_s: 90           # a complete parameter dump

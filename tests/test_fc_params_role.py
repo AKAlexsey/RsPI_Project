@@ -69,22 +69,25 @@ def _recap(result):
     return dict(zip(("ok", "changed", "unreachable", "failed"), map(int, match.groups())))
 
 
+ENDPOINTS = [{"name": "swarm", "port": 14551}, {"name": "guard", "port": 14552}, {"name": "tools", "port": 14553},
+             {"name": "params", "port": 14554}]
 SHARED = {"swarm_user": "akalexsey", "swarm_etc": "/etc/swarm", "swarm_state": "/var/lib/swarm", "swarm_venv": "/opt/swarm/venv",
-          "swarm_app_dir": "/opt/swarm/app"}
+          "swarm_app_dir": "/opt/swarm/app", "mavlink_router_endpoints": ENDPOINTS}
 
 # ------------------------------------------------------------------------------------------------------------------------
 # the wanted file
 # ------------------------------------------------------------------------------------------------------------------------
 
-WANTED_TASKS = ["Check the parameter sets", "Merge the wanted parameter values", "Render the wanted parameter file"]
+WANTED_TASKS = ["Check the vehicle id and the params endpoint", "Check that fc_sysid is unique across the drones of this play",
+                "Check the parameter sets", "Merge the wanted parameter values", "Render the wanted parameter file"]
 
 
 def _wanted_tasks(out):
     tasks = [_task(n) for n in WANTED_TASKS]
     for key in ("owner", "group"):           # the tests do not run as root
-        tasks[2]["ansible.builtin.copy"].pop(key)
-    tasks[2]["register"] = "render"
-    return tasks + [{"name": "Render it a second time", "ansible.builtin.copy": copy.deepcopy(tasks[2]["ansible.builtin.copy"]),
+        tasks[-1]["ansible.builtin.copy"].pop(key)
+    tasks[-1]["register"] = "render"
+    return tasks + [{"name": "Render it a second time", "ansible.builtin.copy": copy.deepcopy(tasks[-1]["ansible.builtin.copy"]),
                      "register": "render_again"}] + [{
         "name": "Record the outcome", "ansible.builtin.copy": {
             "dest": str(out) + ".result",
@@ -94,7 +97,7 @@ def _wanted_tasks(out):
 
 def _wanted(tmp_path, variables, **kw):
     out = tmp_path / "fc_params.json"
-    result = _ansible(tmp_path, _wanted_tasks(out), {**SHARED, "fc_params_wanted_path": str(out), **variables}, **kw)
+    result = _ansible(tmp_path, _wanted_tasks(out), {**SHARED, "fc_sysid": 1, "fc_params_wanted_path": str(out), **variables}, **kw)
     if result.returncode != 0:
         return result, None, None
     return result, json.loads(out.read_text()), json.loads(Path(str(out) + ".result").read_text())
@@ -123,10 +126,73 @@ def test_the_order_of_the_enabled_list_decides(tmp_path):
     assert _wanted(tmp_path, {"fc_params_sets": sets, "fc_params_enabled_sets": ["two", "one"]})[1]["B"] == 1
 
 
-def test_sysid_this_mav_comes_from_fc_sysid_and_defaults_to_one(tmp_path):
+def test_sysid_this_mav_comes_from_fc_sysid(tmp_path):
     assert _wanted(tmp_path, {"fc_sysid": 7})[1] == {"SYSID_THISMAV": 7}
     assert _wanted(tmp_path, {"fc_sysid": "7"})[1] == {"SYSID_THISMAV": 7}   # an int in the file even from a string
-    assert _wanted(tmp_path, {})[1] == {"SYSID_THISMAV": 1}                  # B4 not merged: ArduPilot's default id
+
+
+def test_a_missing_fc_sysid_fails_and_never_becomes_one(tmp_path):
+    """No `default(1)`: a drone without an id must not silently get ArduPilot's default and clash with another drone."""
+    out = tmp_path / "fc_params.json"
+    variables = {**SHARED, "fc_params_wanted_path": str(out)}              # no fc_sysid at all
+    result = _ansible(tmp_path, _wanted_tasks(out), variables, expect_ok=False)
+    assert result.returncode != 0 and "fc_sysid must be set" in result.stdout
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("sysid", [0, 255, "", "x", -1], ids=["zero", "gcs", "empty", "text", "negative"])
+def test_an_unusable_fc_sysid_fails(tmp_path, sysid):
+    result, text, _ = _wanted(tmp_path, {"fc_sysid": sysid}, expect_ok=False)
+    assert result.returncode != 0 and text is None
+
+
+def test_the_params_endpoint_must_exist_exactly_once(tmp_path):
+    without = [e for e in ENDPOINTS if e["name"] != "params"]
+    twice = ENDPOINTS + [{"name": "params", "port": 14559}]
+    for endpoints in (without, twice):
+        result, text, _ = _wanted(tmp_path, {"mavlink_router_endpoints": endpoints}, expect_ok=False)
+        assert result.returncode != 0 and "endpoint named params" in result.stdout and text is None
+
+
+def _multi_host(tmp_path, sysids):
+    """The two assertions on several hosts in one play (local connection, one fc_sysid per host)."""
+    hosts = {name: {"ansible_connection": "local", **({} if sysid is None else {"fc_sysid": sysid})} for name, sysid in sysids.items()}
+    (tmp_path / "inventory.yml").write_text(yaml.safe_dump({"all": {"hosts": hosts}}))
+    play = [{"name": "case", "hosts": "all", "gather_facts": False,
+             "vars": {"mavlink_router_endpoints": ENDPOINTS},
+             "tasks": [{"ansible.builtin.include_vars": str(ROLE / "defaults/main.yml")},
+                       _task(WANTED_TASKS[0]), _task(WANTED_TASKS[1])]}]
+    (tmp_path / "multi.yml").write_text(yaml.safe_dump(play, sort_keys=False))
+    env = dict(os.environ, ANSIBLE_LOCAL_TEMP=str(tmp_path / "ansible-local"), ANSIBLE_NOCOLOR="1", ANSIBLE_STDOUT_CALLBACK="default")
+    return subprocess.run([str(PLAYBOOK), "-i", str(tmp_path / "inventory.yml"), str(tmp_path / "multi.yml")], cwd=ROOT, env=env,
+                          text=True, capture_output=True, timeout=180)
+
+
+def test_distinct_fc_sysids_across_the_play_hosts_pass(tmp_path):
+    result = _multi_host(tmp_path, {"drone1": 1, "drone2": 2, "drone3": "3"})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "failed=0" in result.stdout
+
+
+def test_a_duplicate_fc_sysid_across_the_play_hosts_fails_and_names_the_drones(tmp_path):
+    result = _multi_host(tmp_path, {"drone1": 1, "drone2": 2, "drone3": 2})
+    assert result.returncode != 0
+    assert "must be unique" in result.stdout and "drone2=2" in result.stdout and "drone3=2" in result.stdout
+    assert result.stdout.count("must be unique") >= 1
+
+
+def test_a_duplicate_is_found_even_when_the_string_and_the_int_differ(tmp_path):
+    assert _multi_host(tmp_path, {"drone1": 2, "drone2": "2"}).returncode != 0
+
+
+def test_the_uniqueness_check_runs_once_for_the_whole_play(tmp_path):
+    result = _multi_host(tmp_path, {"drone1": 1, "drone2": 2, "drone3": 3})
+    assert result.stdout.count("Check that fc_sysid is unique across the drones of this play") == 1
+
+
+def test_one_drone_without_fc_sysid_fails_that_drone(tmp_path):
+    result = _multi_host(tmp_path, {"drone1": 1, "drone2": None})
+    assert result.returncode != 0 and "fc_sysid must be set" in result.stdout
 
 
 @pytest.mark.parametrize("variables", [
@@ -195,7 +261,7 @@ def _render(tmp_path, template, variables=None):
 
 
 def test_env_file_carries_every_knob_and_matches_what_the_tool_reads(tmp_path):
-    text = _render(tmp_path, "fc_params.env.j2").read_text()
+    text = _render(tmp_path, "fc_params.env.j2", {"mavlink_router_endpoints": ENDPOINTS}).read_text()
     env = dict(line.split("=", 1) for line in text.splitlines() if line and not line.startswith("#"))
     defaults = _load(ROLE / "defaults/main.yml")
     fields = {name for _, name, _ in settings.FIELDS if name != "FC_SYSID"} | {settings.REBOOT_PATTERNS_ENV}
@@ -213,7 +279,10 @@ def test_the_role_defaults_equal_the_tool_defaults():
     defaults = _load(ROLE / "defaults/main.yml")
     assert tuple(defaults["fc_params_reboot_patterns"]) == settings.DEFAULT_REBOOT_PATTERNS
     built_in = {name: default for _, name, default in settings.FIELDS}
-    assert defaults["fc_params_port"] == built_in["FC_PARAMS_PORT"] == 14554
+    inventory = _load(GROUP_VARS / "main.yml")["mavlink_router_endpoints"]
+    assert [e["port"] for e in inventory if e["name"] == defaults["fc_params_endpoint_name"]] == [built_in["FC_PARAMS_PORT"]] == [14554]
+    assert not isinstance(defaults["fc_params_port"], int)            # no second copy of the number: derived from the endpoints
+    assert "mavlink_router_endpoints" in defaults["fc_params_port"]
     assert defaults["fc_params_retries"] == built_in["FC_PARAMS_RETRIES"]
     assert defaults["fc_params_backup_keep"] == built_in["FC_PARAMS_BACKUP_KEEP"]
     assert defaults["fc_params_require_fc"] is False
@@ -599,3 +668,9 @@ def test_the_role_is_wired_into_site_verify_and_gitignore():
 def test_the_wrapper_is_executable_after_rendering(tmp_path):
     wrapper = _render(tmp_path, "fc-params.j2")
     assert wrapper.stat().st_mode & stat.S_IXUSR
+
+
+def test_the_port_follows_the_params_endpoint_of_the_inventory(tmp_path):
+    moved = [{**e, "port": 15000} if e["name"] == "params" else e for e in ENDPOINTS]
+    text = _render(tmp_path, "fc_params.env.j2", {"mavlink_router_endpoints": moved}).read_text()
+    assert "FC_PARAMS_PORT=15000" in text
