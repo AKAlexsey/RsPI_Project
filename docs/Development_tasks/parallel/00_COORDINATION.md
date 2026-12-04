@@ -63,6 +63,9 @@ flock -w 3600 $LOCK sh -c 'make deploy HOST=drone1 && ssh drone1.local "swarm-ru
 
 ## 4. File ownership (to avoid merge conflicts)
 
+**Iteration 2:** the ownership table in [02_Iteration2_plan.md](../02_Iteration2_plan.md) §5 replaces the one below for
+new work. The rest of this file (lock, board, merge flow) still applies.
+
 | Track | Owns (creates/edits freely) |
 |---|---|
 | A | `roles/services/`, `roles/fc_usb/`, `roles/mavlink_router/`, `playbooks/services.yml`, `app/swarm/{runtime,comm,tof,fc,logic}.py`, `app/scripts/fc_heartbeat.py`, `app/scripts/gripper_test.py`, their tests |

@@ -68,35 +68,8 @@ diagnostics on the Pi: [architecture/DIAGNOSTICS.md](architecture/DIAGNOSTICS.md
 **Out of scope for iteration 1** (spec §13): UWB, swarm behaviour logic, obstacle avoidance (`OBSTACLE_DISTANCE`),
 ESP-NOW mesh firmware, ArduPilot parameter management, golden SD image.
 
-**Iteration 2: agreed so far (2026-12-04, the plan document follows after A2 and M7):**
-
-| Item | Parallel? | Agreed shape |
-|---|---|---|
-| **ArduPilot parameter management** | yes | **Agreed by the user 2026-12-04.** An on-demand tool on the Pi (`dump`, `diff`, `apply`, `get`/`set`) plus an Ansible role. The wanted values live in `group_vars`/`host_vars`. Writes only while disarmed, always after a backup. First values: a unique `SYSID_THISMAV` per drone, the `PRX1_TYPE`/`AVOID_*` avoidance set, the gripper set. Not part of `swarm-fc`. MAVLink component id 194 (spec §1.3.9) |
-| ESP-NOW mesh firmware (Track C, C/C++) | yes | Designed with UWB in mind: an empty ranging module, mesh message types and a time base reserved for it, UART protocol v2 |
-| Swarm behaviour logic | yes | **Goal (user, 2026-12-04):** (1) a basic API to interact with all systems: objects over the services, read and write; (2) a first program that controls speed, direction and altitude with velocity targets. Contract-first: agree the bus topics/payloads, build each part against fakes with green unit tests, then integrate (SITL on the laptop, then drone1). Hardware: optical flow + lidar and GPS (user installs) |
-| `swarm-fc` runtime link | – | Telemetry in (attitude, GPS, battery, ESC RPM if the ESCs report it), `OBSTACLE_DISTANCE` and commands out |
-| UWB | last | Needs the user's soldering. Planned on the ESP32. Module model: the user decides (pending) |
-| Golden SD image | – | **Postponed to the very last stage** (user, 2026-12-04): Ansible works well for development |
-
-Decided for the velocity program (part 2), user 2026-12-04:
-- **Control authority:** by default the pilot arms and switches to `GUIDED` on the transmitter, and can take control
-  back at any time (hand over / take over). It must be **configurable** per drone, because follower drones will switch
-  to `GUIDED` automatically to follow a leader. Default from the inventory at setup; changeable on an installed Pi
-  through a setting (env/config file), and fleet-wide from the laptop with one command.
-- **API:** a client library over the services, split into namespaces: `fc`, `esp32`, `tof`.
-- **Flow/lidar:** Matek 3901-L0X, wired to the FC (ArduPilot fuses it). The Pi only reads its results over MAVLink.
-- **Limits, all configurable:** indoor defaults **0.5 m/s** and **1.5 m** (user 2026-12-04). The outdoor values for later:
-  10 km/h (2.8 m/s) and 5 m.
-- **Test site: indoors** (the user's flat), first flights with little movement. What gets tested: data exchange over the
-  mesh, collision avoidance (keep distance to obstacles), communication with the FC, the servo (gripper via the FC).
-  Indoors = optical flow + lidar only (about 2 m ceiling), accepted for now.
-- **Simulation** (swarm logic with software-simulated devices): **later stage**, not iteration 2 (user 2026-12-04).
-  Unit tests still use fakes.
-- **Servo (gripper via the FC): in iteration 2** (user 2026-12-04).
-- **Out of scope for iteration 2:** follower logic, automatic takeover, a swarm-wide stop/land over the mesh. Follower
-  takeover is manual: ELRS model match (a different receiver ID per drone) plus the goggles channel. The FC failsafes
-  stay failsafes only, not a control path.
+**Iteration 2** (plan approved 2026-12-04): see [STATUS_iteration2.md](STATUS_iteration2.md) and
+[02_Iteration2_plan.md](Development_tasks/02_Iteration2_plan.md).
 
 ## How to resume tomorrow
 

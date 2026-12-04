@@ -1,0 +1,85 @@
+# swarm-pi iteration 2: status
+
+Last updated: **2026-12-04** (plan approved). Branch `automate-setup`. Iteration 1 handover: [STATUS.md](STATUS.md).
+
+- Binding plan: [02_Iteration2_plan.md](Development_tasks/02_Iteration2_plan.md). It holds the goal, the decisions
+  D1–D9 and every milestone's acceptance.
+- Track context for the agents: [iteration2/](Development_tasks/iteration2/).
+- Live coordination: `/home/akalexsey/AI_Projects/swarm-coord/BOARD.md`.
+
+## Goal in one line
+Integrate all systems and build the basic functions:
+- an API over the services (`drone.fc`, `drone.esp32`, `drone.tof`);
+- a first program that controls speed, direction and altitude with velocity, flown indoors;
+- tested along the way: parameter management, collision avoidance, the mesh and the gripper.
+
+## Prerequisites (iteration 1 finish)
+
+| Item | Owner | Status |
+|---|---|---|
+| M7 stage 2 on drone1 + spec §1.3.9 identity (task B4) | B | **Running** |
+| M7 stage 3: `enforce` test (user at the drone, propellers off) | B + user | After B4 |
+| A6: mavlink-router restart backoff + start on FC plug-in | A | Queued (after B4's drone runs) |
+| Docs update after M7 (spec §8, README, architecture, configuration, port and id registry) | architect | After M7 |
+
+## Milestones
+
+| # | Milestone | Track | Depends on | Status |
+|---|---|---|---|---|
+| N1 | Data contracts: bus v1, ESP32 UART v2, port/id registry | architect | – | **Next** (the architect writes, the user approves) |
+| B0 | Bus command channel (request/reply helper) | B | N1 | Not started |
+| N2 | ArduPilot parameter management (`fc-params` + role) | A | N1, Matek install | Not started |
+| N3 | `swarm-fc` real service + safety layer + control mode (`swarm-control`) | A | N1, N2, B0 | Not started |
+| N4 | `swarm-tof` real service (frames, sectors, health) | B | N1, B0 | Not started |
+| N5 | Collision avoidance (`OBSTACLE_DISTANCE`) | A | N2, N3, N4 | Not started |
+| N6 | ESP32 ESP-NOW mesh firmware, UWB-ready | C | N1 | Not started |
+| N7 | `swarm-comm` real service (UART v2) | B | N1, N6 `FW READY` | Not started |
+| N8 | API library `swarm.api` (`fc`, `tof`, `esp32`) | B | N1 (+ N3, N4, N7) | Not started |
+| N9 | Servo/gripper through the API | A | N2, N3, N8 | Not started |
+| N10 | First velocity program (indoor: 0.5 m/s, 1.5 m) | A | N3, N5, N8 | Not started |
+| N11 | Integration, verify, docs | all | all | Not started |
+
+## Tracks
+
+| Track | Context file (paste into a new agent) | Worktree / branch | Queue |
+|---|---|---|---|
+| A: FC | [Track_A_FC.md](Development_tasks/iteration2/Track_A_FC.md) | `swarm-wt-A` / `track/A` | A6 → N2 → N3 → N5 → N9 → N10 |
+| B: ToF, comm, API | [Track_B_ToF_Comm_API.md](Development_tasks/iteration2/Track_B_ToF_Comm_API.md) | `swarm-wt-B` / `track/B` | M7 → B0 → N4 → N8 → N7 |
+| C: ESP32 firmware | [Track_C_ESP32_mesh.md](Development_tasks/iteration2/Track_C_ESP32_mesh.md) | `swarm-esp32-fw` / `main` | N6 |
+| architect | (this session) | main tree / `automate-setup` | N1 → reviews, merges → N11 docs |
+
+drone1 is shared through the lock. Track C needs no drone until `FW READY`.
+
+## Decisions (summary; full text in the plan §2)
+- **D1:** control mode `pilot` (default; you arm and switch to `GUIDED`, and switching out takes control back) or
+  `follower` (the program may switch to `GUIDED`). Inventory default; changeable on the Pi; fleet-wide with one
+  command. No automatic arming.
+- **D2:** API = client library over the services, namespaces `fc`, `esp32`, `tof`.
+- **D3:** parameter management = an on-demand tool plus an Ansible role, MAVLink component 194.
+- **D4:** Matek 3901-L0X on the FC; the Pi reads only the results.
+- **D5:** limits configurable; indoor defaults 0.5 m/s and 1.5 m, enforced on the Pi and by FC parameters.
+- **D6:** test site indoors (the flat).
+- **D7:** the servo is in iteration 2.
+- **D8:** out of scope: UWB, device simulation, follower logic, automatic takeover, mesh stop/land, the outdoor
+  profile, the golden image (last stage). Follower takeover is manual (ELRS model match plus the goggles channel).
+- **D9:** UWB goes on the ESP32 later; the module model is pending.
+
+## Hardware checklist (user)
+
+| Item | For | Status |
+|---|---|---|
+| Matek 3901-L0X on an FC UART (tell Track A which SERIALx) | N2, N5, N10 | Open |
+| Second ESP32 on the laptop's USB (mesh peer) | N6, N7 | Open |
+| Final drone power wiring | indoor flights (N5, N10) | On hold (iteration 1 STATUS) |
+| Propeller guards (recommended indoors) | indoor flights | Open |
+| GPS on the FC | not needed indoors | Optional |
+| ToF sensor 6 (mux channel 5) | optional | Missing |
+
+## Open questions
+- UWB module model (D9). Not blocking until the UWB stage.
+
+## How to start a track agent
+1. Check the milestone is unblocked in the table above. The architect also posts it on the board.
+2. `cd <worktree> && claude --agent developer` (Track C: plain `claude` in `swarm-esp32-fw`).
+3. Paste everything below the `---` line of the track's context file, then name the milestone to do, for example "Do B0".
+4. When the agent posts `READY`, tell the architect. It reviews, merges and updates this page.
