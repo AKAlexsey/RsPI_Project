@@ -19,8 +19,8 @@ Track C has no `.claude/agents` folder, so start it with plain `claude`.
 
 | Track | Status | Next |
 |---|---|---|
-| A | M6, A4 (avahi), A5 (`fc_usb`, `dwc2`) merged | **A2: M5 part 2 `mavlink_router`** (`A2_M5_fc_mavlink.md`), running since 2026-12-04 09:12 |
-| B | M4 and M8 done and merged | **B3: M7 `wifi_guard` stage 1** (`B3_M7_wifi_guard.md`), laptop only, no drone runs. Stage 2 (drone) after A2 merges |
+| A | M6, A4, A5, **A2 (`mavlink_router`, M5 complete)** merged | Queued: A6 router restart backoff (should-fix from the A2 review), after B4's drone runs |
+| B | M4, M8 merged; M7 stage 1 approved (code) | **B4: M7 stage 2 on drone1 + spec 1.3.9 identity** (`B4_M7_stage2_drone.md`). Stage 3 (`enforce`) with the user |
 | C | `FW READY a92b660` | Nothing until a firmware change is needed |
 
 ## 2. Coordination folder (outside all repos)
