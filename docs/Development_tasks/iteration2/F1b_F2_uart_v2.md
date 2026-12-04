@@ -128,7 +128,10 @@ Each task is one developer pass. Run F1b first, commit it, then F2.
 9. **Fuzz:** the session fuzz grows to the v2 commands, plus random air frames into the rx path. Every transmitted
    line must be a valid JSON object of 512 bytes or less.
 10. **README:** protocol v2 support, the TX queue policy, the OTA pause, and the measured queue sizes.
-11. **Remove or keep the F3a test-only `dbg_*` commands:** decide and say why. F3b may use UART v2 itself.
+11. **Effective TX power:** the driver quantises TX power. F3a measured that the configured 8 dBm reads back as 7 dBm
+    (28 quarter-dBm). The `mesh_config` reply and `status` report the **read-back** value, as an integer in dBm, in
+    the contract's units.
+12. **Remove or keep the F3a test-only `dbg_*` commands:** decide and say why. F3b may use UART v2 itself.
 
 When you're done, post on the board `STATUS: swarm-esp32-fw main <sha> F2 UART v2 done (laptop), hardware pending
 (F3b)` with three lines of evidence.
