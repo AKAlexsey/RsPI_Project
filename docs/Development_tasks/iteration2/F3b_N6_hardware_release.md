@@ -17,6 +17,22 @@ Apply the project developer role, firmware adaptation and verification rules in
 - Run only reviewed sources. Save image version, SHA-256, test commands, exit codes and timestamped output in
   `swarm-coord/handover/F3b_20261204/`. Keep successful and failed evidence.
 
+## 0. Test boards (identified by the architect, 2026-12-04 at 20:02, read-only `esptool flash_id`)
+
+| Board | Port now | Stable path (use this) | Chip | MAC | Flash |
+|---|---|---|---|---|---|
+| **A** | `/dev/ttyUSB0` | `/dev/serial/by-path/pci-0000:00:14.0-usb-0:5:1.0-port0` | ESP32-D0WD-V3 rev 3.1 | `8C:94:DF:8F:36:08` | 4 MB |
+| **B** | `/dev/ttyUSB1` | `/dev/serial/by-path/pci-0000:00:14.0-usb-0:2:1.0-port0` | ESP32-D0WD-V3 rev 3.1 | `8C:94:DF:8F:48:24` | 4 MB |
+
+- Both have a CH340 (`1a86:7523`) with **no USB serial number**, so `/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0`
+  points to only one of them: the last one plugged in, B since 20:00. **Don't use the by-id path.** Use the by-path
+  names, which follow the laptop's USB socket.
+- `ttyUSB0`/`ttyUSB1` can swap after a replug. Before any flash, run `flash_id` and check the MAC.
+- Neither is the drone's ESP32. That one is `8C:94:DF:60:CD:A4`, wired to drone1 and never touched by Track F.
+- The user confirmed both boards are on laptop USB only, with no Pi harness.
+- Both boards are now available, so §1 (single board) and the two-board mesh acceptance can both run after the F2
+  review.
+
 ## 1. Single spare: UART and OTA acceptance
 
 This work is useful with one board; it does not complete the two-board requirement.

@@ -25,6 +25,8 @@ hardware and release gates are in [F3b_N6_hardware_release.md](F3b_N6_hardware_r
   - (b) `rx` has no unicast/broadcast indicator;
   - (c) `state_hz` 10 with 180 B `data` exceeds 115200 for 4 peers, so `uart_drops` is expected.
 - The UWB IRQ pin is aligned to GPIO34 (registry) in the firmware README by F2.
+- **Two spare boards attached (20:00):** A = `ttyUSB0` (MAC `8C:94:DF:8F:36:08`), B = `ttyUSB1` (MAC
+  `8C:94:DF:8F:48:24`). Use the by-path names in [F3b §0](F3b_N6_hardware_release.md), not by-id (shared CH340 id).
 
 Written by the architect on **2026-12-04 at 15:55 CET**, when the user asked to suspend. A new LLM session, as
 architect or developer, can pick up Track F from this file alone. All the context is linked here.
