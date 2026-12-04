@@ -72,12 +72,16 @@ ESP-NOW mesh firmware, ArduPilot parameter management, golden SD image.
 
 | Item | Parallel? | Agreed shape |
 |---|---|---|
-| **ArduPilot parameter management** | yes | An on-demand tool on the Pi (`dump`, `diff`, `apply`, `get`/`set`) plus an Ansible role. The wanted values live in `group_vars`/`host_vars`. Writes only while disarmed, always after a backup. First values: a unique `SYSID_THISMAV` per drone, the `PRX1_TYPE`/`AVOID_*` avoidance set, the gripper set. Not part of `swarm-fc`. MAVLink component id 194 (spec §1.3.9) |
+| **ArduPilot parameter management** | yes | **Agreed by the user 2026-12-04.** An on-demand tool on the Pi (`dump`, `diff`, `apply`, `get`/`set`) plus an Ansible role. The wanted values live in `group_vars`/`host_vars`. Writes only while disarmed, always after a backup. First values: a unique `SYSID_THISMAV` per drone, the `PRX1_TYPE`/`AVOID_*` avoidance set, the gripper set. Not part of `swarm-fc`. MAVLink component id 194 (spec §1.3.9) |
 | ESP-NOW mesh firmware (Track C, C/C++) | yes | Designed with UWB in mind: an empty ranging module, mesh message types and a time base reserved for it, UART protocol v2 |
-| Swarm behaviour logic | yes | Contract-first: agree the bus topics/payloads, build each part against fakes with green unit tests, then integrate (SITL on the laptop, then drone1) |
+| Swarm behaviour logic | yes | **Goal (user, 2026-12-04):** (1) a basic API to interact with all systems: objects over the services, read and write; (2) a first program that controls speed, direction and altitude with velocity targets. Contract-first: agree the bus topics/payloads, build each part against fakes with green unit tests, then integrate (SITL on the laptop, then drone1). Hardware: optical flow + lidar and GPS (user installs) |
 | `swarm-fc` runtime link | – | Telemetry in (attitude, GPS, battery, ESC RPM if the ESCs report it), `OBSTACLE_DISTANCE` and commands out |
-| UWB | last | Needs the user's soldering. Planned on the ESP32 |
-| Golden SD image | – | Proposed to skip (Ansible works; cache the mavlink-router build instead). Waiting for the user |
+| UWB | last | Needs the user's soldering. Planned on the ESP32. Module model: the user decides (pending) |
+| Golden SD image | – | **Postponed to the very last stage** (user, 2026-12-04): Ansible works well for development |
+
+Still open for the velocity program (part 2): who arms and switches to `GUIDED` (proposed: the pilot, on the
+transmitter), the API shape (proposed: a client library over the services), the flow/lidar module (range), and the first
+program's limits (speed, altitude, test site).
 
 ## How to resume tomorrow
 
