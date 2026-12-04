@@ -317,6 +317,9 @@ cd $FW && make test && make package
 
 ## Run the swarm services (M6)
 
+Architecture (roles, services, data paths): [docs/architecture/README.md](docs/architecture/README.md).
+Finding and diagnosing the services on the Pi (`ps`, systemd, logs): [docs/architecture/DIAGNOSTICS.md](docs/architecture/DIAGNOSTICS.md).
+
 After the [initial Pi setup](docs/INSTALL.md#3-set-up-the-pi-with-ansible), systemd starts `swarm-comm`,
 `swarm-tof` and `swarm-fc` at boot. `swarm-logic` is disabled until application logic is implemented.
 The current applications are heartbeat/IPC stubs: they log every 10 seconds and do not open hardware devices.

@@ -3,7 +3,8 @@
 Last updated: **2026-12-03 evening** (end of day). Branch `automate-setup`, nothing pushed.
 
 The binding spec is [01_Ansible_automation.md](Development_tasks/01_Ansible_automation.md).
-This file records where we stopped and how to resume.
+This file records where we stopped and how to resume. Architecture: [architecture/README.md](architecture/README.md);
+diagnostics on the Pi: [architecture/DIAGNOSTICS.md](architecture/DIAGNOSTICS.md).
 
 ## Where we stopped
 
