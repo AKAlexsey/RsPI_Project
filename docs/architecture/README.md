@@ -56,7 +56,7 @@ There are two layers:
 | ESP32 UART (`uart_esp32`), I2C (`i2c`) | **Done** | M2 |
 | Python venv (`python_env`), app + scripts (`app_deploy`), helpers | **Done** | M3 |
 | ESP32 flashing through the Pi (`esp32`, `esp32ctl`) | **Done** | M4, method `uart_ota` |
-| systemd services (`services`, `swarm.target`) | **Done** | M6. The service modules are **stubs**: they only log and publish a heartbeat |
+| systemd services (`services`, `swarm.target`) | **Done** | M6. The service modules are **stubs**: they log, publish `<name>.service` and answer the common commands (E0) |
 | Verify summary table (`verify`) | **Done** | M8 |
 | FC USB: `dwc2` host driver, `/dev/fc` udev rule (`fc_usb`) | **Done** | M5 part 1 (A5) |
 | **`mavlink_router`**: one owner of `/dev/fc`, UDP fan-out | **Next** | M5 part 2 (A2). **FC integration builds on it** |
@@ -151,7 +151,8 @@ flowchart TB
 | `swarm-linkmon.service` | none most of the time; runs for about 1 s every 60 s | `root` | – | Timer-driven oneshot |
 | `mavlink-router.service` (A2) | `mavlink-routerd` | per A2 | `/dev/fc` | `Restart=always`, survives an FC replug |
 
-Today the three modules are stubs. They log `heartbeat #N` every 10 s and publish it on the bus, but they **don't
+Today the three modules are stubs. They log `heartbeat #N` every 10 s, publish `<name>.service` (health, 1 Hz) and
+answer `ping`/`version`/`snapshot` on the command channel (E0), but they **don't
 open any device**, so `/dev/serial0` and `/dev/i2c-1` show as free. Ownership becomes real when a module gets its
 hardware code.
 
@@ -190,7 +191,9 @@ Rules (spec §1.3.4, §1.3.7):
    `swarm-stop`.
 2. **Modules talk only over the bus** (`swarm.bus`, ZeroMQ PUB/SUB), never through shared state.
    - Each module binds one publisher socket, `ipc:///run/swarm/<name>.sock`.
-   - Topics are `<name>.<event>`. Example: `fc.heartbeat`.
+   - Topics are `<name>.<event>`. Example: `fc.service`.
+   - Each module also binds a command socket, `ipc:///run/swarm/<name>.cmd.sock` (ROUTER; clients use
+     `swarm.bus.CommandClient`). See [the bus contract](../contracts/swarm_bus.md) §6.
    - Messages have 2 frames: the topic and a JSON payload.
    - `/run/swarm` is a shared `RuntimeDirectory` that is kept until reboot.
 3. **mavlink-router UDP endpoints are servers.** A client must send first (pymavlink `udpout:` plus a GCS heartbeat,
@@ -238,7 +241,7 @@ The pieces already in place:
 
 | Piece | File | State |
 |---|---|---|
-| Long-running FC client (service `swarm-fc`) | `app/swarm/fc.py` | Stub: logs and publishes `fc.heartbeat` every 10 s, doesn't talk to the FC |
+| Long-running FC client (service `swarm-fc`) | `app/swarm/fc.py` | Stub: logs every 10 s, publishes `fc.service`, answers `ping`; doesn't talk to the FC (Track D, N3) |
 | MAVLink helpers (`connect`, `wait_heartbeat`, `describe_heartbeat`) | `app/swarm/mavlink_link.py` | Ready, unit-tested |
 | Ad-hoc FC check | `app/scripts/fc_heartbeat.py` | Ready. Needs mavlink-router (A2) |
 | Gripper test (commands the FC; propellers off) | `app/scripts/gripper_test.py` | Ready. Needs the FC gripper parameters |

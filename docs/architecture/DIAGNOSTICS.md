@@ -159,12 +159,17 @@ cd /opt/swarm/app && /opt/swarm/venv/bin/python -m swarm.devices /dev/serial0 /d
 ## 6. Inter-process bus and FC ports
 
 ```bash
-ls -l /run/swarm/                                    # comm.sock, tof.sock, fc.sock: one per running publisher
-# Listen to one bus for 15 s (heartbeats come every 10 s):
+ls -l /run/swarm/                                    # <ns>.sock (PUB) and <ns>.cmd.sock (commands) per service
+# Ask a service over the command channel (contract §6). Exit 0 ok, 1 error reply, 2 timeout:
+swarm-run bus_cmd.py tof ping                        # -> {"uptime_s": 6.868}
+swarm-run bus_cmd.py tof version                     # -> {"contract": 1, "service": "tof", "version": "stub"}
+swarm-run bus_cmd.py fc snapshot                     # latest payload of every topic (no frames)
+# Listen to one bus (the <ns>.service health topic comes at 1 Hz, contract §7):
 cd /opt/swarm/app && /opt/swarm/venv/bin/python -c \
-  "from swarm import bus; print(bus.Subscriber('fc').recv(timeout_ms=15000))"
-# -> ('fc.heartbeat', {'drone_id': 'DRONE_1', 'seq': 42, 'uptime_s': 410})
+  "from swarm import bus; print(bus.Subscriber('fc').recv(timeout_ms=3000))"
+# -> ('fc.service', {'v': 1, 'ts_ms': 3836117, 'state': 'ok', 'detail': 'stub', 'uptime_s': 9.0, 'seq': 10})
 ```
+Until N7 the ESP32 stub still uses the namespace `comm`; `bus_cmd.py esp32 …` times out until then.
 
 After A2:
 ```bash

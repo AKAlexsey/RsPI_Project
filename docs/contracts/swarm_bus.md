@@ -1,6 +1,7 @@
 # Swarm bus: contract v1 (services ↔ programs on one drone)
 
 **Status:** **approved by the user 2026-12-04** (N1). Version 1.
+**Changes without a version bump (§9):** 2026-12-04, §5.1 ToF sensor pose and 3D geometry (user decision, for N4).
 **Binding for:**
 - Track D (`swarm-fc`, programs);
 - Track E (`swarm.bus`, `swarm-tof`, `swarm-comm`, the API `swarm.api`);
@@ -159,6 +160,34 @@ The common commands (§6) apply too. "Lease" means the request must carry `"leas
   filter in the service code.
 - `stale_after` for `tof.obstacles` is 0.5 s. Track D sends "unknown" to the FC for stale or invalid sectors.
 
+### 5.1 Sensor pose and 3D geometry (additive, 2026-12-04, user decision)
+Each sensor has a configurable **pose** relative to one reference point of the drone (the same point for all sensors).
+The values are runtime configuration on the Pi, never constants in code. See the N4 plan and `docs/CONFIGURATION.md`.
+
+| Field | Meaning |
+|---|---|
+| `pos_m` | `[forward, right, up]` (m) of the sensor from the reference point (body frame, §3) |
+| `yaw_deg` | Direction of the sensor axis: 0 = forward, positive clockwise (right), −180..180 (sector yaw, §3) |
+| `pitch_deg` | Elevation of the sensor axis: positive up; +90 = pointing up, −90 = pointing down |
+| `roll_deg` | Rotation of the sensor about its own axis (the orientation of its zone grid) |
+| `fov_deg` | `[horizontal, vertical]` field of view of the sensor (deg) |
+| `max_range_m` | The sensor's maximum range from its documentation |
+
+**Additional fields, all optional, no version bump:**
+- **`tof.frame`:** `pose` (`{"pos_m", "yaw_deg", "pitch_deg", "roll_deg"}`), `fov_deg`, `max_range_m`. The existing
+  `yaw_deg` stays, equal to `pose.yaw_deg`. With these, a client turns every valid zone into a 3D point in the body
+  frame without any other configuration. `swarm.api` and `swarm-tof` share one geometry module for this.
+- **`tof.obstacles`:**
+  - only **horizontal sensors** (`|pitch_deg|` ≤ 45) produce `sectors`;
+  - `min_m` is the smallest **horizontal** distance (√(forward²+right²) from the reference point) of the sensor's valid
+    zone points whose height lies within ±`band_m` of the reference point;
+  - new per-sector field `max_m` (that sensor's `max_range_m`);
+  - new top-level fields `band_m`, `up_min_m` and `down_min_m`. These are the nearest valid distance above or below
+    from sensors with `|pitch_deg|` > 45, or `null` when no such sensor exists or none has valid data.
+- **`tof.health`:** each entry also has `res` and `hz` (the configured values). Disabled sensors are not listed.
+- **`sensor`** is always the index in the configured list, including disabled entries. Indices don't shift when a
+  sensor is enabled.
+
 **Commands:** only the common ones (§6).
 
 ## 6. Command channel (all namespaces)
@@ -283,7 +312,7 @@ Every drone **announces its own state to all peers**, without any program having
 | `drone.fc.status`, `.attitude`, `.position`, `.lidar_altitude`, `.flow`, `.battery`, `.gps`, `.events` | `fc.*` topics (latest value, `.age_s`, `.stale`) |
 | `drone.fc.control()` (a context manager: `acquire` … `release`, auto-renew) | `acquire`/`renew`/`release` |
 | `ctl.set_velocity(forward, right, up, yaw_rate)`, `ctl.set_altitude(alt_m)`, `ctl.hold()`, `ctl.gripper("open")` | the `fc` commands |
-| `drone.tof.obstacles`, `.health`, `.on_frame(cb)` | `tof.*` |
+| `drone.tof.obstacles`, `.health`, `.on_frame(cb)`, `.points` (the latest valid zone points of every sensor in the body frame, §5.1) | `tof.*` |
 | `drone.esp32.peers` (with each peer's latest state v1: `guided`, `alt_m`, …), `.link`, `.on_message(cb)`, `.on_peer_state(cb)`, `.send(to, data)` | `esp32.*` |
 
 Errors raise typed exceptions named after the error codes (e.g. `NotGuided`, `LeaseHeld`).
