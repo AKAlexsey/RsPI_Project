@@ -220,3 +220,23 @@ Give a table and the reason for each choice. If a pin doesn't work on either boa
 
 Stop and report instead of guessing if the scope doesn't fit, an existing test breaks for a reason you can't explain,
 or the build needs a change outside §3.
+
+## 9. Alignment with the N1 draft (added 2026-12-04, after F1 started)
+
+The N1 draft of `esp32_uart_protocol.md` v2 (`f0c7409`, written by another agent) came out after this file. **Where
+the two differ, the draft wins**, because its §10 is binding for Track F. If F1 is already done, these changes become
+the follow-up task **F1b**, laptop only, under the same rules.
+
+| # | This file said | The N1 draft (§ in the contract) | Change |
+|---|---|---|---|
+| 1 | Defaults: `announce_ms` 500, `peer_timeout_ms` 2000, `state_rate_hz` 10 | §8.1: `announce_ms` 1000 (200–5000), `peer_timeout_ms` 3000 (1000–10000), `state_hz` 5 (1–10) | Use the contract's defaults and ranges in `*_config_validate()` |
+| 2 | `tx_power_qdbm` 32 (8–84) | §8.1: `tx_power_dbm` 8 (2–20) | Store dBm; F3 converts to quarter-dBm for `esp_wifi_set_max_tx_power` |
+| 3 | The sender is identified by MAC only; the id goes in `ANNOUNCE` | §10: every frame carries magic/version, type, **sender id** and seq | Put the sender id in every frame header (fixed 16 bytes, or a compact form you justify). Keep the 180-byte `data` limit in mind: the header plus 180 bytes of payload must fit in 250 |
+| 4 | An empty id may announce | §8.3: with `id == ""` the mesh **sends nothing**, and `send`/`set_state` fail with a distinct error that F2 maps to `bad_arg` `id` | Implement this and test it |
+| 5 | Not covered | §8.3: a second MAC announcing an id that's already known → a `dup_id` event to the sink, and its frames are ignored | Add the event and test it |
+| 6 | "Leave" event; table entries not specified | §8.1 `peers` lists `active` and `lost` | Keep lost entries with `state = lost`. When the table is full, a new MAC may reuse the **oldest lost** entry; a live peer is never evicted |
+| 7 | Reserved ranging type numbers: your choice | §10: **0x10–0x1F** reserved for UWB (schedule, request/response, report) | Use 0x10–0x1F |
+| 8 | Payload up to `SW_AIR_PAYLOAD_MAX` | §8.1/§9: `data` ≤ 180 bytes | `SW_AIR_PAYLOAD_MAX` ≥ 180; the engine rejects a larger payload with a `too_big` result |
+| 9 | Not covered | §8.2: `peer_state` reaches the Pi at most `state_hz` per peer, and the newest wins | Expose this in the engine (a per-peer latest-state slot plus a rate gate), or leave it to F2 and say so |
+| 10 | Pin plan IRQ = GPIO35 | §10: IRQ = GPIO34 | Either is fine (both are input-only). Pick one, justify it, and the registry records it |
+| 11 | Stale state: stop broadcasting after `state_max_age_ms` | §8.1: "broadcasts the latest state every 1/`state_hz` s"; no staleness rule | **Keep the stale stop.** The architect proposes it for the contract on the board (a drone whose Pi died shouldn't keep advertising an old position). If the proposal is rejected, it becomes a config switch |
