@@ -1,7 +1,7 @@
 # ESP32 ↔ Pi UART protocol: contract v2
 
-**Status:** v1 (§1–§7) is implemented and verified (firmware `a92b660`). **v2 (§8–§11) is a draft** for the user's
-approval (N1, 2026-12-04). v2 = v1 + mesh; every v1 message stays as it is.
+**Status:** v1 (§1–§7) is implemented and verified (firmware `a92b660`). **v2 (§8–§11) was approved by the user on
+2026-12-04** (N1). v2 = v1 + mesh; every v1 message stays as it is.
 **Binding for:** iteration 2 Track E (Pi side: `esp32ctl`, `swarm-comm`) and Track F (ESP32 firmware). In iteration 1
 these were Tracks B and C.
 **Owner:** architect. Tracks don't edit this file. To change it, post a proposal in the coordination

@@ -1,6 +1,6 @@
 # Swarm bus: contract v1 (services ↔ programs on one drone)
 
-**Status:** draft for the user's approval (N1, 2026-12-04).
+**Status:** **approved by the user 2026-12-04** (N1). Version 1.
 **Binding for:**
 - Track D (`swarm-fc`, programs);
 - Track E (`swarm.bus`, `swarm-tof`, `swarm-comm`, the API `swarm.api`);
