@@ -69,7 +69,7 @@ drone1 is shared through the lock. Track F needs no drone until `FW READY`.
 
 | Item | For | Status |
 |---|---|---|
-| Matek 3901-L0X on an FC UART (tell Track D which SERIALx) | N2, N5, N10 | Open |
+| Matek 3901-L0X on an FC UART (tell Track D which SERIALx) | N2b, N5, N10 | Later, possibly in stages (user 2026-12-04). N2 ships a disabled placeholder set for it |
 | Second ESP32 on the laptop's USB (mesh peer) | N6, N7 | Open |
 | Final drone power wiring | indoor flights (N5, N10) | On hold (iteration 1 STATUS) |
 | Propeller guards (recommended indoors) | indoor flights | Open |
@@ -78,6 +78,8 @@ drone1 is shared through the lock. Track F needs no drone until `FW READY`.
 
 ## Open questions
 - UWB module model (D9). Not blocking until the UWB stage.
+- Gripper servo output on the FC (N2b, N9). Open.
+- Altitude fence (user 2026-12-04: enforce it, keep the altitude, 50 cm, smooth start below the minimum): what the 50 cm is (ceiling or floor) and how it works without a rangefinder. Under discussion with the architect.
 
 ## How to start a track agent
 1. Check the milestone is unblocked in the table above. The architect also posts it on the board.
