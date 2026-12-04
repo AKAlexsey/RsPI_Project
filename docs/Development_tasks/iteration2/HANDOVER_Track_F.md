@@ -15,6 +15,17 @@ The drone is reserved by another agent: no Track F drone access. Single-board UA
 implementation review; two-board radio acceptance and `FW READY` still require a second spare board. The concrete
 hardware and release gates are in [F3b_N6_hardware_release.md](F3b_N6_hardware_release.md).
 
+**Resume update, 2026-12-04 at 19:58 (Claude architect):**
+- **F2 restarted** with one developer that owns all of F2, including `tools/smoke_v2.py`. It continues from the
+  uncommitted draft on `f9e85d8`. Laptop only. Don't start a second F2 developer.
+- **Contract check:** the contract is approved (`c002152`, `f4d9469`), and §8.2a/§8.3 answer Q1–Q4 the same way as
+  the firmware choices. Gaps raised with the user:
+  - (a) `peers` as one line exceeds 512 B above about 5 peers. Firmware choice: several `peers` lines with
+    `"more":true`, pending the user's decision;
+  - (b) `rx` has no unicast/broadcast indicator;
+  - (c) `state_hz` 10 with 180 B `data` exceeds 115200 for 4 peers, so `uart_drops` is expected.
+- The UWB IRQ pin is aligned to GPIO34 (registry) in the firmware README by F2.
+
 Written by the architect on **2026-12-04 at 15:55 CET**, when the user asked to suspend. A new LLM session, as
 architect or developer, can pick up Track F from this file alone. All the context is linked here.
 
