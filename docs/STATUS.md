@@ -79,9 +79,15 @@ ESP-NOW mesh firmware, ArduPilot parameter management, golden SD image.
 | UWB | last | Needs the user's soldering. Planned on the ESP32. Module model: the user decides (pending) |
 | Golden SD image | – | **Postponed to the very last stage** (user, 2026-12-04): Ansible works well for development |
 
-Still open for the velocity program (part 2): who arms and switches to `GUIDED` (proposed: the pilot, on the
-transmitter), the API shape (proposed: a client library over the services), the flow/lidar module (range), and the first
-program's limits (speed, altitude, test site).
+Decided for the velocity program (part 2), user 2026-12-04:
+- **Control authority:** by default the pilot arms and switches to `GUIDED` on the transmitter, and can take control
+  back at any time (hand over / take over). It must be **configurable** per drone, because follower drones will switch
+  to `GUIDED` automatically to follow a leader. Default from the inventory at setup; changeable on an installed Pi
+  through a setting (env/config file), and fleet-wide from the laptop with one command.
+- **API:** a client library over the services, split into namespaces: `fc`, `esp32`, `tof`.
+- **Flow/lidar:** Matek 3901-L0X, wired to the FC (ArduPilot fuses it). The Pi only reads its results over MAVLink.
+- **Limits, all configurable:** max speed 10 km/h (2.8 m/s), max altitude 5 m (default, adjustable).
+- Open: the test site (indoor / outdoor), and how the pilot takes over a follower drone.
 
 ## How to resume tomorrow
 
