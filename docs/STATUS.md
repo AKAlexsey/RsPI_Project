@@ -68,6 +68,17 @@ diagnostics on the Pi: [architecture/DIAGNOSTICS.md](architecture/DIAGNOSTICS.md
 **Out of scope for iteration 1** (spec §13): UWB, swarm behaviour logic, obstacle avoidance (`OBSTACLE_DISTANCE`),
 ESP-NOW mesh firmware, ArduPilot parameter management, golden SD image.
 
+**Iteration 2: agreed so far (2026-12-04, the plan document follows after A2 and M7):**
+
+| Item | Parallel? | Agreed shape |
+|---|---|---|
+| **ArduPilot parameter management** | yes | An on-demand tool on the Pi (`dump`, `diff`, `apply`, `get`/`set`) plus an Ansible role. The wanted values live in `group_vars`/`host_vars`. Writes only while disarmed, always after a backup. First values: a unique `SYSID_THISMAV` per drone, the `PRX1_TYPE`/`AVOID_*` avoidance set, the gripper set. Not part of `swarm-fc`. MAVLink component id 194 (spec §1.3.9) |
+| ESP-NOW mesh firmware (Track C, C/C++) | yes | Designed with UWB in mind: an empty ranging module, mesh message types and a time base reserved for it, UART protocol v2 |
+| Swarm behaviour logic | yes | Contract-first: agree the bus topics/payloads, build each part against fakes with green unit tests, then integrate (SITL on the laptop, then drone1) |
+| `swarm-fc` runtime link | – | Telemetry in (attitude, GPS, battery, ESC RPM if the ESCs report it), `OBSTACLE_DISTANCE` and commands out |
+| UWB | last | Needs the user's soldering. Planned on the ESP32 |
+| Golden SD image | – | Proposed to skip (Ansible works; cache the mavlink-router build instead). Waiting for the user |
+
 ## How to resume tomorrow
 
 1. Power drone1 (battery or bench supply). Propellers off. Check: `make ping HOST=drone1`, then
