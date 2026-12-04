@@ -1,6 +1,6 @@
 # swarm-pi iteration 2: status
 
-Last updated: **2026-12-04** (plan approved). Branch `automate-setup`. Iteration 1 handover: [STATUS.md](STATUS.md).
+Last updated: **2026-12-04** (plan approved; Track D started N2a ahead of N1, user request). Branch `automate-setup`. Iteration 1 handover: [STATUS.md](STATUS.md).
 
 - Binding plan: [02_Iteration2_plan.md](Development_tasks/02_Iteration2_plan.md). It holds the goal, the decisions
   D1–D9 and every milestone's acceptance.
@@ -28,7 +28,7 @@ Integrate all systems and build the basic functions:
 |---|---|---|---|---|
 | N1 | Data contracts: bus v1, ESP32 UART v2, port/id registry | architect | – | **Next** (the architect writes, the user approves) |
 | E0 | Bus command channel (request/reply helper) | E | N1 | Not started |
-| N2 | ArduPilot parameter management (`fc-params` + role) | D | N1, Matek install | Not started |
+| N2 | ArduPilot parameter management (`fc-params` + role) | D | N1, Matek install | **N2a phase 1 running** (laptop only, [D1](Development_tasks/iteration2/D1_N2a_fc_params.md)); phase 2 (drone) after B4 merges; N2b after the Matek UART / gripper / fence answers |
 | N3 | `swarm-fc` real service + safety layer + control mode (`swarm-control`) | D | N1, N2, E0 | Not started |
 | N4 | `swarm-tof` real service (frames, sectors, health) | E | N1, E0 | Not started |
 | N5 | Collision avoidance (`OBSTACLE_DISTANCE`) | D | N2, N3, N4 | Not started |
