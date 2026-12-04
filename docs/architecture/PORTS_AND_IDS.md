@@ -53,7 +53,7 @@ State: 2026-12-04. Entries marked **(planned)** come with iteration 2 milestones
 
 | Id | Value | Who | Notes |
 |---|---|---|---|
-| **System id** of drone N | `fc_sysid` = FC `SYSID_THISMAV` | FC and every Pi client of that drone | Default 1. **Unique per drone (1–5) before two drones share a network** (set by parameter management, N2) |
+| **System id** of drone N | `fc_sysid` = FC `MAV_SYSID` (ArduCopter 4.7; `SYSID_THISMAV` before 4.7) | FC and every Pi client of that drone | Default 1. **Unique per drone (1–5) before two drones share a network** (set by parameter management, N2) |
 | System id 255 | – | **Never used by the Pi** | The GCS id (`SYSID_MYGCS`); spec §1.3.9 |
 | Component 1 | `MAV_COMP_ID_AUTOPILOT1` | the FC | |
 | Component 191 | `MAV_COMP_ID_ONBOARD_COMPUTER` | `swarm-fc` | Heartbeat type `ONBOARD_CONTROLLER` (18), autopilot `INVALID` (8) |

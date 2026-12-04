@@ -71,7 +71,7 @@ RESERVED for a future SPI device (do not allocate): GPIO7, 8, 9, 10, 11 (SPI0), 
    - Why: a `MAV_TYPE_GCS` heartbeat from sysid 255 can satisfy ArduPilot's GCS failsafe (`SYSID_MYGCS` = 255) and
      hide a real GCS loss.
    - Heartbeats from Pi programs use `MAV_TYPE_ONBOARD_CONTROLLER` and `MAV_AUTOPILOT_INVALID`, and the vehicle's own
-     sysid (the FC's `SYSID_THISMAV`, inventory value, default 1).
+     sysid (the FC's `MAV_SYSID`, called `SYSID_THISMAV` before ArduCopter 4.7; inventory value `fc_sysid`, default 1).
    - Each client gets its own component id from 191–194, so mavlink-router can tell them apart:
      - 191: `swarm-fc`;
      - 192: wifi-guard;

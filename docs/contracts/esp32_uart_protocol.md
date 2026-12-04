@@ -206,11 +206,21 @@ frame seq=1 ...
 - Every field in §8 uses the v1 framing rules (§2): one JSON object per line, ≤ 512 bytes, `snake_case`.
 - `data` is opaque to the firmware: it is forwarded as it is.
 
+### 8.2a Clarifications (Track F questions, answered 2026-12-04)
+- **The mesh during an OTA:** from `ota_begin` until `ota_ok`/`ota_error`/`ota_aborted`, the mesh is **paused**. There
+  is no radio TX and there are no mesh UART events, and every §8.1 command gets `{"evt":"error","reason":"busy","cmd":..}`.
+  After `ota_error` or `ota_aborted` the mesh resumes; after `ota_ok` the ESP32 reboots anyway.
+- **`mesh_config` consistency:** `peer_timeout_ms` must be ≥ 2 × `announce_ms`. Otherwise peers flap, and the reply is
+  `bad_arg` with `field: "peer_timeout_ms"`. Nothing is changed in that case.
+- **`peer_state` gate:** "at most `state_hz` per peer" uses the **receiver's own** `state_hz`.
+
 ### 8.3 Identity in the mesh
 - A peer's id is its NVS `id` (`set_id`, v1). **The mesh sends nothing until the id is set:** a drone with `id: ""`
   doesn't announce, and `send`/`set_state` return `bad_arg` with `field: "id"`.
 - Ids must be unique in the swarm (`DRONE_1` … `DRONE_5`, from the inventory). A second peer announcing an id that's
-  already known, from another MAC, is reported as an `error` event (`reason: "dup_id"`), and its frames are ignored.
+  already known **and active**, from another MAC, is reported as an `error` event (`reason: "dup_id"`), and its frames
+  are ignored. If the known peer with that id is **`lost`**, the new MAC **replaces** it (a board swap): a `peer`
+  `joined` event with the new `mac`, and no `dup_id`.
 
 ## 9. Link budget (why v2 stays at 115200)
 - 115200 baud ≈ 11.5 KB/s in each direction.
