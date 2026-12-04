@@ -478,3 +478,5 @@ under the coordinated drone lock. This does not start N2b or authorize a merge.
   - nit: the role prints the apply summary only at `-v`;
   - N2b: the fence semantics, the gripper output, the Matek UART (SERIAL3/6/7 free).
 - **N3 is unblocked once E0 is merged:** N1 is approved, N2a is done, and E0 is approved.
+
+**Update 21:35:** merged with the user's OK. track/B, then track/D, fast-forwarded into `automate-setup` `10e6aef` after a rebase onto `automate-setup`, which included E0 `291ef4a`. The combined tree gives lint 0 and 867 passed / 1 skipped. N2a is closed. Next for Track D: N3 (waits for the user's go).
