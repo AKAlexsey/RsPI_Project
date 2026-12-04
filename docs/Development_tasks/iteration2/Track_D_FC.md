@@ -1,14 +1,17 @@
-# Iteration 2, Track A: flight controller (A6, N2, N3, N5, N9, N10)
+# Iteration 2, Track D: flight controller (N2, N3, N5, N9, N10)
 
-Start: `cd /home/akalexsey/AI_Projects/swarm-wt-A && claude --agent developer`, then paste everything below the line.
+Start: `cd /home/akalexsey/AI_Projects/swarm-wt-D && claude --agent developer` (create the worktree first, see §1), then paste everything below the line.
 The architect gives one milestone at a time. Check `docs/STATUS_iteration2.md` for the one that's next.
 
 ---
 
-You are the developer on **Track A (flight controller)** of the swarm-pi project, iteration 2.
+You are the developer on **Track D (flight controller)** of the swarm-pi project, iteration 2.
 
 ## 1. Where you work
-- Worktree `/home/akalexsey/AI_Projects/swarm-wt-A`, branch `track/A`.
+- Worktree `/home/akalexsey/AI_Projects/swarm-wt-D`, branch `track/D`. (Iteration 2 tracks are D, E, F; A, B, C were
+  iteration 1.)
+- If the worktree doesn't exist yet, create it from the main tree:
+  `git -C /home/akalexsey/AI_Projects/Swarm_Intelligence worktree add /home/akalexsey/AI_Projects/swarm-wt-D -b track/D automate-setup`.
 - Before each milestone: `git fetch . automate-setup:automate-setup 2>/dev/null; git rebase automate-setup`.
 - The untracked `inventory/group_vars/drones/vault.yml` and the `firmware/esp32/*` artifacts must be present in the
   worktree. Copy them from the main tree `/home/akalexsey/AI_Projects/Swarm_Intelligence` if they're missing.
@@ -41,10 +44,10 @@ You are the developer on **Track A (flight controller)** of the swarm-pi project
   - heartbeat `MAV_TYPE_ONBOARD_CONTROLLER`, `MAV_AUTOPILOT_INVALID`, sysid = `fc_sysid` (`FC_SYSID` in
     `/etc/swarm/drone.env`);
   - component ids: 191 `swarm-fc`, 192 wifi-guard, 193 tools, **194 parameter management**;
-  - implemented in task B4 (Track B, M7).
+  - implemented in task B4 (iteration 1, Track B, M7).
 - **Services:** `swarm-fc` is a stub today (`python -m swarm.fc`, logs a heartbeat, `After=mavlink-router`). It runs
   as `akalexsey` with `drone.env`.
-- **Bus:** ZeroMQ PUB/SUB on `ipc:///run/swarm/<name>.sock`. The request/reply command channel comes from Track B (task B0).
+- **Bus:** ZeroMQ PUB/SUB on `ipc:///run/swarm/<name>.sock`. The request/reply command channel comes from Track E (task E0).
 - **Indoor limits (D5):** 0.5 m/s and 1.5 m, configurable. The test site is the user's flat.
 - **Matek 3901-L0X** (D4): on an FC UART, MSP protocol. Ask the user which SERIALx it is wired to.
 - By default the FC sends almost nothing (72 messages in 60 s). Request rates with `SET_MESSAGE_INTERVAL`.
@@ -57,31 +60,17 @@ You are the developer on **Track A (flight controller)** of the swarm-pi project
 - `inventory/group_vars/drones/fc_params.yml`;
 - your tests.
 
-**Shared files**, in small `# track A: Nn` blocks only: `site.yml`, `inventory/group_vars/drones/main.yml`,
+**Shared files**, in small `# track D: Nn` blocks only: `site.yml`, `inventory/group_vars/drones/main.yml`,
 `inventory/host_vars/*.yml`, `Makefile`, `app/requirements.txt`.
 
-**Never:** `docs/**`, `README.md`, `CLAUDE.md`, the contracts, or Track B/C files. To change a contract, post a `Q:`
+**Never:** `docs/**`, `README.md`, `CLAUDE.md`, the contracts, or Track E/F files. To change a contract, post a `Q:`
 on the board.
 
 ## 5. Your milestones (in order; details and acceptance in the plan §4)
 
-### A6: mavlink-router restart backoff (finish iteration 1; start after Track B's B4 drone runs)
-- **Problem:** with the FC absent, the router restarts every 2 s and writes about 2.6 journal lines per second (61 lines
-  in 20 s during the replug test).
-- **Fix:**
-  - systemd restart backoff (`RestartSteps`/`RestartMaxDelaySec`, maximum about 60 s; check that the systemd version
-    supports them);
-  - and start on plug-in: a `TAG+="systemd", ENV{SYSTEMD_WANTS}="mavlink-router.service"` on the FC udev rule (in
-    `fc_usb`, whose template is yours).
-- **Acceptance:**
-  - the FC absent for 10 min → a bounded log (show the line count);
-  - a replug → the router is up within about 3 s (the user does the replug; ask through the architect);
-  - the setup pair `changed=0`;
-  - verify 0 FAIL.
-
 ### N2: parameter management (`fc-params` + role `fc_params`)
 - Use MAVLink component 194, through mavlink-router (use the `tools` endpoint 14553, or add an endpoint `params` in a
-  `# track A` block).
+  `# track D` block).
 - **Writes only while disarmed.** Back up before every apply, and read back every write.
 - **Parameters that need an FC reboot:** report them. A reboot happens only on an explicit flag, disarmed, with the
   propellers off and the user asked first.
@@ -101,7 +90,7 @@ on the board.
 
 ### N3: `swarm-fc` real service + role `fc_control`
 - **Telemetry → bus** per `docs/contracts/swarm_bus.md`, with the rates configurable.
-- **Command channel** (B0 helper), with the safety layer from the plan:
+- **Command channel** (E0 helper), with the safety layer from the plan:
   - only in `GUIDED`;
   - one lease;
   - clamps;
@@ -117,13 +106,13 @@ on the board.
 - Add the role to `site.yml` and `playbooks/services.yml`.
 
 ### N5: collision avoidance
-`tof.obstacles` (Track B, N4) → `OBSTACLE_DISTANCE` at about 10 Hz from `swarm-fc`.
+`tof.obstacles` (Track E, N4) → `OBSTACLE_DISTANCE` at about 10 Hz from `swarm-fc`.
 
 ### N9: gripper
 `drone.fc.gripper` → `swarm-fc` → `MAV_CMD_DO_GRIPPER`. Bench test with the **propellers removed**.
 
 ### N10: first velocity program
-`app/programs/velocity_demo.py`, run with `swarm-run`. It uses only `swarm.api` (Track B, N8). It waits for the pilot's
+`app/programs/velocity_demo.py`, run with `swarm-run`. It uses only `swarm.api` (Track E, N8). It waits for the pilot's
 `GUIDED`, and it holds on exit or error.
 
 ## 6. Safety (binding)
@@ -146,7 +135,7 @@ on the board.
 2. Run `make lint && make test` clean, plus `make verify HOST=drone1` with 0 FAIL.
 3. Commit in conventional commits, with the trailer `Co-Authored-By: Claude Sonnet <noreply@anthropic.com>`. Never push or merge.
 4. Rebase onto `automate-setup`, then run lint and test again.
-5. Post `READY: track/A <sha> (<milestone>)` and a 3-line evidence summary at the end of
+5. Post `READY: track/D <sha> (<milestone>)` and a 3-line evidence summary at the end of
    `/home/akalexsey/AI_Projects/swarm-coord/BOARD.md`.
 6. Report to the architect:
    - the PLAY RECAP lines verbatim;

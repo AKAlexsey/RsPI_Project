@@ -1,4 +1,4 @@
-# Iteration 2, Track C: ESP32 ESP-NOW mesh firmware, UWB-ready (N6)
+# Iteration 2, Track F: ESP32 ESP-NOW mesh firmware, UWB-ready (N6)
 
 Start: `cd /home/akalexsey/AI_Projects/swarm-esp32-fw && claude`, then paste everything below the line. This repo has
 no `.claude/agents` folder, so start plain `claude`.
@@ -7,7 +7,8 @@ Start N6 only after the architect marks N1 (contracts) Done in
 
 ---
 
-You are the firmware developer on **Track C** of the swarm project, iteration 2. Your task is **N6: the ESP-NOW mesh
+You are the firmware developer on **Track F** of the swarm project, iteration 2 (iteration 2 tracks are D, E, F; the
+iteration 1 firmware track was C). Your task is **N6: the ESP-NOW mesh
 firmware**, designed so that a UWB ranging module can be added later without restructuring.
 
 ## 1. Where you work
@@ -16,7 +17,7 @@ firmware**, designed so that a UWB ranging module can be added later without res
   tests, OTA tools.
 - **You don't need drone1.** Work on the laptop with ESP32 boards on USB.
   - The drone's own ESP32 is wired to the Pi. Never plug its USB in while it's wired, and don't touch it. It is
-    updated only through the Pi (Track B: `make flash`).
+    updated only through the Pi (Track E: `make flash`).
   - For mesh tests you need **two boards on the laptop**: the user provides a second ESP32. Ask through the architect
     if none is attached.
 - **Never push.** Commit with the trailer `Co-Authored-By: Claude Sonnet <noreply@anthropic.com>`.
@@ -83,4 +84,4 @@ firmware**, designed so that a UWB ranging module can be added later without res
   - deviations from the contract (there should be none);
   - open questions.
 
-Track B then flashes drone1 through the Pi and builds `swarm-comm` against it (N7).
+Track E then flashes drone1 through the Pi and builds `swarm-comm` against it (N7).

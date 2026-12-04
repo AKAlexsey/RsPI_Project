@@ -5,7 +5,7 @@ Approved by the user on 2026-12-04. This file is binding for iteration 2, the wa
 roles, conventions, idempotency, `verify`, safety, and the decisions in its §1.3, including §1.3.9 (the onboard-computer
 MAVLink identity).
 
-Live status: [STATUS_iteration2.md](../STATUS_iteration2.md). Per-track context for the agents:
+Live status: [STATUS_iteration2.md](../STATUS_iteration2.md). Per-track context for the agents (tracks D, E, F):
 [iteration2/](iteration2/).
 
 ---
@@ -39,7 +39,7 @@ Live status: [STATUS_iteration2.md](../STATUS_iteration2.md). Per-track context 
 | D8 | **Out of iteration 2:** UWB, device simulation for the swarm logic, follower logic, automatic takeover, a mesh-wide stop/land, the outdoor profile, the golden SD image (the very last stage). Follower takeover is manual: an ELRS model-match ID per drone, plus the goggles channel. FC failsafes stay failsafes, never a control path |
 | D9 | **UWB will go on the ESP32.** The mesh firmware is designed for it now (§4, N6). The module model is pending, from the user |
 
-## 3. Prerequisites (finish iteration 1 first)
+## 3. Prerequisites (finish iteration 1 first; iteration 1 tracks A and B)
 
 | Item | Owner | State on 2026-12-04 |
 |---|---|---|
@@ -63,18 +63,18 @@ Anything that can **arm the FC or move a servo or motor** needs the **propellers
 | # | Milestone | Track | Depends on |
 |---|---|---|---|
 | N1 | Data contracts: the bus contract v1 and ESP32 UART protocol v2 | architect | – |
-| N2 | ArduPilot parameter management | A | N1; the Matek install for the flow set |
-| N3 | `swarm-fc` real service: telemetry, command channel, safety layer, control mode | A | N1, N2, B0 |
-| N4 | `swarm-tof` real service | B | N1, B0 |
-| N5 | Collision avoidance: `OBSTACLE_DISTANCE` from the ToF sectors | A | N2, N3, N4 |
-| N6 | ESP32 ESP-NOW mesh firmware, UWB-ready | C | N1 |
-| N7 | `swarm-comm` real service (UART v2) | B | N1, N6 (`FW READY`) |
-| N8 | API library `swarm.api` (`drone.fc`, `drone.esp32`, `drone.tof`) | B | N1; it grows with N3, N4 and N7 |
-| N9 | Servo/gripper through the API | A | N2, N3, N8 (fc namespace) |
-| N10 | First velocity program (speed, direction, altitude) | A | N3, N5, N8 |
+| N2 | ArduPilot parameter management | D | N1; the Matek install for the flow set |
+| N3 | `swarm-fc` real service: telemetry, command channel, safety layer, control mode | D | N1, N2, E0 |
+| N4 | `swarm-tof` real service | E | N1, E0 |
+| N5 | Collision avoidance: `OBSTACLE_DISTANCE` from the ToF sectors | D | N2, N3, N4 |
+| N6 | ESP32 ESP-NOW mesh firmware, UWB-ready | F | N1 |
+| N7 | `swarm-comm` real service (UART v2) | E | N1, N6 (`FW READY`) |
+| N8 | API library `swarm.api` (`drone.fc`, `drone.esp32`, `drone.tof`) | E | N1; it grows with N3, N4 and N7 |
+| N9 | Servo/gripper through the API | D | N2, N3, N8 (fc namespace) |
+| N10 | First velocity program (speed, direction, altitude) | D | N3, N5, N8 |
 | N11 | Integration, verification, documentation | all | everything |
 
-B0 is a small first task of Track B: the bus command channel code (§4.1).
+E0 is a small first task of Track E: the bus command channel code (§4.1).
 
 ### N1: data contracts (architect)
 
@@ -98,13 +98,13 @@ B0 is a small first task of Track B: the bus command channel code (§4.1).
 3. **The port and id registry** (network ports, `/run/swarm` sockets, MAVLink component ids 191–194, how to
    allocate new ones), in `docs/architecture/`.
 
-**Acceptance:** the user approves both contracts. Tracks A, B and C confirm on the board that they can build against them.
+**Acceptance:** the user approves both contracts. Tracks D, E and F confirm on the board that they can build against them.
 
-### B0: bus command channel (Track B, first task)
+### E0: bus command channel (Track E, first task)
 `swarm.bus` gets the request/reply helper from the contract (server and client, timeouts, error replies), with unit tests.
-Track A's N3 command part uses it.
+Track D's N3 command part uses it.
 
-### N2: ArduPilot parameter management (Track A)
+### N2: ArduPilot parameter management (Track D)
 - **A tool on the Pi** (`fc-params`, venv Python, through `mavlink-router`, MAVLink component 194):
   - `dump` (backup file), `diff <wanted>`, `apply <wanted>` (writes, then reads every value back), `get`, `set`;
   - **writes only while disarmed;**
@@ -130,11 +130,11 @@ Track A's N3 command part uses it.
   - an apply while armed is refused (tested with a fake; on the real FC only with the propellers off, with the user);
   - `make verify` reports drift.
 
-### N3: `swarm-fc` real service (Track A)
+### N3: `swarm-fc` real service (Track D)
 - **Telemetry onto the bus** (per N1):
   - message rates are requested at startup with `SET_MESSAGE_INTERVAL` (configurable);
   - every value has a timestamp, and stale data is flagged.
-- **The command channel** (B0) with a **safety layer** inside the service:
+- **The command channel** (E0) with a **safety layer** inside the service:
   - commands are accepted only while the FC is in `GUIDED`;
   - **one controlling client at a time** (a lease);
   - every setpoint is clamped to the limits (D5);
@@ -156,7 +156,7 @@ Track A's N3 command part uses it.
   - two idempotent setup runs;
   - `make verify` with 0 FAIL.
 
-### N4: `swarm-tof` real service (Track B)
+### N4: `swarm-tof` real service (Track E)
 - Owns `/dev/i2c-1`. Reads the sensors listed in the inventory: a mux channel and a mounting yaw per sensor.
   Today that's 5 sensors on channels 0–4; channel 5 is missing.
 - Publishes frames, **obstacles per sector** (yaw, width, minimum distance, valid) and per-sensor health.
@@ -169,7 +169,7 @@ Track A's N3 command part uses it.
   - `kill -9` → restarted;
   - `make verify` with 0 FAIL.
 
-### N5: collision avoidance (Track A)
+### N5: collision avoidance (Track D)
 - `swarm-fc` converts `tof.obstacles` into `OBSTACLE_DISTANCE`, at about 10 Hz (MAVLink component 191).
 - The FC's proximity and avoidance parameters come from N2.
 - **Acceptance:**
@@ -177,7 +177,7 @@ Track A's N3 command part uses it.
   - no ToF data → the FC sees the proximity data as stale;
   - indoor flight with the user: the drone stops before an obstacle in Loiter/GUIDED.
 
-### N6: ESP32 mesh firmware (Track C)
+### N6: ESP32 mesh firmware (Track F)
 - **ESP-NOW:**
   - peer discovery (MAC + drone id);
   - a state broadcast from the data the Pi sends;
@@ -195,7 +195,7 @@ Track A's N3 command part uses it.
   - host tests and fuzz tests pass;
   - `FW READY` is published to `swarm-coord/firmware/esp32/`.
 
-### N7: `swarm-comm` real service (Track B)
+### N7: `swarm-comm` real service (Track E)
 - Owns `/dev/serial0`. Speaks UART v2: hello/info, peers, `rx`, status.
 - Publishes `esp32.*` on the bus. Serves `send`/`broadcast` through the command channel.
 - Stays compatible with `esp32ctl flash`, which stops the service while flashing.
@@ -204,7 +204,7 @@ Track A's N3 command part uses it.
   - a message sent from the Pi arrives on the laptop ESP32;
   - an ESP32 reset is handled without a service crash.
 
-### N8: API library `swarm.api` (Track B)
+### N8: API library `swarm.api` (Track E)
 - `Drone()` with the namespaces:
   - `drone.fc`: state, attitude, position, velocity, rangefinder, battery, mode, armed; `set_velocity`, `set_altitude`, `hold`, `gripper.open/close`, `set_mode` (follower only);
   - `drone.tof`: frames, obstacles, health;
@@ -216,12 +216,12 @@ Track A's N3 command part uses it.
   - on drone1 with the real services, read examples per namespace;
   - the fc write calls are tested with the FC disarmed. They must be refused outside `GUIDED`.
 
-### N9: servo/gripper (Track A)
+### N9: servo/gripper (Track D)
 - `drone.fc.gripper.open()/close()` → `swarm-fc` → `MAV_CMD_DO_GRIPPER`.
 - The gripper parameters come from N2.
 - **Acceptance:** a bench test with the **propellers removed**: the gripper opens and closes on command; it is refused while another client holds the control lease.
 
-### N10: first velocity program (Track A)
+### N10: first velocity program (Track D)
 - A script, `app/programs/velocity_demo.py`, run with `swarm-run`. It uses only `swarm.api`.
 - It controls speed, direction and altitude within the limits.
 - It waits until **you** switch to `GUIDED` (in `pilot` mode).
@@ -241,11 +241,15 @@ Track A's N3 command part uses it.
 
 ## 5. Tracks and ownership (iteration 2; replaces §4 of `parallel/00_COORDINATION.md` for new work)
 
+Iteration 2 tracks are named **D, E, F** so they're never confused with the iteration 1 tracks A, B, C. A and B only
+finish their iteration 1 items (§3), then stop. New worktrees and branches: `swarm-wt-D` / `track/D` and
+`swarm-wt-E` / `track/E`. Each track file has the command that creates them.
+
 | Track | Milestones | Worktree / branch | Owns |
 |---|---|---|---|
-| A: FC | A6, N2, N3, N5, N9, N10 | `swarm-wt-A` / `track/A` | `roles/{fc_params,fc_control,mavlink_router,fc_usb,services}/`, `playbooks/services.yml`, `app/swarm/fc/` (package; replaces `fc.py`), `app/swarm/fcparams/`, `app/swarm/mavlink_link.py`, `app/programs/`, `app/scripts/fc_*.py`, `app/scripts/gripper_test.py`, `inventory/group_vars/drones/fc_params.yml`, their tests |
-| B: ToF, comm, API | M7 (B4, stage 3), B0, N4, N7, N8 | `swarm-wt-B` / `track/B` | `app/swarm/{bus,runtime}.py`, `app/swarm/tof/` (replaces `tof.py`), `app/swarm/comm/` (replaces `comm.py`), `app/swarm/api/`, `app/swarm/esp32/`, `app/scripts/{tof_*,i2c_scan,esp32_*}.py`, `roles/{i2c,esp32,wifi_guard,verify}/`, `playbooks/{verify,esp32_flash}.yml`, their tests |
-| C: ESP32 firmware | N6 | `/home/akalexsey/AI_Projects/swarm-esp32-fw` / `main` | everything in that repo |
+| D: FC | N2, N3, N5, N9, N10 | `swarm-wt-D` / `track/D` | `roles/{fc_params,fc_control,mavlink_router,fc_usb,services}/`, `playbooks/services.yml`, `app/swarm/fc/` (package; replaces `fc.py`), `app/swarm/fcparams/`, `app/swarm/mavlink_link.py`, `app/programs/`, `app/scripts/fc_*.py`, `app/scripts/gripper_test.py`, `inventory/group_vars/drones/fc_params.yml`, their tests |
+| E: ToF, comm, API | E0, N4, N8, N7 | `swarm-wt-E` / `track/E` | `app/swarm/{bus,runtime}.py`, `app/swarm/tof/` (replaces `tof.py`), `app/swarm/comm/` (replaces `comm.py`), `app/swarm/api/`, `app/swarm/esp32/`, `app/scripts/{tof_*,i2c_scan,esp32_*}.py`, `roles/{i2c,esp32,wifi_guard,verify}/`, `playbooks/{verify,esp32_flash}.yml`, their tests |
+| F: ESP32 firmware | N6 | `/home/akalexsey/AI_Projects/swarm-esp32-fw` / `main` | everything in that repo |
 | architect | N1, reviews, merges, N11 docs | main tree / `automate-setup` | `docs/**`, `README.md`, `CLAUDE.md`, the contracts |
 
 **Shared files** (small blocks marked `# track X: Nn`, never reformat other lines):
@@ -259,29 +263,29 @@ The rules of [parallel/00_COORDINATION.md](parallel/00_COORDINATION.md) still ap
 - `vault.yml` is never committed.
 
 **Interfaces between tracks** (only through the contracts):
-- A ↔ B: the bus contract;
-- B ↔ C: UART v2.
+- D ↔ E: the bus contract;
+- E ↔ F: UART v2.
 
 A change to a contract goes through the architect (a proposal on the board), never by editing the contract directly.
 
 ## 6. Order and parallelism
 
 ```
-now        B: M7 stage 2 (B4) ─► stage 3 (user)        A: A6 (after B4's drone runs)      architect: N1 contracts
-after N1   A: N2 ─► N3 ─► N5 ─► N9 ─► N10              B: B0 ─► N4 ─► N8 ─► N7             C: N6 ─► FW READY
+now        (iteration 1) B: M7 stage 2 (B4) ─► stage 3 (user)    A: A6 (after B4's drone runs)    architect: N1 contracts
+after N1   D: N2 ─► N3 ─► N5 ─► N9 ─► N10              E: E0 ─► N4 ─► N8 ─► N7             F: N6 ─► FW READY
 end        N11 (all)
 ```
 
 - drone1 is shared through the lock.
 - C needs no drone (laptop USB) until `FW READY`.
-- B's N7 waits for `FW READY`.
-- A's N3 command part waits for B0.
+- E's N7 waits for `FW READY`.
+- D's N3 command part waits for E0.
 
 ## 7. Hardware from the user
 
 | Item | Needed for | Notes |
 |---|---|---|
-| Matek 3901-L0X on an FC UART | N2 flow set, N5/N10 flights | Tell Track A which UART (SERIALx) |
+| Matek 3901-L0X on an FC UART | N2 flow set, N5/N10 flights | Tell Track D which UART (SERIALx) |
 | GPS on the FC | not needed indoors | Install whenever convenient |
 | Second ESP32 on the laptop's USB | N6, N7 (mesh peer) | Same model as the drone's, or any ESP32 |
 | Final drone power wiring | N5/N10 indoor flights | STATUS lists it as on hold |

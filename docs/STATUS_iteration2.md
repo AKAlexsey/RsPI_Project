@@ -4,7 +4,7 @@ Last updated: **2026-12-04** (plan approved). Branch `automate-setup`. Iteration
 
 - Binding plan: [02_Iteration2_plan.md](Development_tasks/02_Iteration2_plan.md). It holds the goal, the decisions
   D1–D9 and every milestone's acceptance.
-- Track context for the agents: [iteration2/](Development_tasks/iteration2/).
+- Track context for the agents (tracks **D, E, F**): [iteration2/](Development_tasks/iteration2/).
 - Live coordination: `/home/akalexsey/AI_Projects/swarm-coord/BOARD.md`.
 
 ## Goal in one line
@@ -13,7 +13,7 @@ Integrate all systems and build the basic functions:
 - a first program that controls speed, direction and altitude with velocity, flown indoors;
 - tested along the way: parameter management, collision avoidance, the mesh and the gripper.
 
-## Prerequisites (iteration 1 finish)
+## Prerequisites (iteration 1 finish, tracks A and B)
 
 | Item | Owner | Status |
 |---|---|---|
@@ -27,28 +27,29 @@ Integrate all systems and build the basic functions:
 | # | Milestone | Track | Depends on | Status |
 |---|---|---|---|---|
 | N1 | Data contracts: bus v1, ESP32 UART v2, port/id registry | architect | – | **Next** (the architect writes, the user approves) |
-| B0 | Bus command channel (request/reply helper) | B | N1 | Not started |
-| N2 | ArduPilot parameter management (`fc-params` + role) | A | N1, Matek install | Not started |
-| N3 | `swarm-fc` real service + safety layer + control mode (`swarm-control`) | A | N1, N2, B0 | Not started |
-| N4 | `swarm-tof` real service (frames, sectors, health) | B | N1, B0 | Not started |
-| N5 | Collision avoidance (`OBSTACLE_DISTANCE`) | A | N2, N3, N4 | Not started |
-| N6 | ESP32 ESP-NOW mesh firmware, UWB-ready | C | N1 | Not started |
-| N7 | `swarm-comm` real service (UART v2) | B | N1, N6 `FW READY` | Not started |
-| N8 | API library `swarm.api` (`fc`, `tof`, `esp32`) | B | N1 (+ N3, N4, N7) | Not started |
-| N9 | Servo/gripper through the API | A | N2, N3, N8 | Not started |
-| N10 | First velocity program (indoor: 0.5 m/s, 1.5 m) | A | N3, N5, N8 | Not started |
+| E0 | Bus command channel (request/reply helper) | E | N1 | Not started |
+| N2 | ArduPilot parameter management (`fc-params` + role) | D | N1, Matek install | Not started |
+| N3 | `swarm-fc` real service + safety layer + control mode (`swarm-control`) | D | N1, N2, E0 | Not started |
+| N4 | `swarm-tof` real service (frames, sectors, health) | E | N1, E0 | Not started |
+| N5 | Collision avoidance (`OBSTACLE_DISTANCE`) | D | N2, N3, N4 | Not started |
+| N6 | ESP32 ESP-NOW mesh firmware, UWB-ready | F | N1 | Not started |
+| N7 | `swarm-comm` real service (UART v2) | E | N1, N6 `FW READY` | Not started |
+| N8 | API library `swarm.api` (`fc`, `tof`, `esp32`) | E | N1 (+ N3, N4, N7) | Not started |
+| N9 | Servo/gripper through the API | D | N2, N3, N8 | Not started |
+| N10 | First velocity program (indoor: 0.5 m/s, 1.5 m) | D | N3, N5, N8 | Not started |
 | N11 | Integration, verify, docs | all | all | Not started |
 
 ## Tracks
 
 | Track | Context file (paste into a new agent) | Worktree / branch | Queue |
 |---|---|---|---|
-| A: FC | [Track_A_FC.md](Development_tasks/iteration2/Track_A_FC.md) | `swarm-wt-A` / `track/A` | A6 → N2 → N3 → N5 → N9 → N10 |
-| B: ToF, comm, API | [Track_B_ToF_Comm_API.md](Development_tasks/iteration2/Track_B_ToF_Comm_API.md) | `swarm-wt-B` / `track/B` | M7 → B0 → N4 → N8 → N7 |
-| C: ESP32 firmware | [Track_C_ESP32_mesh.md](Development_tasks/iteration2/Track_C_ESP32_mesh.md) | `swarm-esp32-fw` / `main` | N6 |
+| D: FC | [Track_D_FC.md](Development_tasks/iteration2/Track_D_FC.md) | `swarm-wt-D` / `track/D` (created at start) | N2 → N3 → N5 → N9 → N10 |
+| E: ToF, comm, API | [Track_E_ToF_Comm_API.md](Development_tasks/iteration2/Track_E_ToF_Comm_API.md) | `swarm-wt-E` / `track/E` (created at start) | E0 → N4 → N8 → N7 |
+| F: ESP32 firmware | [Track_F_ESP32_mesh.md](Development_tasks/iteration2/Track_F_ESP32_mesh.md) | `swarm-esp32-fw` / `main` | N6 |
+| A, B (iteration 1) | `parallel/` prompts | `swarm-wt-A`, `swarm-wt-B` | B: M7 (B4, stage 3); A: A6. Then retired |
 | architect | (this session) | main tree / `automate-setup` | N1 → reviews, merges → N11 docs |
 
-drone1 is shared through the lock. Track C needs no drone until `FW READY`.
+drone1 is shared through the lock. Track F needs no drone until `FW READY`.
 
 ## Decisions (summary; full text in the plan §2)
 - **D1:** control mode `pilot` (default; you arm and switch to `GUIDED`, and switching out takes control back) or
@@ -68,7 +69,7 @@ drone1 is shared through the lock. Track C needs no drone until `FW READY`.
 
 | Item | For | Status |
 |---|---|---|
-| Matek 3901-L0X on an FC UART (tell Track A which SERIALx) | N2, N5, N10 | Open |
+| Matek 3901-L0X on an FC UART (tell Track D which SERIALx) | N2, N5, N10 | Open |
 | Second ESP32 on the laptop's USB (mesh peer) | N6, N7 | Open |
 | Final drone power wiring | indoor flights (N5, N10) | On hold (iteration 1 STATUS) |
 | Propeller guards (recommended indoors) | indoor flights | Open |
@@ -80,6 +81,6 @@ drone1 is shared through the lock. Track C needs no drone until `FW READY`.
 
 ## How to start a track agent
 1. Check the milestone is unblocked in the table above. The architect also posts it on the board.
-2. `cd <worktree> && claude --agent developer` (Track C: plain `claude` in `swarm-esp32-fw`).
-3. Paste everything below the `---` line of the track's context file, then name the milestone to do, for example "Do B0".
+2. `cd <worktree> && claude --agent developer` (Track F: plain `claude` in `swarm-esp32-fw`).
+3. Paste everything below the `---` line of the track's context file, then name the milestone to do, for example "Do E0".
 4. When the agent posts `READY`, tell the architect. It reviews, merges and updates this page.

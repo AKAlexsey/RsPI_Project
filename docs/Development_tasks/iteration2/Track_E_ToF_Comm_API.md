@@ -1,14 +1,17 @@
-# Iteration 2, Track B: ToF, ESP32 link, API (M7 finish, B0, N4, N8, N7)
+# Iteration 2, Track E: ToF, ESP32 link, API (E0, N4, N8, N7)
 
-Start: `cd /home/akalexsey/AI_Projects/swarm-wt-B && claude --agent developer`, then paste everything below the line.
+Start: `cd /home/akalexsey/AI_Projects/swarm-wt-E && claude --agent developer` (create the worktree first, see §1), then paste everything below the line.
 The architect gives one milestone at a time. Check `docs/STATUS_iteration2.md` for the one that's next.
 
 ---
 
-You are the developer on **Track B (ToF sensors, ESP32 link, API library)** of the swarm-pi project, iteration 2.
+You are the developer on **Track E (ToF sensors, ESP32 link, API library)** of the swarm-pi project, iteration 2.
 
 ## 1. Where you work
-- Worktree `/home/akalexsey/AI_Projects/swarm-wt-B`, branch `track/B`.
+- Worktree `/home/akalexsey/AI_Projects/swarm-wt-E`, branch `track/E`. (Iteration 2 tracks are D, E, F; A, B, C were
+  iteration 1.)
+- If the worktree doesn't exist yet, create it from the main tree:
+  `git -C /home/akalexsey/AI_Projects/Swarm_Intelligence worktree add /home/akalexsey/AI_Projects/swarm-wt-E -b track/E automate-setup`.
 - Before each milestone: `git fetch . automate-setup:automate-setup 2>/dev/null; git rebase automate-setup`.
 - The untracked `inventory/group_vars/drones/vault.yml` and the `firmware/esp32/*` artifacts must be present in the
   worktree. Copy them from the main tree `/home/akalexsey/AI_Projects/Swarm_Intelligence` if they're missing.
@@ -51,7 +54,8 @@ You are the developer on **Track B (ToF sensors, ESP32 link, API library)** of t
   - `swarm-tof` owns `/dev/i2c-1`;
   - `swarm-comm` owns `/dev/serial0`;
   - the test scripts refuse to run while a service holds the device (`swarm.devices.require_free`).
-- `mavlink_link.py` belongs to Track A from iteration 2 on. The B4 work on it (spec §1.3.9) is the last Track B change there.
+- `mavlink_link.py` belongs to Track D. The iteration 1 task B4 (spec §1.3.9) was the last change there from another track.
+- `roles/wifi_guard/` (M7, built in iteration 1) is yours from now on.
 
 ## 4. Files you own (plan §5)
 - `app/swarm/{bus,runtime}.py`, `app/swarm/tof/` (a package replacing `tof.py`), `app/swarm/comm/` (a package replacing
@@ -62,21 +66,18 @@ You are the developer on **Track B (ToF sensors, ESP32 link, API library)** of t
 
 `python -m swarm.tof` and `python -m swarm.comm` must keep working (the service exec lines).
 
-**Shared files**, in small `# track B: Nn` blocks only: `site.yml`, `inventory/group_vars/drones/main.yml` (for
+**Shared files**, in small `# track E: Nn` blocks only: `site.yml`, `inventory/group_vars/drones/main.yml` (for
 example the ToF sensor list: channel and mounting yaw), `Makefile`, `app/requirements.txt`.
 
-**Never:** `docs/**`, `README.md`, `CLAUDE.md`, the contracts, or Track A/C files. To change a contract, post a `Q:` on
+**Never:** `docs/**`, `README.md`, `CLAUDE.md`, the contracts, or Track D/F files. To change a contract, post a `Q:` on
 the board.
 
 ## 5. Your milestones (in order; details and acceptance in the plan §4)
 
-### M7 finish (iteration 1)
-Task B4, then stage 3 with the user (prompts in `docs/Development_tasks/parallel/`).
-
-### B0: bus command channel
+### E0: bus command channel
 - Request/reply helpers in `swarm.bus` per the bus contract (server, client, timeouts, error replies).
 - Unit tests, including a timeout and a server restart.
-- **Track A's N3 waits for this. Do it first, and post READY early.**
+- **Track D's N3 waits for this. Do it first, and post READY early.**
 
 ### N4: `swarm-tof` real service
 - The sensor list comes from the inventory (channel, mounting yaw).
@@ -90,19 +91,19 @@ Task B4, then stage 3 with the user (prompts in `docs/Development_tasks/parallel
 - `Drone()` with the namespaces `fc`, `tof` and `esp32`, built per the contract.
 - Typed state with staleness. Sync calls with timeouts.
 - **No hardware access:** only the bus and the command channel.
-- Build the `fc` and `tof` namespaces first: Track A's N9/N10 need them. `esp32` follows with N7.
+- Build the `fc` and `tof` namespaces first: Track D's N9/N10 need them. `esp32` follows with N7.
 - Unit tests against fake services.
 
-### N7: `swarm-comm` real service (after Track C posts `FW READY` for N6)
+### N7: `swarm-comm` real service (after Track F posts `FW READY` for N6)
 - Flash the new firmware with `make flash HOST=drone1`.
 - UART v2 client: hello/info, peers, `rx`, status → `esp32.*` on the bus; `send`/`broadcast` through the command channel.
 - An ESP32 reset is handled, and `esp32ctl flash` still works.
-- **The test needs a second ESP32 on the laptop's USB,** with Track C's firmware. The user provides the board; ask
+- **The test needs a second ESP32 on the laptop's USB,** with Track F's firmware. The user provides the board; ask
   through the architect.
 
 ## 6. Safety (binding)
-- Never make drone1 unreachable over SSH. The Wi-Fi guard stays at the inventory mode `off`; `enforce` only in M7 stage
-  3 with the user.
+- Never make drone1 unreachable over SSH. The Wi-Fi guard stays at the inventory mode `off`; `enforce` only with the user
+  (M7 stage 3, iteration 1).
 - **Don't arm the FC.** Your API write calls to `fc` are tested with the FC disarmed, and must be refused outside `GUIDED`.
 - Never hold the ESP32 or I2C devices from a script while the services run. Use `swarm-stop` first, and `swarm-start` after.
 - If drone1 becomes unreachable:
@@ -118,7 +119,7 @@ Task B4, then stage 3 with the user (prompts in `docs/Development_tasks/parallel
 2. Run `make lint && make test` clean, plus `make verify HOST=drone1` with 0 FAIL.
 3. Commit in conventional commits, with the trailer `Co-Authored-By: Claude Sonnet <noreply@anthropic.com>`. Never push or merge.
 4. Rebase onto `automate-setup`, then run lint and test again.
-5. Post `READY: track/B <sha> (<milestone>)` and a 3-line evidence summary at the end of
+5. Post `READY: track/E <sha> (<milestone>)` and a 3-line evidence summary at the end of
    `/home/akalexsey/AI_Projects/swarm-coord/BOARD.md`.
 6. Report to the architect:
    - the PLAY RECAP lines verbatim;

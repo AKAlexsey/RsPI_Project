@@ -12,6 +12,10 @@ Keep it simple: **own branch, own folder, one drone lock, one board file.**
 | C | **ESP32 firmware** (JSON lines + UART OTA with rollback) | `/home/akalexsey/AI_Projects/swarm-esp32-fw` (separate git repo) | its own `main` | no (ESP32 on laptop USB) |
 | main tree | user's own work + architect (docs, reviews, merges) | `/home/akalexsey/AI_Projects/Swarm_Intelligence` | `automate-setup` | as needed (lock) |
 
+**Iteration 2 uses tracks D (FC), E (ToF, comm, API) and F (ESP32 firmware)**, with worktrees `swarm-wt-D`/`swarm-wt-E`. See
+[02_Iteration2_plan.md](../02_Iteration2_plan.md) §5 and [iteration2/](../iteration2/). Tracks A and B only finish their
+iteration 1 items (M7, A6).
+
 Start each track in its own terminal: `cd <folder> && claude --agent developer`, then paste the track prompt.
 Track C has no `.claude/agents` folder, so start it with plain `claude`.
 
@@ -63,7 +67,7 @@ flock -w 3600 $LOCK sh -c 'make deploy HOST=drone1 && ssh drone1.local "swarm-ru
 
 ## 4. File ownership (to avoid merge conflicts)
 
-**Iteration 2:** the ownership table in [02_Iteration2_plan.md](../02_Iteration2_plan.md) §5 replaces the one below for
+**Iteration 2 (tracks D, E, F):** the ownership table in [02_Iteration2_plan.md](../02_Iteration2_plan.md) §5 replaces the one below for
 new work. The rest of this file (lock, board, merge flow) still applies.
 
 | Track | Owns (creates/edits freely) |
