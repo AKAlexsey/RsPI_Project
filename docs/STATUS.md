@@ -87,7 +87,14 @@ Decided for the velocity program (part 2), user 2026-12-04:
 - **API:** a client library over the services, split into namespaces: `fc`, `esp32`, `tof`.
 - **Flow/lidar:** Matek 3901-L0X, wired to the FC (ArduPilot fuses it). The Pi only reads its results over MAVLink.
 - **Limits, all configurable:** max speed 10 km/h (2.8 m/s), max altitude 5 m (default, adjustable).
-- Open: the test site (indoor / outdoor), and how the pilot takes over a follower drone.
+- **Test site: indoors** (the user's flat), first flights with little movement. What gets tested: data exchange over the
+  mesh, collision avoidance (keep distance to obstacles), communication with the FC, the servo (gripper via the FC).
+  Indoors = optical flow + lidar only (about 2 m ceiling), accepted for now.
+- **Simulation:** the swarm logic runs in simulation with the devices simulated in software (no hardware). The API needs
+  a simulated backend next to the real services.
+- **Out of scope for iteration 2:** follower logic, automatic takeover, a swarm-wide stop/land over the mesh. Follower
+  takeover is manual: ELRS model match (a different receiver ID per drone) plus the goggles channel. The FC failsafes
+  stay failsafes only, not a control path.
 
 ## How to resume tomorrow
 
