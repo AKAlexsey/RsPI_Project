@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import re
 import struct
+from decimal import Decimal
 from typing import Any
 
 MAV_PARAM_TYPE_REAL32 = 9
@@ -104,15 +105,19 @@ def values_equal(ptype: int, fc_value: float, wanted: Number) -> bool:
 
 
 def _shortest_float32(value: float) -> str:
+    if value == 0:
+        return "-0.0" if math.copysign(1, value) < 0 else "0"
     for digits in range(1, 10):
         text = "%.*g" % (digits, value)
-        if f32(float(text)) == value:
-            break
-    if "e" in text or "E" in text:
-        text = format(float(text), "f")
-        if "." in text:
-            text = text.rstrip("0").rstrip(".")
-    return text if text not in ("", "-0") else "0"
+        try:
+            if f32(float(text)) == value:
+                break
+        except InvalidValue:
+            # A rounded decimal near float32's maximum can overflow; more digits recover the finite value.
+            continue
+    # Expand the exact decimal, without the default six-place rounding of float's "f" formatter.
+    return format(Decimal(text), "f")
+
 
 
 def format_value(ptype: int, value: float) -> str:

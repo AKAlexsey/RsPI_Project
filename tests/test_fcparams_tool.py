@@ -20,6 +20,7 @@ import json
 import os
 import re
 import subprocess
+import struct
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -828,3 +829,20 @@ def test_the_old_sysid_name_is_refused_on_a_4_7_fc(make_fc, run_json, wanted):
     fc = make_fc(params)
     rc, doc, _ = run_json("apply", wanted({"SYSID_THISMAV": 1}))
     assert rc == 4 and doc["reason"] == "unknown_parameter" and doc["unknown"] == ["SYSID_THISMAV"] and fc.set_names() == []
+
+
+@pytest.mark.parametrize("value", [1e-7, -1e-7, 1.234567e-5, -1.234567e-5, 2**-149, -2**-149,
+                                   2**-126, -2**-126, 3.4028234663852886e38, -3.4028234663852886e38, -0.0])
+def test_backup_restores_exact_float32(make_fc, run_json, value):
+    original = float32(value)
+    fc = make_fc({"VALUE": (original, REAL32)})
+    rc, dump, _ = run_json("dump")
+    assert rc == 0
+    assert struct.pack("<f", dump["params"]["VALUE"]) == struct.pack("<f", original)
+    rc, changed, _ = run_json("set", "VALUE", "2")
+    assert rc == 0 and fc.values["VALUE"] == 2
+    assert struct.pack("<f", changed["written"][0]["from"]) == struct.pack("<f", original)
+    rc, restored, _ = run_json("apply", changed["backup"])
+    assert rc == 0 and restored["changed"] is True
+    assert struct.pack("<f", fc.values["VALUE"]) == struct.pack("<f", original)
+    assert run_json("diff", changed["backup"])[0] == 0

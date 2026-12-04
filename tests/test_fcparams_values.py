@@ -1,5 +1,6 @@
 """fc-params building blocks: value types and the exact comparison, the .param text, backups, settings, the pure plan logic."""
 
+import json
 import math
 import random
 import struct
@@ -242,3 +243,28 @@ def test_namespace_noise_is_ignored():
     flags = vars(SimpleNamespace(command="diff", names=["A"], port=None, wanted="/x.json"))
     got = settings.resolve(flags, environ={"SWARM_ENV_FILE": "/nonexistent", "FC_PARAMS_ENV_FILE": "/nonexistent"})
     assert got.port == 14554 and got.wanted == "/x.json"
+
+
+# Bitwise equality also checks signed zero; sample exponents the old uniform samples missed.
+@pytest.mark.parametrize("bits", [0, 0x80000000, 1, 0x80000001, 0x00800000, 0x80800000,
+                                   0x7f7fffff, 0xff7fffff, 0x33d6bf95, 0xb3d6bf95, 0x374f2040])
+def test_finite_float32_dump_and_json_round_trip(bits):
+    value = struct.unpack("<f", struct.pack("<I", bits))[0]
+    params = {"VALUE": Param("VALUE", value, REAL32, 0)}
+    restored = engine.plan(engine.parse_wanted(engine.format_dump(params)), params)[0].wanted
+    assert struct.pack("<f", restored) == struct.pack("<I", bits)
+    report = json.loads(json.dumps(engine.Entry("VALUE", REAL32, value, value).as_dict()))
+    for key in ("fc", "wanted"):
+        assert struct.pack("<f", report[key]) == struct.pack("<I", bits)
+
+
+def test_deterministic_float32_bit_patterns_round_trip():
+    rng = random.Random(20261204)
+    for _ in range(4000):
+        bits = rng.getrandbits(32)
+        value = struct.unpack("<f", struct.pack("<I", bits))[0]
+        if not math.isfinite(value):
+            continue
+        text = values.format_value(REAL32, value)
+        assert struct.pack("<f", values.parse_number(text)) == struct.pack("<I", bits), hex(bits)
+        assert struct.pack("<f", json.loads(json.dumps(values.json_value(REAL32, value)))) == struct.pack("<I", bits)
