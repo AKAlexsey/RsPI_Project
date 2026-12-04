@@ -90,3 +90,31 @@ def test_publisher_fails_clearly_without_run_dir(monkeypatch, tmp_path):
     monkeypatch.setenv(bus.RUN_DIR_ENV, str(tmp_path / "missing"))
     with pytest.raises(zmq.ZMQError):
         bus.Publisher("x")
+
+
+def test_cmd_endpoint_uses_run_dir_and_validates(run_dir):
+    assert bus.cmd_endpoint("tof") == f"ipc://{run_dir}/tof.cmd.sock"
+    for bad in ["", "a/b", ".hidden", "../x"]:
+        with pytest.raises(ValueError):
+            bus.cmd_endpoint(bad)
+
+
+def test_now_ms_is_monotonic_milliseconds():
+    a = bus.now_ms()
+    time.sleep(0.01)
+    b = bus.now_ms()
+    assert isinstance(a, int) and b > a
+    assert abs(a - time.monotonic() * 1000) < 1000  # CLOCK_MONOTONIC, not wall time
+
+
+def test_publisher_snapshot_keeps_latest_payload_per_topic_and_skips_frames():
+    with bus.Publisher("tof") as pub:
+        assert pub.snapshot() == {}
+        pub.publish("tof.health", {"n": 1})
+        pub.publish("tof.health", {"n": 2})
+        pub.publish("tof.obstacles", {"sectors": []})
+        pub.publish("tof.frame", {"distance_mm": [1] * 16})
+        snap = pub.snapshot()
+        assert snap == {"tof.health": {"n": 2}, "tof.obstacles": {"sectors": []}}
+        snap["tof.health"]["n"] = 99  # a copy: callers can't change what the next snapshot returns
+        assert pub.snapshot()["tof.health"] == {"n": 2}
