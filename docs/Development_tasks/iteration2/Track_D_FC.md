@@ -95,7 +95,6 @@ on the board.
   - one lease;
   - clamps;
   - a setpoint timeout → hold;
-  - `SET_MODE` only in `follower`;
   - **never arm.**
 - **Role `fc_control`:**
   - `/etc/swarm/fc.env`: `fc_control_mode: pilot|follower`, the limits, the rates;

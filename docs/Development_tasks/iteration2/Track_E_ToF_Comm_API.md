@@ -97,6 +97,8 @@ the board.
 ### N7: `swarm-comm` real service (after Track F posts `FW READY` for N6)
 - Flash the new firmware with `make flash HOST=drone1`.
 - UART v2 client: hello/info, peers, `rx`, status → `esp32.*` on the bus; `send`/`broadcast` through the command channel.
+- **Drone state broadcast (bus contract §8.1):** build state v1 from this drone's `fc.*` topics and send it with UART
+  `set_state` every 200 ms. Peers appear with their state in `esp32.peer_state` and `drone.esp32.peers`.
 - An ESP32 reset is handled, and `esp32ctl flash` still works.
 - **The test needs a second ESP32 on the laptop's USB,** with Track F's firmware. The user provides the board; ask
   through the architect.

@@ -15,6 +15,25 @@ are in §9.
 
 ## 1. Model
 
+**The bus is inside one drone; the mesh is between drones.**
+
+```
+  drone 1 (one Pi)                                     drone 2 (one Pi)
+  ┌──────────────────────────────────────┐             ┌──────────────────────┐
+  │ programs ─┐                          │             │                      │
+  │           │ bus (this contract):     │             │        same          │
+  │           │ topics + commands        │             │                      │
+  │  swarm-fc  swarm-tof  swarm-comm ────┼─ESP32 ~~~ ESP-NOW mesh ~~~ ESP32 ───┤
+  └──────────────────────────────────────┘             └──────────────────────┘
+```
+
+- Commands on the bus (`set_velocity`, `gripper`, …) go from a program **to its own drone's** services. **No drone ever
+  commands another drone.**
+- Between drones there is only **data exchange** over the mesh (namespace `esp32`, §8). Every drone broadcasts its own
+  state, reads the others', and decides for itself.
+
+Inside one drone:
+
 ```
 programs (velocity_demo, later swarm logic) ── import swarm.api ──┐
                                                                    │ subscribe: telemetry topics
@@ -47,10 +66,16 @@ programs (velocity_demo, later swarm logic) ── import swarm.api ──┐
   | Field | Type | Meaning |
   |---|---|---|
   | `v` | int | Contract version, `1` |
-  | `ts` | float | Unix time in seconds (`time.time()`) when the service produced the message |
+  | `ts_ms` | int | When the service produced the message: **milliseconds of the system monotonic clock** (`time.monotonic_ns() // 1_000_000`, `CLOCK_MONOTONIC`) |
 
-- **Staleness:** a subscriber treats a topic as **stale** when `now - ts > stale_after`. By default `stale_after` is 3 ×
-  the topic's period, and at least 1 s. The values are in §3–§5. `swarm.api` exposes `.age_s` and `.stale` on every value.
+- **Why monotonic (user decision 2026-12-04):**
+  - All services and programs of one drone run on the same Pi, so they share this clock. No clock synchronisation is needed.
+  - The clock never jumps. The Pi has no battery-backed clock, and its wall time jumps when NTP corrects it after boot.
+  - `ts_ms` is used only for ordering and staleness, never as a date. journald records the wall time of every log line.
+  - Timestamps are **never compared between drones.** The mesh uses relative ages (`age_ms`).
+- **Staleness:** a subscriber treats a topic as **stale** when `now_ms - ts_ms > stale_after`. By default `stale_after`
+  is 3 × the topic's period, and at least 1 s. The values are in §4, §5 and §8. `swarm.api` exposes `.age_s` and
+  `.stale` on every value.
 - **Subscribers must ignore unknown fields.** New optional fields don't change `v` (§9).
 
 ## 3. Units and frames (all namespaces)
@@ -63,12 +88,13 @@ programs (velocity_demo, later swarm logic) ── import swarm.api ──┐
 | Angular rates | **deg/s** | |
 | Voltage, current | V, A | |
 | Time intervals | s (or `_ms` when the field name says so) | |
+| Timestamps | `ts_ms`: int, ms, monotonic (§2) | |
 
 **Frames:**
 
 | Frame | Axes | Used for |
 |---|---|---|
-| **Local NED** | x = north, y = east, z = down, origin = the EKF origin (≈ the takeoff point indoors) | `fc.local_position`. `alt_m` = −z = height above the origin |
+| **Local NED** | x = north, y = east, z = down, origin = the EKF origin (≈ the takeoff point indoors) | `fc.local_position`. `alt_m` = −z = height above the origin. **Each drone has its own origin, and indoors the position drifts slowly, so positions of two drones can't be compared.** Use it within one drone (velocity and altitude feedback, distance travelled). Relative positions between drones come later (UWB) |
 | **Body** | `forward`, `right`, `up`; yaw rate positive = clockwise seen from above | All movement commands (§4.2). Indoors there's no trustworthy north, so commands are body-relative |
 | **Sector yaw** | 0° = forward, positive clockwise (right), −180..180 | `tof.obstacles`, sensor mounting |
 
@@ -78,16 +104,15 @@ The names `forward`/`right`/`up` are used on purpose instead of signed NED value
 
 ### 4.1 Topics
 
-| Topic | Rate (default) | Payload (besides `v`, `ts`) |
+| Topic | Rate (default) | Payload (besides `v`, `ts_ms`) |
 |---|---|---|
 | `fc.status` | 2 Hz + on change | `connected` (bool, FC heartbeat within 3 s), `armed` (bool), `mode` (string, ArduCopter mode name e.g. `"GUIDED"`, `"LOITER"`), `guided` (bool), `system_status` (string, e.g. `"STANDBY"`, `"ACTIVE"`), `control_mode` (`"pilot"`\|`"follower"`), `lease` (`{"client": str, "expires_in_s": float}` or `null`), `limits` (`{"max_speed_mps", "max_climb_mps", "max_alt_m", "max_yaw_rate_dps"}`) |
 | `fc.attitude` | 10 Hz | `roll`, `pitch`, `yaw` (deg; yaw 0–360 from the FC heading), `roll_rate`, `pitch_rate`, `yaw_rate` (deg/s) |
 | `fc.local_position` | 10 Hz | `x`, `y`, `z` (m, NED), `vx`, `vy`, `vz` (m/s, NED), `alt_m` (= −z), `valid` (bool: the EKF has a position) |
-| `fc.rangefinder` | 10 Hz | `distance_m`, `min_m`, `max_m`, `valid` (bool: within min..max). From the downward `DISTANCE_SENSOR` (Matek 3901-L0X) |
-| `fc.flow` | 5 Hz, if the FC sends it | `quality` (0–255), `valid` (bool) |
-| `fc.battery` | 1 Hz | `voltage_v`, `current_a` (or `null`), `remaining_pct` (or `null`) |
+| `fc.lidar_altitude` | 10 Hz | `altitude_m`, `min_m`, `max_m`, `valid` (bool: within min..max). The raw downward lidar distance from the Matek 3901-L0X (`DISTANCE_SENSOR`). It equals the height above the floor while the drone is level |
+| `fc.flow` | 5 Hz, if the FC sends it | `quality` (0–255), `valid` (bool). The optical-flow quality of the Matek camera: does the floor have enough texture and light for position hold? Low quality = indoor position hold is unreliable, so a program should hold or stop |
+| `fc.battery` | 1 Hz | `voltage_v`, `current_a` (or `null`), `remaining_pct` (or `null`). For this drone's programs (don't start, or hold, on a low battery), and `battery_pct` in the drone state broadcast (§8.1) |
 | `fc.gps` | 1 Hz, if present | `fix_type` (int, 0–6), `satellites`, `lat`, `lon` (deg), `alt_msl_m`, `hdop` |
-| `fc.esc` | 2 Hz, if the ESCs report telemetry | `rpm` (list per motor), `temp_c` (list or `null`) |
 | `fc.event` | on event | `severity` (`"emergency"` … `"debug"`), `text` (from `STATUSTEXT`) |
 | `fc.service` | 1 Hz | the common service health (§7) |
 
@@ -106,11 +131,12 @@ The common commands (§6) apply too. "Lease" means the request must carry `"leas
 | `set_velocity` | `forward`, `right`, `up` (m/s), `yaw_rate` (deg/s, default 0) | lease + `GUIDED` + armed | `{"applied": {...}, "clamped": bool}`. **Must be repeated at least every `setpoint_timeout_s`** (default 0.5 s); otherwise the service sends hold. Setting `up` cancels an altitude target |
 | `set_altitude` | `alt_m` (m above the EKF origin), `climb_mps` (optional, ≤ the limit) | lease + `GUIDED` + armed | `{"applied": {...}, "clamped": bool}`. The vertical axis follows the target until the next `up` or `hold`. The horizontal axis keeps the last `set_velocity` (still under the setpoint timeout) |
 | `hold` | – | lease (accepted in any mode; a no-op outside `GUIDED`) | `{}`. Zero velocity, keep the current altitude |
-| `set_mode` | `mode` (`"GUIDED"`, `"LOITER"`, `"BRAKE"`, `"LAND"`) | lease + **`control_mode = follower`** | `{"mode": ...}` after the FC confirms (≤ 2 s). Error `not_allowed` in `pilot` mode |
 | `gripper` | `action` (`"open"`\|`"close"`) | lease (any mode; bench tests need the propellers off) | `{"action": ...}` after `COMMAND_ACK` (≤ 2 s). `MAV_CMD_DO_GRIPPER` |
 
 **Safety rules (inside `swarm-fc`; clients can't bypass them):**
-1. **No arm or disarm command exists** in v1 (decision D1).
+1. **No arm or disarm command and no mode command exist** in v1. The pilot arms and switches modes on the transmitter
+   (decision D1). `control_mode` (`pilot`/`follower`) is configurable and reported in `fc.status`. A mode command for
+   follower drones comes with the later follower logic (a contract change).
 2. **Clamps:** the horizontal speed `√(forward²+right²)` ≤ `max_speed_mps` (default 0.5); `|up|` ≤ `max_climb_mps`
    (default 0.3); `|yaw_rate|` ≤ `max_yaw_rate_dps` (default 45); `alt_m` ≤ `max_alt_m` (default 1.5). An `up` that
    would climb above `max_alt_m` is cut to 0. A clamp is **not an error**: the reply says `"clamped": true`.
@@ -122,7 +148,7 @@ The common commands (§6) apply too. "Lease" means the request must carry `"leas
 
 ## 5. Namespace `tof` (`swarm-tof`, Track E)
 
-| Topic | Rate (default) | Payload (besides `v`, `ts`) |
+| Topic | Rate (default) | Payload (besides `v`, `ts_ms`) |
 |---|---|---|
 | `tof.frame` | each sensor at its own rate (target 10–15 Hz) | `sensor` (int, index in the inventory list), `channel` (mux channel), `yaw_deg`, `res` (4 or 8), `distance_mm` (list of res×res ints, row-major as delivered by the sensor), `status` (list of res×res ints, ST status codes) |
 | `tof.obstacles` | 10 Hz | `sectors`: list of `{"yaw_deg", "width_deg", "min_m", "valid"}`, one per configured sensor (center yaw, horizontal FOV, nearest valid distance); `min_range_m`, `max_range_m` (sensor limits). `valid=false` = no usable data in that sector |
@@ -157,9 +183,8 @@ The common commands (§6) apply too. "Lease" means the request must carry `"leas
 ```
 
 **Timing:**
-- The service replies within **200 ms**. A command that takes longer (`set_mode`, `gripper`) replies when it's done,
-  ≤ 2 s.
-- The client gives up after a timeout (default 1 s; `set_mode` and `gripper` 3 s) and raises an error. A late reply is
+- The service replies within **200 ms**. A command that takes longer (`gripper`) replies when it's done, ≤ 2 s.
+- The client gives up after a timeout (default 1 s; `gripper` 3 s) and raises an error. A late reply is
   dropped by `id`.
 
 **Error codes:**
@@ -173,7 +198,7 @@ The common commands (§6) apply too. "Lease" means the request must carry `"leas
 | `lease_held` | Another client holds the lease (`held_by` in `error`) |
 | `not_guided` | A movement command while the FC isn't in `GUIDED` |
 | `not_armed` | A movement command while disarmed |
-| `not_allowed` | Forbidden by policy (e.g. `set_mode` in `pilot` mode) |
+| `not_allowed` | Forbidden by policy (reserved; e.g. a future mode command in `pilot` mode) |
 | `fc_unavailable` / `device_unavailable` | The device is disconnected |
 | `rejected` | The device refused (e.g. a `COMMAND_ACK` failure; `msg` has the reason) |
 | `internal` | A bug in the service; it's logged |
@@ -187,19 +212,19 @@ The common commands (§6) apply too. "Lease" means the request must carry `"leas
 | `snapshot` | `{"topics": {"<topic>": <latest payload>, ...}}`: the latest payload of every topic of this namespace (no `frame` topics). For late subscribers and the API's start-up |
 
 ## 7. Service health (`<ns>.service`, 1 Hz, every service)
-`{"v":1, "ts":…, "state": "starting"|"ok"|"degraded"|"error", "detail": str, "uptime_s": float, "seq": int}`.
+`{"v":1, "ts_ms":…, "state": "starting"|"ok"|"degraded"|"error", "detail": str, "uptime_s": float, "seq": int}`.
 - `degraded` = running but the device is missing or partly working (e.g. no FC heartbeat, a ToF sensor missing).
 - This replaces the iteration 1 stub topic `<name>.heartbeat`.
 
 ## 8. Namespace `esp32` (`swarm-comm`, Track E)
 Mesh between drones over the ESP32 (UART protocol v2, [esp32_uart_protocol.md](esp32_uart_protocol.md) §8).
 
-| Topic | Rate (default) | Payload (besides `v`, `ts`) |
+| Topic | Rate (default) | Payload (besides `v`, `ts_ms`) |
 |---|---|---|
 | `esp32.link` | on change + every 5 s | `connected` (bool), `proto` (int), `fw`, `id`, `mac`, `caps` (list), `uptime_s` |
 | `esp32.peers` | 1 Hz + on change | `peers`: list of `{"id", "mac", "rssi_dbm", "last_seen_s", "state": "active"\|"lost"}` |
 | `esp32.rx` | per message | `from` (peer id), `mac`, `rssi_dbm`, `seq` (int), `data` (object) |
-| `esp32.peer_state` | per received state, ≤ the mesh `state_hz` per peer | `from`, `mac`, `rssi_dbm`, `age_ms`, `data` (object) |
+| `esp32.peer_state` | per received state, ≤ the mesh `state_hz` per peer | `from`, `mac`, `rssi_dbm`, `age_ms`, `data` (the peer's **drone state v1**, §8.1) |
 | `esp32.tx` | per `send` result | `seq`, `to`, `ok` (bool), `reason` (or `null`) |
 | `esp32.status` | every 5 s | the firmware counters: `tx_ok`, `tx_fail`, `rx`, `uart_drops`, `state_stale`, `channel`, `tx_power_dbm` |
 | `esp32.service` | 1 Hz | the common service health (§7) |
@@ -209,10 +234,36 @@ Mesh between drones over the ESP32 (UART protocol v2, [esp32_uart_protocol.md](e
 | `cmd` | `args` | Result |
 |---|---|---|
 | `send` | `to` (peer id, or `"*"` for all), `data` (object, compact JSON ≤ **180 bytes**) | `{"seq": n}` when queued. The delivery result follows as `esp32.tx`; a unicast is MAC-acknowledged, a broadcast only reports "transmitted" |
-| `set_state` | `data` (object, ≤ 180 bytes) | `{}`. The firmware rebroadcasts the latest state at `state_hz`. **Call it at least every 0.5 s** (`state_max_age_ms`, UART v2 §8.1): a state that isn't refreshed stops being broadcast, so peers never see an old state as current |
 | `peers` | – | `{"peers": [...]}` (same shape as the topic) |
 
-No lease: the mesh commands can't move the drone.
+No lease: the mesh commands can't move the drone. Messages from other drones (`esp32.rx`) are **information**: a drone
+never treats them as commands for its FC.
+
+### 8.1 Drone state broadcast (automatic)
+Every drone **announces its own state to all peers**, without any program having to do it:
+- `swarm-comm` builds the state from its own drone's `fc.status`, `fc.lidar_altitude` and `fc.battery`, and sends it to
+  the ESP32 (UART v2 `set_state`) every 200 ms (`state_hz` 5).
+- The firmware broadcasts it. If `swarm-comm` or the Pi stops, the broadcast stops within `state_max_age_ms` (500 ms;
+  UART v2 §8.1), so peers never see an old state as current.
+- Other drones receive it as `esp32.peer_state`.
+
+**Drone state v1** (compact JSON, about 100 bytes, limit 180):
+
+| Field | Type | From |
+|---|---|---|
+| `sv` | int | State schema version, `1` |
+| `id` | str | `drone_id` |
+| `fc` | bool | `fc.status.connected` (and fresh) |
+| `armed` | bool or `null` | `fc.status.armed` (`null` if the FC data is stale) |
+| `mode` | str or `null` | `fc.status.mode` |
+| `guided` | bool or `null` | `fc.status.guided`: "the pilot handed this drone over" |
+| `alt_m` | float or `null` | `fc.lidar_altitude.altitude_m` if valid, rounded to 0.01 |
+| `bat_pct` | int or `null` | `fc.battery.remaining_pct` |
+
+- New optional fields can be added without bumping `sv`. Removing or renaming one bumps `sv`.
+- A program can't change the state in v1. A later stage may add program-defined fields (a contract change).
+- **Radio and power cost:** one ESP-NOW frame of about 120 bytes every 200 ms is under 0.1 % airtime. The ESP32 radio
+  listens all the time anyway, so the extra energy is negligible next to the motors.
 
 ## 9. Versioning and changes
 - `v` in every payload and request is the contract version, `1`.
@@ -229,10 +280,10 @@ No lease: the mesh commands can't move the drone.
 
 | API | Bus |
 |---|---|
-| `drone.fc.status`, `.attitude`, `.position`, `.rangefinder`, `.battery`, `.gps`, `.esc`, `.events` | `fc.*` topics (latest value, `.age_s`, `.stale`) |
+| `drone.fc.status`, `.attitude`, `.position`, `.lidar_altitude`, `.flow`, `.battery`, `.gps`, `.events` | `fc.*` topics (latest value, `.age_s`, `.stale`) |
 | `drone.fc.control()` (a context manager: `acquire` … `release`, auto-renew) | `acquire`/`renew`/`release` |
-| `ctl.set_velocity(forward, right, up, yaw_rate)`, `ctl.set_altitude(alt_m)`, `ctl.hold()`, `ctl.set_mode(m)`, `ctl.gripper("open")` | the `fc` commands |
+| `ctl.set_velocity(forward, right, up, yaw_rate)`, `ctl.set_altitude(alt_m)`, `ctl.hold()`, `ctl.gripper("open")` | the `fc` commands |
 | `drone.tof.obstacles`, `.health`, `.on_frame(cb)` | `tof.*` |
-| `drone.esp32.peers`, `.link`, `.on_message(cb)`, `.on_peer_state(cb)`, `.send(to, data)`, `.set_state(data)` | `esp32.*` |
+| `drone.esp32.peers` (with each peer's latest state v1: `guided`, `alt_m`, …), `.link`, `.on_message(cb)`, `.on_peer_state(cb)`, `.send(to, data)` | `esp32.*` |
 
 Errors raise typed exceptions named after the error codes (e.g. `NotGuided`, `LeaseHeld`).

@@ -80,7 +80,7 @@ E0 is a small first task of Track E: the bus command channel code (§4.1).
 
 1. **`docs/contracts/swarm_bus.md` (v1):**
    - the topics and JSON payloads of every namespace:
-     - `fc.*`: state, attitude, position/velocity, rangefinder, battery, mode, armed, control status;
+     - `fc.*`: state, attitude, position/velocity, lidar altitude, flow, battery, mode, armed, control status;
      - `tof.*`: frames, obstacles per sector, health;
      - `esp32.*`: peers, received messages, link status;
    - the **command channel:** request/reply, with ack/error and timeouts;
@@ -139,7 +139,6 @@ Track D's N3 command part uses it.
   - **one controlling client at a time** (a lease);
   - every setpoint is clamped to the limits (D5);
   - a setpoint timeout makes the drone hold;
-  - `SET_MODE` is allowed only in `follower`;
   - **arming is never done.**
 - **Control mode and limits configuration** (D1, D5):
   - inventory defaults (`fc_control_mode: pilot`, `fc_max_speed_mps: 0.5`, `fc_max_alt_m: 1.5`, …);
@@ -198,6 +197,7 @@ Track D's N3 command part uses it.
 ### N7: `swarm-comm` real service (Track E)
 - Owns `/dev/serial0`. Speaks UART v2: hello/info, peers, `rx`, status.
 - Publishes `esp32.*` on the bus. Serves `send`/`broadcast` through the command channel.
+- Broadcasts this drone's **state v1** automatically every 200 ms (bus contract §8.1), so every peer sees `guided`, `armed`, `mode`, `alt_m`, `bat_pct`.
 - Stays compatible with `esp32ctl flash`, which stops the service while flashing.
 - **Acceptance (on drone1, after `make flash` with the N6 firmware):**
   - a message from the laptop ESP32 appears on the bus;
@@ -206,7 +206,7 @@ Track D's N3 command part uses it.
 
 ### N8: API library `swarm.api` (Track E)
 - `Drone()` with the namespaces:
-  - `drone.fc`: state, attitude, position, velocity, rangefinder, battery, mode, armed; `set_velocity`, `set_altitude`, `hold`, `gripper.open/close`, `set_mode` (follower only);
+  - `drone.fc`: state, attitude, position, velocity, lidar altitude, battery, mode, armed; `set_velocity`, `set_altitude`, `hold`, `gripper.open/close`;
   - `drone.tof`: frames, obstacles, health;
   - `drone.esp32`: peers, `on_message`, `send`, `broadcast`.
 - Types come from the contract, with staleness, and sync calls with timeouts.
