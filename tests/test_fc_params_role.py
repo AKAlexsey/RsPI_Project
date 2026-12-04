@@ -1,6 +1,6 @@
 """fc_params role on the laptop (N2a phase 1): the real tasks, templates and verify decisions run against fixtures, no drone.
 
-* the wanted file: merge order sets -> enabled -> host, SYSID_THISMAV only from fc_sysid, byte-identical rendering;
+* the wanted file: merge order sets -> enabled -> host, MAV_SYSID only from fc_sysid, byte-identical rendering;
 * the flow (compare / apply / backups) runs the real tasks with a fake `fc-params` wrapper that logs its calls;
 * the verify decisions (the `Derive` / `Record` steps) run against registered probe results;
 * the shared files: params endpoint 14554, features, site.yml, verify_roles, .gitignore.
@@ -79,7 +79,7 @@ SHARED = {"swarm_user": "akalexsey", "swarm_etc": "/etc/swarm", "swarm_state": "
 # ------------------------------------------------------------------------------------------------------------------------
 
 WANTED_TASKS = ["Check the vehicle id and the params endpoint", "Check that fc_sysid is unique across the drones of this play",
-                "Check the parameter sets", "Merge the wanted parameter values", "Render the wanted parameter file"]
+                "Check the Matek serial port when the flow_matek set is enabled", "Check the parameter sets", "Merge the wanted parameter values", "Render the wanted parameter file"]
 
 
 def _wanted_tasks(out):
@@ -116,7 +116,7 @@ def test_the_wanted_file_merges_sets_then_enabled_order_then_host(tmp_path):
     }
     _, text, info = _wanted(tmp_path, variables)
     # a later set wins over an earlier one, the host wins over every set, a set that is not enabled is not in the file
-    assert text == {"A": 1, "B": 2, "C": 30, "D": 2, "E": 5, "SYSID_THISMAV": 3}
+    assert text == {"A": 1, "B": 2, "C": 30, "D": 2, "E": 5, "MAV_SYSID": 3}
     assert info["wanted"] == text
 
 
@@ -127,8 +127,8 @@ def test_the_order_of_the_enabled_list_decides(tmp_path):
 
 
 def test_sysid_this_mav_comes_from_fc_sysid(tmp_path):
-    assert _wanted(tmp_path, {"fc_sysid": 7})[1] == {"SYSID_THISMAV": 7}
-    assert _wanted(tmp_path, {"fc_sysid": "7"})[1] == {"SYSID_THISMAV": 7}   # an int in the file even from a string
+    assert _wanted(tmp_path, {"fc_sysid": 7})[1] == {"MAV_SYSID": 7}
+    assert _wanted(tmp_path, {"fc_sysid": "7"})[1] == {"MAV_SYSID": 7}   # an int in the file even from a string
 
 
 def test_a_missing_fc_sysid_fails_and_never_becomes_one(tmp_path):
@@ -196,8 +196,8 @@ def test_one_drone_without_fc_sysid_fails_that_drone(tmp_path):
 
 
 @pytest.mark.parametrize("variables", [
-    {"fc_params_sets": {"s": {"SYSID_THISMAV": 9}}, "fc_params_enabled_sets": ["s"], "fc_sysid": 1},
-    {"fc_params_host": {"SYSID_THISMAV": 9}, "fc_sysid": 1},
+    {"fc_params_sets": {"s": {"MAV_SYSID": 9}}, "fc_params_enabled_sets": ["s"], "fc_sysid": 1},
+    {"fc_params_host": {"MAV_SYSID": 9}, "fc_sysid": 1},
     {"fc_params_enabled_sets": ["missing"]},
     {"fc_params_sets": {"s": "not a mapping"}, "fc_params_enabled_sets": ["s"]},
     {"fc_params_host": ["not", "a", "mapping"]},
@@ -211,15 +211,15 @@ def test_invalid_parameter_data_fails_before_any_file_is_written(tmp_path, varia
 
 def test_the_same_sysid_in_a_set_is_accepted(tmp_path):
     """Asking for the value fc_sysid already gives is not a second source."""
-    assert _wanted(tmp_path, {"fc_params_sets": {"s": {"SYSID_THISMAV": 2}}, "fc_params_enabled_sets": ["s"], "fc_sysid": 2})[1] == {
-        "SYSID_THISMAV": 2}
+    assert _wanted(tmp_path, {"fc_params_sets": {"s": {"MAV_SYSID": 2}}, "fc_params_enabled_sets": ["s"], "fc_sysid": 2})[1] == {
+        "MAV_SYSID": 2}
 
 
 def test_rendering_is_byte_identical_and_a_second_render_changes_nothing(tmp_path):
     a, b = tmp_path / "a", tmp_path / "b"
     a.mkdir(), b.mkdir()
-    sets_a = {"s": {"WPNAV_SPEED": 50, "FENCE_ALT_MAX": 1.5, "AAA": 0.1}}
-    sets_b = {"s": {"AAA": 0.1, "FENCE_ALT_MAX": 1.5, "WPNAV_SPEED": 50}}     # same data, another key order
+    sets_a = {"s": {"WP_SPD": 50, "FENCE_ALT_MAX": 1.5, "AAA": 0.1}}
+    sets_b = {"s": {"AAA": 0.1, "FENCE_ALT_MAX": 1.5, "WP_SPD": 50}}     # same data, another key order
     _, _, info_a = _wanted(a, {"fc_params_sets": sets_a, "fc_params_enabled_sets": ["s"]})
     _, _, info_b = _wanted(b, {"fc_params_sets": sets_b, "fc_params_enabled_sets": ["s"]})
     assert (a / "fc_params.json").read_bytes() == (b / "fc_params.json").read_bytes()
@@ -230,23 +230,23 @@ def test_rendering_is_byte_identical_and_a_second_render_changes_nothing(tmp_pat
 
 def test_the_inventory_gives_the_indoor_limits_from_the_two_variables(tmp_path):
     _, text, _ = _wanted(tmp_path, {"fc_sysid": 1}, include_inventory=True)
-    assert text == {"FENCE_ALT_MAX": 1.5, "SYSID_THISMAV": 1, "WPNAV_SPEED": 50}
+    assert text == {"FENCE_ALT_MAX": 1.5, "MAV_SYSID": 1, "WP_SPD": 0.5}
     _, text, _ = _wanted(tmp_path, {"fc_max_alt_m": 2.0, "fc_max_speed_mps": 0.8}, include_inventory=True)
-    assert text["FENCE_ALT_MAX"] == 2.0 and text["WPNAV_SPEED"] == 80
+    assert text["FENCE_ALT_MAX"] == 2.0 and text["WP_SPD"] == 0.8
 
 
 def test_the_inventory_has_no_n2b_parameters():
     """D1 section 5: FENCE_ENABLE/TYPE/ACTION, LOIT_* and every N2b parameter are not in the file, not even as comments."""
     text = (GROUP_VARS / "fc_params.yml").read_text()
-    for forbidden in ("FENCE_ENABLE", "FENCE_TYPE", "FENCE_ACTION", "LOIT_", "GRIP_", "SERVO", "EK3_", "RNGFND", "PRX", "AVOID_", "FLOW_TYPE"):
+    for forbidden in ("FENCE_ENABLE", "FENCE_TYPE", "FENCE_ACTION", "LOIT_", "GRIP_", "SERVO", "EK3_", "PRX", "AVOID_"):
         assert forbidden not in text
     data = _load(GROUP_VARS / "fc_params.yml")
     assert data["fc_params_enabled_sets"] == ["base", "limits_indoor"]
-    assert set(data["fc_params_sets"]["limits_indoor"]) == {"FENCE_ALT_MAX", "WPNAV_SPEED"}
+    assert set(data["fc_params_sets"]["limits_indoor"]) == {"FENCE_ALT_MAX", "WP_SPD"}
     assert data["fc_params_host"] == {}
     limits = data["fc_params_sets"]["limits_indoor"]      # derived from the two variables (100 is only cm per m)
-    assert "fc_max_alt_m" in limits["FENCE_ALT_MAX"] and "fc_max_speed_mps" in limits["WPNAV_SPEED"]
-    assert not isinstance(limits["FENCE_ALT_MAX"], int | float) and not isinstance(limits["WPNAV_SPEED"], int | float)
+    assert "fc_max_alt_m" in limits["FENCE_ALT_MAX"] and "fc_max_speed_mps" in limits["WP_SPD"]
+    assert not isinstance(limits["FENCE_ALT_MAX"], int | float) and not isinstance(limits["WP_SPD"], int | float)
 
 
 # ------------------------------------------------------------------------------------------------------------------------
@@ -333,13 +333,13 @@ def test_wrapper_without_the_venv_or_the_tool_exits_2_with_a_hint(tmp_path):
 # the flow, with a fake wrapper
 # ------------------------------------------------------------------------------------------------------------------------
 
-DIFF_3 = {"result": "diff", "in_sync": False, "checked": 3, "count": 2, "reboot_required": ["SYSID_THISMAV"], "exit": 3,
+DIFF_3 = {"result": "diff", "in_sync": False, "checked": 3, "count": 2, "reboot_required": ["MAV_SYSID"], "exit": 3,
           "differences": [{"name": "FENCE_ALT_MAX", "type": "REAL32", "fc": 1.0, "wanted": 1.5},
-                          {"name": "SYSID_THISMAV", "type": "INT8", "fc": 1, "wanted": 2}]}
+                          {"name": "MAV_SYSID", "type": "INT8", "fc": 1, "wanted": 2}]}
 DIFF_0 = {"result": "ok", "in_sync": True, "checked": 3, "count": 0, "differences": [], "reboot_required": [], "exit": 0}
-APPLY_OK = {"result": "ok", "changed": True, "checked": 3, "reboot_required": ["SYSID_THISMAV"], "rebooted": False, "exit": 0,
+APPLY_OK = {"result": "ok", "changed": True, "checked": 3, "reboot_required": ["MAV_SYSID"], "rebooted": False, "exit": 0,
             "backup": "/x/h-1.param", "written": [{"name": "FENCE_ALT_MAX", "from": 1.0, "to": 1.5, "type": "REAL32"},
-                                                  {"name": "SYSID_THISMAV", "from": 1, "to": 2, "type": "INT8"}]}
+                                                  {"name": "MAV_SYSID", "from": 1, "to": 2, "type": "INT8"}]}
 
 
 class Flow:
@@ -374,7 +374,7 @@ class Flow:
         (self.dir / f"{command}.err").write_text(stderr)
 
     def backup(self, name="h-20261204T101500123Z.param"):
-        (self.backups / name).write_text("SYSID_THISMAV,1\n")
+        (self.backups / name).write_text("MAV_SYSID,1\n")
 
     def calls(self):
         return [line.split() for line in self.log.read_text().splitlines()]
@@ -383,7 +383,7 @@ class Flow:
         return {**SHARED, "fc_params_wrapper_path": str(self.wrapper), "fc_params_wanted_path": str(self.dir / "wanted.json"),
                 "swarm_venv": str(self.dir / "venv"), "swarm_app_dir": str(self.dir / "app"),
                 "fc_params_backup_dir": str(self.backups), "fc_params_fetch_dir": str(self.fetch),
-                "fc_params_wanted": {"SYSID_THISMAV": 2, "FENCE_ALT_MAX": 1.5, "WPNAV_SPEED": 50}, **extra}
+                "fc_params_wanted": {"MAV_SYSID": 2, "FENCE_ALT_MAX": 1.5, "WP_SPD": 50}, **extra}
 
     def run(self, check=False, expect_ok=True, **extra):
         tasks = _tasks_from("Check that the fc-params tool can run")
@@ -405,9 +405,9 @@ def test_a_real_run_applies_once_warns_about_the_reboot_and_fetches_the_backup(f
     assert calls[0] == ["diff", "-", "--json"]
     assert calls[1] == ["apply", str(flow.dir / "wanted.json"), "--json"]
     assert not any("--reboot" in c for c in calls)
-    assert json.loads((flow.dir / "diff.stdin").read_text()) == {"FENCE_ALT_MAX": 1.5, "SYSID_THISMAV": 2, "WPNAV_SPEED": 50}
-    assert "SYSID_THISMAV" in first.stdout and "NOT rebooted" in first.stdout
-    assert (flow.fetch / "localhost/h-20261204T101500123Z.param").read_text() == "SYSID_THISMAV,1\n"
+    assert json.loads((flow.dir / "diff.stdin").read_text()) == {"FENCE_ALT_MAX": 1.5, "MAV_SYSID": 2, "WP_SPD": 50}
+    assert "MAV_SYSID" in first.stdout and "NOT rebooted" in first.stdout
+    assert (flow.fetch / "localhost/h-20261204T101500123Z.param").read_text() == "MAV_SYSID,1\n"
     assert _recap(first)["changed"] == 2                          # the apply and the new backup
 
     # the second run: nothing differs -> no apply, nothing changed, the backup is not fetched again
@@ -434,8 +434,8 @@ def test_check_mode_reports_the_differences_and_never_applies_or_fetches(flow):
     flow.backup()
     result = flow.run(check=True)
     assert [c[0] for c in flow.calls()] == ["diff"]
-    assert "FENCE_ALT_MAX: FC 1.0, wanted 1.5" in result.stdout and "SYSID_THISMAV: FC 1, wanted 2" in result.stdout
-    assert "SYSID_THISMAV. The role never reboots" in result.stdout.replace("\n", " ") or "never reboots" in result.stdout
+    assert "FENCE_ALT_MAX: FC 1.0, wanted 1.5" in result.stdout and "MAV_SYSID: FC 1, wanted 2" in result.stdout
+    assert "MAV_SYSID. The role never reboots" in result.stdout.replace("\n", " ") or "never reboots" in result.stdout
     assert _recap(result)["changed"] == 1
     assert not flow.fetch.exists()
 
@@ -458,11 +458,11 @@ def test_an_armed_fc_fails_the_run_with_a_clear_message(flow):
 
 def test_a_failure_after_some_writes_names_them(flow):
     flow.answer("diff", DIFF_3, rc=3)
-    flow.answer("apply", {"result": "error", "reason": "readback_mismatch", "error": "WPNAV_SPEED: wrote 50, the read-back is 40", "exit": 2,
-                          "written": [{"name": "FENCE_ALT_MAX"}], "parameter": "WPNAV_SPEED"}, rc=2)
+    flow.answer("apply", {"result": "error", "reason": "readback_mismatch", "error": "WP_SPD: wrote 50, the read-back is 40", "exit": 2,
+                          "written": [{"name": "FENCE_ALT_MAX"}], "parameter": "WP_SPD"}, rc=2)
     result = flow.run(expect_ok=False)
     text = result.stdout.replace("\n", " ")
-    assert "ERROR" in text and "WPNAV_SPEED: wrote 50" in text and "FENCE_ALT_MAX" in text
+    assert "ERROR" in text and "WP_SPD: wrote 50" in text and "FENCE_ALT_MAX" in text
 
 
 UNREACHABLE = {"result": "error", "reason": "unreachable", "error": "no autopilot heartbeat from sysid 1", "exit": 2}
@@ -568,7 +568,7 @@ def _verify(tmp_path, cases):
 
 def test_verify_decisions(tmp_path):
     in_sync = {"result": "ok", "checked": 3, "differences": [], "reboot_required": []}
-    drift = {"result": "diff", "checked": 3, "differences": [{"name": "WPNAV_SPEED"}, {"name": "FENCE_ALT_MAX"}]}
+    drift = {"result": "diff", "checked": 3, "differences": [{"name": "WP_SPD"}, {"name": "FENCE_ALT_MAX"}]}
     unknown = {"result": "refused", "reason": "unknown_parameter", "error": "the FC has no parameter FOO", "unknown": ["FOO"]}
     gone = {"result": "error", "reason": "unreachable", "error": "no autopilot heartbeat from sysid 1 compid 1"}
     cases = [
@@ -599,7 +599,7 @@ def test_verify_decisions(tmp_path):
         ["FAIL", "WARN", "WARN", "WARN"],
     ]
     assert {r["role"] for group in rows for r in group} == {"fc_params"}
-    assert "WPNAV_SPEED" in rows[1][2]["detail"] and "FENCE_ALT_MAX" in rows[1][2]["detail"] and "2 of 3" in rows[1][2]["detail"]
+    assert "WP_SPD" in rows[1][2]["detail"] and "FENCE_ALT_MAX" in rows[1][2]["detail"] and "2 of 3" in rows[1][2]["detail"]
     assert "FOO" in rows[2][2]["detail"]
     assert "no autopilot heartbeat" in rows[3][1]["detail"] and "fc_params_require_fc is false" in rows[3][1]["detail"]
     assert "wrapper or wanted file missing" in rows[6][1]["detail"] and "/usr/local/bin/fc-params missing" in rows[6][0]["detail"]
@@ -674,3 +674,62 @@ def test_the_port_follows_the_params_endpoint_of_the_inventory(tmp_path):
     moved = [{**e, "port": 15000} if e["name"] == "params" else e for e in ENDPOINTS]
     text = _render(tmp_path, "fc_params.env.j2", {"mavlink_router_endpoints": moved}).read_text()
     assert "FC_PARAMS_PORT=15000" in text
+
+
+# ------------------------------------------------------------------------------------------------------------------------
+# the flow_matek set (D2 step 3): defined, not enabled, needs the serial port
+# ------------------------------------------------------------------------------------------------------------------------
+
+MATEK = {"SERIAL{matek}_PROTOCOL": 32, "SERIAL{matek}_BAUD": 115, "FLOW_TYPE": 7, "RNGFND1_TYPE": 32}
+
+
+def test_the_flow_matek_set_is_defined_but_not_enabled():
+    data = _load(GROUP_VARS / "fc_params.yml")
+    assert data["fc_params_sets"]["flow_matek"] == MATEK
+    assert "flow_matek" not in data["fc_params_enabled_sets"]
+    assert _load(ROLE / "defaults/main.yml")["fc_params_matek_serial"] is None
+    # nothing else of N2b came with it
+    assert set(data["fc_params_sets"]) == {"base", "limits_indoor", "flow_matek"}
+
+
+def test_the_inventory_wanted_file_has_no_matek_parameter(tmp_path):
+    _, text, _ = _wanted(tmp_path, {}, include_inventory=True)
+    assert not [name for name in text if name.startswith(("SERIAL", "FLOW", "RNGFND"))]
+
+
+def test_enabling_flow_matek_without_the_serial_fails(tmp_path):
+    variables = {"fc_params_sets": {"flow_matek": MATEK}, "fc_params_enabled_sets": ["flow_matek"]}
+    result, text, _ = _wanted(tmp_path, variables, expect_ok=False)
+    assert result.returncode != 0 and text is None
+    assert "fc_params_matek_serial" in result.stdout and "flow_matek" in result.stdout
+    assert not (tmp_path / "fc_params.json").exists()
+
+
+@pytest.mark.parametrize("serial", ["x", 0, -1, 10, "", "3.5"], ids=["text", "zero", "negative", "ten", "empty", "float"])
+def test_enabling_flow_matek_with_an_unusable_serial_fails(tmp_path, serial):
+    variables = {"fc_params_sets": {"flow_matek": MATEK}, "fc_params_enabled_sets": ["flow_matek"], "fc_params_matek_serial": serial}
+    result, text, _ = _wanted(tmp_path, variables, expect_ok=False)
+    assert result.returncode != 0 and text is None
+
+
+def test_enabling_flow_matek_with_a_serial_writes_that_port(tmp_path):
+    variables = {"fc_params_sets": {"flow_matek": MATEK}, "fc_params_enabled_sets": ["flow_matek"], "fc_params_matek_serial": 3}
+    _, text, _ = _wanted(tmp_path, variables)
+    assert text == {"FLOW_TYPE": 7, "MAV_SYSID": 1, "RNGFND1_TYPE": 32, "SERIAL3_BAUD": 115, "SERIAL3_PROTOCOL": 32}
+
+
+def test_a_defined_but_not_enabled_matek_set_needs_no_serial(tmp_path):
+    variables = {"fc_params_sets": {"flow_matek": MATEK, "base": {}}, "fc_params_enabled_sets": ["base"]}
+    assert _wanted(tmp_path, variables)[1] == {"MAV_SYSID": 1}
+
+
+def test_the_flow_matek_names_exist_in_the_4_7_3_baseline_of_drone1():
+    """The names the set writes (after the {matek} token) are in the real dump taken on drone1 (kept in backups/, gitignored)."""
+    dumps = sorted((ROOT / "backups/fc_params/drone1").glob("baseline-*.param"))
+    if not dumps:
+        pytest.skip("no drone1 baseline dump on this machine")
+    names = {line.split(",")[0] for line in dumps[0].read_text().splitlines()}
+    for name in MATEK:
+        assert name.replace("{matek}", "3") in names
+    assert "MAV_SYSID" in names and "WP_SPD" in names and "FENCE_ALT_MAX" in names
+    assert "WPNAV_SPEED" not in names and "SYSID_THISMAV" not in names     # why the sets use the 4.7 names

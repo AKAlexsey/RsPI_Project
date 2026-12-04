@@ -14,12 +14,12 @@
       and mavlink_router_endpoints needs exactly one endpoint named {{ fc_params_endpoint_name }}.
     quiet: true
 
-# Two FCs with the same SYSID_THISMAV break the swarm. Over the hosts of this play (a --limit run only sees its own hosts).
+# Two FCs with the same vehicle id ({{ fc_params_sysid_param }}) break the swarm. Over the hosts of this play (a --limit run only sees its own hosts).
 - name: Check that fc_sysid is unique across the drones of this play
   ansible.builtin.assert:
     that: fc_params_play_sysids | length == fc_params_play_sysids | map(attribute='sysid') | unique | length
     fail_msg: >-
-      fc_sysid must be unique per drone (two FCs with one SYSID_THISMAV break the swarm); this play has
+      fc_sysid must be unique per drone (two FCs with one {{ fc_params_sysid_param }} break the swarm); this play has
       {{ fc_params_play_sysids | map(attribute='host') | zip(fc_params_play_sysids | map(attribute='sysid')) | map('join', '=') | join(', ') }}.
     quiet: true
   run_once: true
@@ -31,6 +31,20 @@
       {%- endfor -%}
       {{ out }}
 
+# The flow_matek set is written for one FC serial port. Until the user says which one, the set can be defined but not enabled.
+- name: Check the Matek serial port when the flow_matek set is enabled
+  ansible.builtin.assert:
+    that:
+      - fc_params_matek_serial is not none
+      - fc_params_matek_serial | string is match('^[1-9][0-9]*$')
+      - fc_params_matek_serial | int <= 9
+    fail_msg: >-
+      The set {{ fc_params_matek_set_name }} is enabled but fc_params_matek_serial is {{ fc_params_matek_serial | to_json }}.
+      Set it (inventory/host_vars/<drone>.yml) to the number n of the FC UART the Matek 3901-L0X is wired to (SERIALn, 1..9), or
+      take {{ fc_params_matek_set_name }} out of fc_params_enabled_sets.
+    quiet: true
+  when: fc_params_matek_set_name in fc_params_enabled_sets
+
 - name: Check the parameter sets
   ansible.builtin.assert:
     that:
@@ -41,12 +55,12 @@
       - fc_params_sets.values() | select('mapping') | list | length == fc_params_sets | length
       - fc_params_host is mapping
       - fc_params_sysid | string is match('^[0-9]+$')
-      - (fc_params_requested.get('SYSID_THISMAV', fc_params_sysid) | string) == (fc_params_sysid | string)
+      - (fc_params_requested.get(fc_params_sysid_param, fc_params_sysid) | string) == (fc_params_sysid | string)
     fail_msg: >-
       fc_params_sets must map set names to {PARAM: value}, fc_params_enabled_sets may only name sets that exist
       (unknown: {{ fc_params_enabled_sets | difference(fc_params_sets.keys() | list) | join(', ') }}), fc_params_host must be a
-      mapping, and SYSID_THISMAV may only come from fc_sysid ({{ fc_params_sysid }}), not from a set or fc_params_host
-      (it asks for {{ fc_params_requested.get('SYSID_THISMAV', fc_params_sysid) }}).
+      mapping, and {{ fc_params_sysid_param }} may only come from fc_sysid ({{ fc_params_sysid }}), not from a set or fc_params_host
+      (it asks for {{ fc_params_requested.get(fc_params_sysid_param, fc_params_sysid) }}).
     quiet: true
   vars:
     fc_params_requested: >-
@@ -55,8 +69,13 @@
 - name: Merge the wanted parameter values
   ansible.builtin.set_fact:
     fc_params_wanted: >-
-      {{ (fc_params_enabled_sets | map('extract', fc_params_sets) | list + [fc_params_host, {'SYSID_THISMAV': fc_params_sysid | int}])
-         | combine }}
+      {%- set merged = (fc_params_enabled_sets | map('extract', fc_params_sets) | list
+                        + [fc_params_host, {fc_params_sysid_param: fc_params_sysid | int}]) | combine -%}
+      {%- set out = {} -%}
+      {%- for name, value in merged.items() -%}
+      {%- set _ = out.update({name | replace(fc_params_matek_token, fc_params_matek_serial | string): value}) -%}
+      {%- endfor -%}
+      {{ out }}
 
 # ---- files ----
 - name: Create the fc-params state and backup directories

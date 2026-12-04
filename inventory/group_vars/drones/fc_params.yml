@@ -1,19 +1,30 @@
 ---
 # track D: N2 - wanted ArduPilot parameters. The fc_params role merges, in this order: the sets of fc_params_enabled_sets (later
-# wins), then fc_params_host (per-drone overrides, put it in inventory/host_vars/<drone>.yml), then SYSID_THISMAV = fc_sysid
+# wins), then fc_params_host (per-drone overrides, put it in inventory/host_vars/<drone>.yml), then MAV_SYSID = fc_sysid
 # (the vehicle id has one source and cannot be set here). `fc-params apply` refuses a name the FC does not have.
 fc_params_sets:
-  # SYSID_THISMAV itself is not listed: the role adds it from fc_sysid.
+  # MAV_SYSID itself is not listed: the role adds it from fc_sysid.
   base: {}
   # Indoor limits (D5), derived from fc_max_alt_m / fc_max_speed_mps in main.yml, no literal numbers here.
-  # TO BE CHECKED AGAINST THE drone1 DUMP IN PHASE 2: the names and the units below are the ArduCopter 4.5/4.6 ones from memory.
-  #   FENCE_ALT_MAX  metres, REAL32.       WPNAV_SPEED  cm/s (so m/s * 100), REAL32.
-  # A name that is missing or has other units on this firmware is corrected in phase 2, not guessed now.
+  # Checked against the drone1 dump (ArduCopter 4.7.3, 2026-12-04):
+  #   FENCE_ALT_MAX  metres, REAL32.
+  #   WP_SPD         m/s, REAL32. ArduCopter 4.7 renamed WPNAV_SPEED (cm/s) to WP_SPD (m/s); WPNAV_SPEED is not in the 4.7.3 dump.
+  #                  On a 4.5/4.6 FC the line would be WPNAV_SPEED: "{{ (fc_max_speed_mps * 100) | int }}".
   limits_indoor:
     FENCE_ALT_MAX: "{{ fc_max_alt_m }}"
-    WPNAV_SPEED: "{{ (fc_max_speed_mps * 100) | int }}"
+    WP_SPD: "{{ fc_max_speed_mps }}"
+
+  # DEFINED, NOT ENABLED (user, 2026-12-04: the Matek 3901-L0X comes later, in stages). Optical flow and rangefinder over MSP.
+  # {matek} is replaced by fc_params_matek_serial (the FC UART number, null until wired); enabling the set while it is null fails.
+  # Names and values checked against the ArduCopter 4.7.3 dump / source: SERIALn_PROTOCOL 32 = MSP, SERIALn_BAUD 115 = 115200,
+  # FLOW_TYPE 7 = MSP, RNGFND1_TYPE 32 = MSP. SERIALn_PROTOCOL, FLOW_TYPE and RNGFND1_TYPE need an FC reboot (reported, never done here).
+  flow_matek:
+    SERIAL{matek}_PROTOCOL: 32
+    SERIAL{matek}_BAUD: 115
+    FLOW_TYPE: 7
+    RNGFND1_TYPE: 32
 
 fc_params_enabled_sets: [base, limits_indoor]
 
-# Per-drone overrides (host_vars): {PARAM: value}. Wins over every set, except SYSID_THISMAV.
+# Per-drone overrides (host_vars): {PARAM: value}. Wins over every set, except MAV_SYSID.
 fc_params_host: {}

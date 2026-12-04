@@ -5,12 +5,21 @@
 
 # ---- the wanted values (the data lives in inventory/group_vars/drones/fc_params.yml) ----
 # Named sets: name -> {PARAM: value}. The role merges, in this order: the sets of fc_params_enabled_sets (later wins), then
-# fc_params_host (per-drone overrides, set it in host_vars), then SYSID_THISMAV = fc_params_sysid. A set or an override that
-# gives SYSID_THISMAV another value is an error: the vehicle id has one source, fc_sysid.
+# fc_params_host (per-drone overrides, set it in host_vars), then fc_params_sysid_param = fc_params_sysid. A set or an override that
+# gives that parameter another value is an error: the vehicle id has one source, fc_sysid.
 fc_params_sets: {}
 fc_params_enabled_sets: []
 fc_params_host: {}
 fc_params_sysid: "{{ fc_sysid }}"
+# The FC's vehicle id parameter: MAV_SYSID on ArduPilot 4.7 (checked on drone1, 4.7.3: no SYSID_THISMAV in the dump), SYSID_THISMAV before.
+fc_params_sysid_param: MAV_SYSID
+
+# The `flow_matek` set (Matek 3901-L0X optical flow + rangefinder over MSP) is defined in the inventory but not enabled. The serial
+# port it sits on is the FC UART number n of SERIALn_*; null until the user has wired it. In a set name the token below stands for
+# that number (SERIAL{matek}_PROTOCOL -> SERIAL3_PROTOCOL). Enabling the set while this is null fails the run.
+fc_params_matek_serial: null
+fc_params_matek_set_name: flow_matek
+fc_params_matek_token: "{matek}"
 
 # ---- installed files ----
 fc_params_wrapper_path: /usr/local/bin/fc-params
@@ -44,6 +53,7 @@ fc_params_reboot_patterns:
   - PRX*_TYPE
   - GRIP_ENABLE
   - EK3_SRC*
+  - MAV_SYSID
   - SYSID_THISMAV
 
 # ---- behaviour ----
