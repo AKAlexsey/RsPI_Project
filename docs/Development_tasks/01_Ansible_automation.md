@@ -663,11 +663,14 @@ Agent: implement in this order; after each milestone run it against the real dro
 
 **Order change agreed 2026-12-02:** M6 (services) and M5 (FC) may run before or in parallel with M4, because M4 waits for the ESP32
 firmware (separate track). M7 and the M3b-2 watchdog setting are deferred (README "Nice to have"). M8 goes last.
+**Status 2026-12-04:** M1–M4, M6 and M8 are done on drone1. M5 part 1 (`fc_usb`) is done; part 2 (`mavlink_router`, A2)
+is in progress. M7 was brought back by the user on 2026-12-04 (stage 1 = code, `B3_M7_wifi_guard.md`). M3b-2 stays deferred.
+M8 needs no more work: new roles join the summary table through the `verify_roles` registry (§4.13).
 Parallel tracks and their rules: `docs/Development_tasks/parallel/00_COORDINATION.md`. ESP32 wire protocol: `docs/contracts/esp32_uart_protocol.md`.
 
 | # | Milestone | Acceptance |
 |---|---|---|
-| M1 | Skeleton: repo layout, ansible.cfgIfile, `common`, `boot_config`, lint clean | `make ping` OK; `make setup` idempotent; `/etc/swarm/drone.env` correct; runs both with and without `vault.yml`; lint rejects a plaintext `vault.yml` |
+| M1 | Skeleton: repo layout, ansible.cfg, Makefile, `common`, `boot_config`, lint clean | `make ping` OK; `make setup` idempotent; `/etc/swarm/drone.env` correct; runs both with and without `vault.yml`; lint rejects a plaintext `vault.yml` |
 | M2 | `uart_esp32` + `i2c` + reboot handling | after one automatic reboot: `/dev/serial0`→`ttyAMA0`, no getty, `/dev/i2c-1`, `i2cdetect` shows `0x70` |
 | M3 | `python_env` + `app_deploy` + helpers + test scripts | `make deploy` < 15 s; `swarm-run i2c_scan.py`, `swarm-run esp32_echo_test.py` work over SSH |
 | M4 | `esp32` role + `esp32ctl` (method `uart_ota`) | ESP32 pre-flashed once over USB with OTA-capable firmware; `make flash FORCE=1` updates it through the Pi; `esp32ctl info` shows the new fw version; a deliberately corrupted image is rejected (sha256) and the old firmware keeps running (`esp32ctl flash bad.bin --sha256 <hash of the good image>`; without `--sha256` a damaged file is rejected as `write` by image validation); `esp32ctl mac` matches known MAC; second `make flash` skips; MAC in `inventory/collected/`. (Repeat with `bootloader` method once DevKitC V4 boards are installed.) |
