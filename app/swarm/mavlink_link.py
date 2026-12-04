@@ -60,12 +60,14 @@ def connection_string(mode: str, host: str, port: int) -> str:
 
 
 def connect(mode: str = "udpout", host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
-            component: int = DEFAULT_COMPONENT) -> Any:
+            component: int = DEFAULT_COMPONENT, source_system: int | None = None) -> Any:
+    """Connect with an explicit resolved source id, or FC_SYSID for existing callers."""
     os.environ.setdefault("MAVLINK20", "1")  # MAVLink2, must be set before pymavlink is imported
     from pymavlink import mavutil
 
+    sysid = vehicle_sysid() if source_system is None else vehicle_sysid({SYSID_ENV: str(source_system)})
     return mavutil.mavlink_connection(
-        connection_string(mode, host, port), source_system=vehicle_sysid(), source_component=component
+        connection_string(mode, host, port), source_system=sysid, source_component=component
     )
 
 

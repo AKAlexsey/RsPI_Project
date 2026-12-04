@@ -11,6 +11,7 @@ from typing import Any
 from swarm.fcparams import values
 from swarm.fcparams.client import SYSID_PARAMS, Param
 from swarm.fcparams.errors import Refused, UsageError
+from swarm.fcparams.settings import MAVLINK_SYSID_MAX, MAVLINK_SYSID_MIN
 
 
 @dataclass(frozen=True)
@@ -77,7 +78,10 @@ def plan(wanted: Mapping[str, Any], fc: Mapping[str, Param]) -> list[Entry]:
     for name in sorted(wanted):
         param = fc[name]
         try:
-            entries.append(Entry(name, param.ptype, param.value, values.normalise(param.ptype, wanted[name])))
+            normalised = values.normalise(param.ptype, wanted[name])
+            if name in SYSID_PARAMS and not MAVLINK_SYSID_MIN <= normalised <= MAVLINK_SYSID_MAX:
+                raise values.InvalidValue(f"vehicle id must be in {MAVLINK_SYSID_MIN}..{MAVLINK_SYSID_MAX}")
+            entries.append(Entry(name, param.ptype, param.value, normalised))
         except values.InvalidValue as exc:
             problems.append(f"{name}: {exc}")
     if problems:

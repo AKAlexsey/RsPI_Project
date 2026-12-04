@@ -792,7 +792,7 @@ def test_link_factory_uses_the_b4_api_with_component_194(monkeypatch):
     calls = {}
     fake = SimpleNamespace(
         COMPONENT_PARAMS=194,
-        connect=lambda mode, host, port, component: calls.update(mode=mode, host=host, port=port, component=component) or "CONN",
+        connect=lambda mode, host, port, **kwargs: calls.update(mode=mode, host=host, port=port, **kwargs) or "CONN",
         send_heartbeat=lambda conn: calls.update(beat=conn),
         is_autopilot_heartbeat=lambda msg: True,
     )
@@ -802,7 +802,7 @@ def test_link_factory_uses_the_b4_api_with_component_194(monkeypatch):
 
     st = settings.resolve({"port": 14554}, environ={})
     opened = link.open_link(st)
-    assert calls == {"mode": "udpout", "host": "127.0.0.1", "port": 14554, "component": 194}
+    assert calls == {"mode": "udpout", "host": "127.0.0.1", "port": 14554, "component": 194, "source_system": st.sysid}
     opened.send_heartbeat()
     assert calls["beat"] == "CONN" and opened.is_autopilot_heartbeat(object())
 
@@ -846,3 +846,14 @@ def test_backup_restores_exact_float32(make_fc, run_json, value):
     assert rc == 0 and restored["changed"] is True
     assert struct.pack("<f", fc.values["VALUE"]) == struct.pack("<f", original)
     assert run_json("diff", changed["backup"])[0] == 0
+
+
+@pytest.mark.parametrize("param_name", ["MAV_SYSID", "SYSID_THISMAV"])
+@pytest.mark.parametrize("bad", [0, 255, -1, 256])
+@pytest.mark.parametrize("command", ["set", "apply"])
+def test_invalid_vehicle_id_refuses_before_any_write(make_fc, run_json, wanted, env, param_name, bad, command):
+    fc = make_fc({"A": (0.5, REAL32), param_name: (1, INT16)})
+    args = ("set", param_name, bad) if command == "set" else ("apply", wanted({"A": 1.5, param_name: bad}))
+    rc, doc, _ = run_json(*args)
+    assert rc == 4 and doc["reason"] == "invalid_value" and "1..254" in doc["error"]
+    assert fc.sets() == [] and backups(env) == [] and fc.sysid == 1 and fc.values["A"] == 0.5

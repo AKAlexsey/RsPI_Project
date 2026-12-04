@@ -29,5 +29,5 @@ class Link:
 def open_link(st: Settings) -> Link:
     from swarm import mavlink_link
 
-    conn = mavlink_link.connect("udpout", st.host, st.port, component=mavlink_link.COMPONENT_PARAMS)
+    conn = mavlink_link.connect("udpout", st.host, st.port, component=mavlink_link.COMPONENT_PARAMS, source_system=st.sysid)
     return Link(conn, lambda: mavlink_link.send_heartbeat(conn), mavlink_link.is_autopilot_heartbeat)

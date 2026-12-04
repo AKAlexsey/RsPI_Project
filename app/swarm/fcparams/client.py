@@ -245,6 +245,9 @@ class FcClient:
             )
         if name in SYSID_PARAMS:
             self.fc_sysid = int(round(echo.value))  # from now on the FC answers to the new id (the old one stays accepted)
+            # pymavlink sends from the encoder, and recreates it from source_system on a protocol change.
+            self.conn.source_system = self.fc_sysid
+            self.conn.mav.srcSystem = self.fc_sysid
         param = self.read_param(name)
         if param is None:
             raise Timeout(f"{name}: no answer to the read-back PARAM_REQUEST_READ", parameter=name)
