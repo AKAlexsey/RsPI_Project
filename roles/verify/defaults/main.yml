@@ -12,6 +12,7 @@ verify_roles:
   - { name: python_env, feature: python_env }
   - { name: mavlink_router, feature: mavlink_router }
   - { name: app_deploy, feature: app_deploy }
+  - { name: fc_params, feature: fc_params }   # track D: N2
   - { name: esp32, feature: esp32 }
   - { name: services, feature: services }
   - { name: wifi_guard, feature: wifi_guard }

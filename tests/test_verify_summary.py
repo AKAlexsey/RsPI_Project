@@ -235,7 +235,7 @@ def test_default_registry_follows_spec_order():
     registry = yaml.safe_load((ROLE / "defaults/main.yml").read_text())["verify_roles"]
     assert [item["name"] for item in registry] == [
         "common", "boot_config", "uart_esp32", "i2c", "fc_usb", "servo_bench_pwm", "python_env", "mavlink_router",
-        "app_deploy", "esp32", "services", "wifi_guard",
+        "app_deploy", "fc_params", "esp32", "services", "wifi_guard",   # track D: N2 adds fc_params
     ]
     assert [item["name"] for item in registry if "feature" not in item] == ["common", "boot_config"]
 

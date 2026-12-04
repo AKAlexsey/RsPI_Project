@@ -86,6 +86,12 @@
         name: app_deploy
       when: features.app_deploy | default(false)
       tags: [app_deploy]
+    # track D: N2 (fc-params wrapper, ArduPilot parameter sets from the inventory; after app_deploy: needs swarm.fcparams)
+    - name: Apply role fc_params
+      ansible.builtin.import_role:
+        name: fc_params
+      when: features.fc_params | default(false)
+      tags: [fc_params]
     # track B: M4 (esp32ctl wrapper, UART OTA flash, MAC/fw collection)
     - name: Apply role esp32
       ansible.builtin.import_role:
