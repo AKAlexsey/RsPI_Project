@@ -98,6 +98,16 @@ check it), and the `UART_ISR_IN_IRAM` behaviour stays. Comment every new line. R
   - the README says it must never be flashed to a drone.
 - `tools/meshtest.py --port A --port B`: drives both boards and prints the measurements in §4.
 
+### 3.4 Follow-ups from the F1 review (do these first, as their own commit)
+1. **should-fix:** in `sw_mesh.c`, the rx path for `ANNOUNCE` calls `on_dup_id` on every announce from the duplicate,
+   about 2 per second, and F2 would turn each one into a UART line. Report a duplicate **once per (MAC, id)** until
+   the id changes or the peer leaves. Add a host test.
+2. **nit:** in `sw_mesh_cfg.h`, the comment on the `tx_requires_id` field says "Default true", but the macro is
+   `false`. Fix the comment.
+
+Before running `make test`, check that no `test/sim_check.sh` from the F1 run is still going (`pgrep -af sim_check`).
+If one is, wait for it to finish.
+
 ## 4. Acceptance
 
 ### 4.1 Laptop, no hardware
