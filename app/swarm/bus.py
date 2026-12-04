@@ -467,8 +467,11 @@ class CommandServer:
         except CommandTimeout:  # client-side only: never on the wire
             self._internal(req, "handler raised CommandTimeout", "handler failed")
         except CommandError as exc:
-            self._log_limited((req.cmd, exc.code), logging.WARNING, "%s from %s failed: %s", req.cmd, req.client, exc)
-            self._send(req.identity, _error_reply(req.id, exc.code, exc.msg, exc.details))
+            if exc.code not in ERRORS:  # contract §6: only the documented codes go on the wire
+                self._internal(req, f"handler for {req.cmd} raised CommandError with non-contract code {exc.code!r}: {exc.msg}", "internal error")
+            else:
+                self._log_limited((req.cmd, exc.code), logging.WARNING, "%s from %s failed: %s", req.cmd, req.client, exc)
+                self._send(req.identity, _error_reply(req.id, exc.code, exc.msg, exc.details))
         except Exception:  # a bug in a handler must not stop the service
             self._internal(req, f"handler for {req.cmd} from {req.client} raised", "internal error", exc_info=True)
         else:

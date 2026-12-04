@@ -184,13 +184,44 @@ def test_contract_codes_are_exactly_the_documented_set():
     }  # fmt: skip
 
 
-def test_unknown_wire_code_raises_the_base_exception():
+def test_unknown_code_from_a_handler_is_sent_as_internal_and_logged(caplog):
     def odd(req):
-        raise bus.CommandError("brand_new_code", "from a newer service", {"extra": 1})
+        raise bus.CommandError("brand_new_code", "secret text", {"extra": 1})
 
-    with serving(handlers={"odd": odd}), bus.CommandClient("svc", "pytest") as client:
-        with pytest.raises(bus.CommandError) as exc:
-            client.call("odd")
+    with caplog.at_level(logging.WARNING), serving(handlers={"odd": odd}):
+        reply = raw_exchange("svc", request(cmd="odd"))
+        assert reply["ok"] is False and reply["error"] == {"code": "internal", "msg": "internal error"}  # no details, no handler text
+        with bus.CommandClient("svc", "pytest") as client:
+            with pytest.raises(bus.Internal):
+                client.call("odd")
+            assert "uptime_s" in client.call("ping")  # still serving
+    assert "non-contract code 'brand_new_code'" in caplog.text
+
+
+def test_client_maps_an_unknown_wire_code_to_the_base_exception():
+    """A newer service may send a code this client does not know: a raw ROUTER plays that service."""
+    ctx = zmq.Context()
+    router = ctx.socket(zmq.ROUTER)
+    router.setsockopt(zmq.LINGER, 0)
+    router.bind(bus.cmd_endpoint("svc"))
+
+    def answer():
+        if router.poll(3000):
+            identity, raw = router.recv_multipart()
+            req = json.loads(raw)
+            error = {"code": "brand_new_code", "msg": "from a newer service", "extra": 1}
+            router.send_multipart([identity, json.dumps({"v": 1, "id": req["id"], "ok": False, "error": error}).encode()])
+
+    thread = threading.Thread(target=answer, daemon=True)
+    thread.start()
+    try:
+        with bus.CommandClient("svc", "pytest") as client:
+            with pytest.raises(bus.CommandError) as exc:
+                client.call("anything")
+    finally:
+        thread.join(5)
+        router.close()
+        ctx.term()
     assert type(exc.value) is bus.CommandError
     assert (exc.value.code, exc.value.msg, exc.value.details) == ("brand_new_code", "from a newer service", {"extra": 1})
 
