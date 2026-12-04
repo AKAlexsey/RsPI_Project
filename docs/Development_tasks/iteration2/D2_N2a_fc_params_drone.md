@@ -15,7 +15,9 @@ applies. Binding: [02_Iteration2_plan.md](../02_Iteration2_plan.md) §4 N2 and [
 - Nobody else holds `drone1.lock`.
 
 ## 1. Before the drone
-1. `git rebase track/B` (track/B = `346fa52`, which already contains `automate-setup`'s code; check `git merge-base --is-ancestor automate-setup track/B`).
+1. `git rebase --onto track/B automate-setup track/D`. This replays only D's own commits onto track/B `346fa52`.
+   track/B lacks only `automate-setup`'s **docs** commits (checked by the architect); read the docs from the main tree.
+   At merge time the architect rebases B onto `automate-setup`, then D onto B.
 2. The link factory in `app/swarm/fcparams/` now calls `mavlink_link.connect(..., component=mavlink_link.COMPONENT_PARAMS)`
    for real, and sends heartbeats with `mavlink_link.send_heartbeat`. Delete anything D1 had to stub for this.
 3. Review fixes from D1 (architect, 2026-12-04):
