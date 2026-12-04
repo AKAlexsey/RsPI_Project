@@ -2,6 +2,8 @@
 
 **Status:** v1 (§1–§7) is implemented and verified (firmware `a92b660`). **v2 (§8–§11) was approved by the user on
 2026-12-04** (N1). v2 = v1 + mesh; every v1 message stays as it is.
+**Amended 2026-12-04 (user decisions, before any `proto` 2 firmware was released, so `proto` stays 2):** `peers` is
+split into numbered parts (§8.1, §8.1a), and `rx` has `to` (§8.2).
 **Binding for:** iteration 2 Track E (Pi side: `esp32ctl`, `swarm-comm`) and Track F (ESP32 firmware). In iteration 1
 these were Tracks B and C.
 **Owner:** architect. Tracks don't edit this file. To change it, post a proposal in the coordination
@@ -187,17 +189,27 @@ frame seq=1 ...
 | `mesh_config` | `channel` (1–13), `tx_power_dbm` (2–20), `state_hz` (1–10), `state_max_age_ms` (100–5000), `peer_timeout_ms` (1000–10000), `announce_ms` (200–5000). Every field optional | `{"evt":"mesh_config", ...the effective values}`. **Not stored in NVS**: `swarm-comm` sends it after every `hello`. Out of range → `bad_arg` |
 | `send` | `to` (peer id, or `"*"` = all), `data` (JSON object, serialized ≤ **180 bytes**), `rid` (optional) | `{"evt":"sent","rid":..,"seq":S,"ok":true|false,"reason":null|"no_peer"|"tx_fail"|"too_big"|"queue_full"}`. A unicast `ok` = MAC-level ACK; a broadcast `ok` = transmitted |
 | `set_state` | `data` (JSON object, ≤ 180 bytes) | **No reply** (it may come at 5–10 Hz). Errors only (`bad_arg` / `too_big`). The firmware broadcasts the latest state every `1/state_hz` s; with no `set_state` yet, it broadcasts nothing. **Staleness rule:** when the last `set_state` is older than `state_max_age_ms`, the firmware **stops broadcasting** the state until the next `set_state`, and counts each skipped broadcast in `status.state_stale`. So if the Pi or `swarm-comm` dies, peers never keep receiving an old state as if it were current. The Pi must therefore repeat `set_state` faster than `state_max_age_ms` |
-| `peers` | – | `{"evt":"peers","peers":[{"id":..,"mac":..,"rssi":..,"last_seen_ms":..,"state":"active"|"lost"}]}` |
+| `peers` | – | One or more lines: `{"evt":"peers","part":P,"parts":N,"peers":[{"id":..,"mac":..,"rssi":..,"last_seen_ms":..,"state":"active"|"lost"}],"rid":..}`. Every reply is numbered: `part` 1..N and `parts` N, **including a table that fits in one line** (`"part":1,"parts":1`; an empty table: `"peers":[]`). See §8.1a |
 | `status` | – | the same as the unsolicited `status` below |
 
 **Firmware defaults** (used until `mesh_config`, and when no Pi is attached):
 `channel` 1, `tx_power_dbm` 8, `state_hz` 5, `state_max_age_ms` 500, `peer_timeout_ms` 3000, `announce_ms` 1000.
 
+### 8.1a `peers` in several lines (user decision, 2026-12-04)
+The peer table holds up to 16 entries of about 100 bytes each, so one line of 512 bytes or less (§2) holds only about 4 of
+them. The reply is therefore split into parts:
+- Every line has `part` (1..N) and `parts` (N). The ESP32 fills each line with as many peers as fit.
+- All the parts come from **one snapshot** of the table, taken when the command is handled. They are sent back-to-back,
+  in order, and each carries the request's `rid` when one was given.
+- Order: active peers first, then lost peers, most recently seen first.
+- **The Pi** collects `part` 1..N for one `rid`. A missing, duplicated or out-of-range part means the reply is
+  incomplete. The Pi then discards it and asks again.
+
 ### 8.2 ESP32 → Pi (unsolicited)
 
 | Event | Fields | When |
 |---|---|---|
-| `rx` | `from` (peer id), `mac`, `rssi`, `seq`, `data` | each message received from a peer (unicast to us, or broadcast) |
+| `rx` | `from` (peer id), `to` (`"*"` = a broadcast, or our own id = sent only to us; the same meaning as `send.to`), `mac`, `rssi`, `seq`, `data` | each message received from a peer (unicast to us, or broadcast) |
 | `peer_state` | `from`, `mac`, `rssi`, `age_ms` (time since the peer sent it), `data` | each state broadcast received, **at most `state_hz` per peer** (the newest wins; older ones are dropped) |
 | `peer` | `from`, `mac`, `state` (`"joined"`\|`"lost"`) | a peer appears, or isn't heard for `peer_timeout_ms` |
 | `status` | `peers` (count), `tx_ok`, `tx_fail`, `rx`, `uart_drops`, `state_stale`, `channel`, `tx_power_dbm`, `uptime_ms` | every 5 s |
@@ -270,5 +282,5 @@ frame seq=1 ...
   - `esp32ctl` uses only v1 messages.
 - **Firmware v2** answers every v1 command exactly as in §4–§5. Track F's v1 conformance tests must still pass.
 - **Conformance for v2:**
-  - Track E extends `tests/fake_esp32.py` with §8 (two fake peers, `rx`, `peer_state`, `lost`, `sent` failures, `uart_drops`);
+  - Track E extends `tests/fake_esp32.py` with §8 (two fake peers, `rx` with `to`, `peer_state`, `lost`, `sent` failures, `uart_drops`, `peers` in numbered parts, including a lost part);
   - Track F proves the firmware against the host simulator (§8 logic) and on two real boards (plan N6 acceptance).
