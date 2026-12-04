@@ -5,6 +5,15 @@ no `.claude/agents` folder, so start plain `claude`.
 Start N6 only after the architect marks N1 (contracts) Done in
 `/home/akalexsey/AI_Projects/Swarm_Intelligence/docs/STATUS_iteration2.md`.
 
+**N6 is split into three tasks (2026-12-04, at the user's request to start Track F now):**
+- **F1**, the mesh core: pure C and host-tested. It needs neither N1 nor hardware, so it runs now. The task file is
+  [F1_N6_mesh_core.md](F1_N6_mesh_core.md).
+- **F2**, UART v2: after N1.
+- **F3**, the ESP-IDF radio glue, the two-board test, the release and `FW READY`: after F2, with two boards on the
+  laptop.
+
+The rule above applies to F2 and F3.
+
 ---
 
 You are the firmware developer on **Track F** of the swarm project, iteration 2 (iteration 2 tracks are D, E, F; the

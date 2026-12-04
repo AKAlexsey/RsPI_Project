@@ -32,7 +32,7 @@ Integrate all systems and build the basic functions:
 | N3 | `swarm-fc` real service + safety layer + control mode (`swarm-control`) | D | N1, N2, E0 | Not started |
 | N4 | `swarm-tof` real service (frames, sectors, health) | E | N1, E0 | Not started |
 | N5 | Collision avoidance (`OBSTACLE_DISTANCE`) | D | N2, N3, N4 | Not started |
-| N6 | ESP32 ESP-NOW mesh firmware, UWB-ready | F | N1 | Not started |
+| N6 | ESP32 ESP-NOW mesh firmware, UWB-ready | F | N1 | **F1 running** (mesh core, host-only, no contract or hardware needed; [F1_N6_mesh_core.md](Development_tasks/iteration2/F1_N6_mesh_core.md)). F2 (UART v2) waits for N1; F3 (radio glue, two-board test, release) waits for F2 and the boards |
 | N7 | `swarm-comm` real service (UART v2) | E | N1, N6 `FW READY` | Not started |
 | N8 | API library `swarm.api` (`fc`, `tof`, `esp32`) | E | N1 (+ N3, N4, N7) | Not started |
 | N9 | Servo/gripper through the API | D | N2, N3, N8 | Not started |
@@ -45,7 +45,7 @@ Integrate all systems and build the basic functions:
 |---|---|---|---|
 | D: FC | [Track_D_FC.md](Development_tasks/iteration2/Track_D_FC.md) | `swarm-wt-D` / `track/D` (created at start) | N2 → N3 → N5 → N9 → N10 |
 | E: ToF, comm, API | [Track_E_ToF_Comm_API.md](Development_tasks/iteration2/Track_E_ToF_Comm_API.md) | `swarm-wt-E` / `track/E` (created at start) | E0 → N4 → N8 → N7 |
-| F: ESP32 firmware | [Track_F_ESP32_mesh.md](Development_tasks/iteration2/Track_F_ESP32_mesh.md) | `swarm-esp32-fw` / `main` | N6 |
+| F: ESP32 firmware | [Track_F_ESP32_mesh.md](Development_tasks/iteration2/Track_F_ESP32_mesh.md) | `swarm-esp32-fw` / `main` | N6 = F1 → F2 → F3 |
 | A, B (iteration 1) | `parallel/` prompts | `swarm-wt-A`, `swarm-wt-B` | B: M7 (B4, stage 3); A: A6. Then retired |
 | architect | (this session) | main tree / `automate-setup` | N1 → reviews, merges → N11 docs |
 
