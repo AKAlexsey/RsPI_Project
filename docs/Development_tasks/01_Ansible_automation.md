@@ -67,6 +67,17 @@ RESERVED for a future SPI device (do not allocate): GPIO7, 8, 9, 10, 11 (SPI0), 
 6. **Pi Wi-Fi can be switched OFF while armed** (2.4 GHz coexistence with ELRS/ESP-NOW) by the Wi-Fi guard. It is configurable (`off` / `monitor` / `enforce`, default `off` for development) and always leaves Wi-Fi ON when disarmed, so SSH/Ansible work on the ground (§8).
 7. **Serial devices have exactly one owner process each.** Other processes access the FC through `mavlink-router` UDP endpoints, and the ESP32 through the service that owns `/dev/serial0`.
 8. **Drone identity** comes from the inventory (`drone_id: DRONE_1` …) and is written to `/etc/swarm/drone.env` + `/etc/swarm/drone.yaml`. ESP32 MAC is read automatically and recorded; nothing depends on hard-coded MACs (ESP-NOW auto-discovery).
+9. **Pi MAVLink clients identify as an onboard computer, never as a ground station** (user decision 2026-12-04).
+   - Why: a `MAV_TYPE_GCS` heartbeat from sysid 255 can satisfy ArduPilot's GCS failsafe (`SYSID_MYGCS` = 255) and
+     hide a real GCS loss.
+   - Heartbeats from Pi programs use `MAV_TYPE_ONBOARD_CONTROLLER` and `MAV_AUTOPILOT_INVALID`, and the vehicle's own
+     sysid (the FC's `SYSID_THISMAV`, inventory value, default 1).
+   - Each client gets its own component id from 191–194, so mavlink-router can tell them apart:
+     - 191: `swarm-fc`;
+     - 192: wifi-guard;
+     - 193: ad-hoc tools (`fc_heartbeat.py`, `gripper_test.py`);
+     - 194: reserved for parameter management.
+   - Implemented after M5 part 2 (A2) is merged, in `app/swarm/mavlink_link.py` and its users.
 
 ### 1.4 Target OS
 
