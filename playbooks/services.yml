@@ -11,6 +11,13 @@
       when: features.services | default(false)
       tags: [services]
 
+    # track B: M7 `make services WIFI_GUARD=off|monitor|enforce` applies the Wi-Fi guard here (spec 8.1)
+    - name: Apply role wifi_guard
+      ansible.builtin.import_role:
+        name: wifi_guard
+      when: features.wifi_guard | default(false)
+      tags: [wifi_guard]
+
     - name: Run the services checks
       ansible.builtin.include_role:
         name: services
@@ -19,6 +26,16 @@
           tags: [services]
       when: features.services | default(false)
       tags: [services]
+
+    # track B: M7
+    - name: Run the wifi_guard checks
+      ansible.builtin.include_role:
+        name: wifi_guard
+        tasks_from: verify
+        apply:
+          tags: [wifi_guard]
+      when: features.wifi_guard | default(false)
+      tags: [wifi_guard]
 
     - name: Print verification results
       ansible.builtin.debug:

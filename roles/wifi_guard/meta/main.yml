@@ -1,0 +1,13 @@
+---
+galaxy_info:
+  author: swarm-pi
+  description: Wi-Fi flight guard - blocks the Pi's Wi-Fi (rfkill) while the FC is armed; off, monitor or enforce (spec 8)
+  license: proprietary
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Debian
+      versions:
+        - bookworm
+        - trixie
+  galaxy_tags: []
+dependencies: []

@@ -1,0 +1,76 @@
+---
+# Spec 8. Shared variables from inventory/group_vars/drones/main.yml (not repeated here): wifi_guard_mode (off | monitor |
+# enforce, quoted "off" in YAML), wifi_guard_disarm_delay_s, ground_mode_gpio, mavlink_router_endpoints, restart_on_deploy,
+# fc_require and swarm_* paths. `make services WIFI_GUARD=enforce` passes -e wifi_guard_mode=...
+
+# Quoted: an unquoted off is the boolean false in YAML 1.1.
+wifi_guard_modes: ["off", "monitor", "enforce"]
+
+# rfkill binary: Debian ships it as its own package (trixie: built from util-linux). Installed here, not in `common`.
+wifi_guard_packages:
+  - rfkill
+wifi_guard_apt_cache_valid_time: 3600
+wifi_guard_rfkill_binary: /usr/sbin/rfkill
+# `rfkill block wifi` acts on the wlan type only; bluetooth is never touched. The daemon reads soft-block state from
+# sysfs (type "wlan"), which needs no privilege.
+wifi_guard_rfkill_type: wifi
+
+# ---- installed files ----
+wifi_guard_unit_name: swarm-wifi-guard.service
+wifi_guard_unit_dir: /etc/systemd/system
+wifi_guard_unit_path: "{{ wifi_guard_unit_dir }}/{{ wifi_guard_unit_name }}"
+# First line of the unit. `services` deletes only units whose first line is "# ANSIBLE MANAGED: services" (spec 7.1), so
+# this marker keeps the guard out of its cleanup.
+wifi_guard_marker: "# ANSIBLE MANAGED: wifi_guard"
+wifi_guard_env_path: "{{ swarm_etc }}/wifi_guard.env"
+wifi_guard_mode_file: "{{ swarm_etc }}/wifi_guard.mode"        # one word; written here and by `wifi-guard`; also read by swarm-status
+wifi_guard_wrapper_path: /usr/local/bin/wifi-guard
+wifi_guard_daemon_module: swarm.wifi_guard
+wifi_guard_cli_module: swarm.wifi_guard.cli
+# The deployed app must contain these (app_deploy); the wrapper and the unit are useless without them.
+wifi_guard_app_files:
+  - swarm/wifi_guard/__init__.py
+  - swarm/wifi_guard/__main__.py
+  - swarm/wifi_guard/cli.py
+
+# ---- daemon knobs (written to wifi_guard_env_path) ----
+# MAVLink: the `guard` endpoint of mavlink-router (spec 3.3), found by name the way `common` finds `swarm`.
+wifi_guard_endpoint_name: guard
+wifi_guard_mavlink_host: 127.0.0.1
+wifi_guard_udp_port: "{{ mavlink_router_endpoints | selectattr('name', 'equalto', wifi_guard_endpoint_name) | map(attribute='port') | first }}"
+# Ground-mode jumper: libgpiod v2 input with the internal pull-up, low = fitted (GPIO number: shared ground_mode_gpio).
+wifi_guard_gpio_chip: gpiochip0                      # same chip as esp32_gpio_chip on the Zero 2W
+wifi_guard_jumper_gpio: "{{ ground_mode_gpio }}"
+# Tick: one pass reads the heartbeat, jumper and rfkill, and sends the 1 Hz GCS heartbeat. The FC sends 1 Hz heartbeats, so the
+# arm-to-block latency is at most poll + 1 s. No heartbeat for more than the timeout (3 heartbeats missed) = FC gone, Wi-Fi on.
+wifi_guard_poll_s: 0.5
+wifi_guard_heartbeat_timeout_s: 3
+wifi_guard_state_stale_s: 10                         # `wifi-guard status` calls the service "not running" past this age
+
+# ---- unit ----
+wifi_guard_state_dir_name: swarm-wifi-guard          # RuntimeDirectory: /run/swarm-wifi-guard, removed when the service stops
+wifi_guard_state_file: "/run/{{ wifi_guard_state_dir_name }}/state.json"
+wifi_guard_restart_sec: 2
+# Privilege (spec 8.4: minimal): runs as root but with a bounding set of CAP_NET_ADMIN only, so it keeps the right to
+# toggle rfkill and nothing else. CAP_DAC_OVERRIDE is dropped: root still opens /dev/rfkill and /dev/gpiochip0 as the file
+# OWNER (modes 0660/0664, owner root), which is what stage 2 has to confirm on the drone. PrivateDevices stays off on purpose:
+# it would hide /dev/rfkill and /dev/gpiochip*.
+wifi_guard_capabilities:
+  - CAP_NET_ADMIN
+wifi_guard_hardening:
+  - ProtectSystem=strict
+  - ProtectHome=yes
+  - PrivateTmp=yes
+  - NoNewPrivileges=yes
+  - ProtectKernelModules=yes
+  - ProtectControlGroups=yes
+  - RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+  - RestrictRealtime=yes
+  - LockPersonality=yes
+
+# ---- verify ----
+wifi_guard_verify_status_args:
+  - status
+  - --json
+wifi_guard_verify_heartbeat_max_age_s: 5
+wifi_guard_verify_state_max_age_s: 10

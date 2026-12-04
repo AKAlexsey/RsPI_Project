@@ -98,10 +98,12 @@
         name: services
       when: features.services | default(false)
       tags: [services]
-    # - name: Apply role wifi_guard            # M7
-    #   ansible.builtin.import_role: { name: wifi_guard }
-    #   when: features.wifi_guard | default(false)
-    #   tags: [wifi_guard]
+    # track B: M7 wifi_guard (Wi-Fi flight guard, spec 8; behaviour set by wifi_guard_mode)
+    - name: Apply role wifi_guard
+      ansible.builtin.import_role:
+        name: wifi_guard
+      when: features.wifi_guard | default(false)
+      tags: [wifi_guard]
 
     - name: Flush handlers before verify
       ansible.builtin.meta: flush_handlers

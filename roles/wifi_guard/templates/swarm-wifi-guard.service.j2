@@ -1,0 +1,32 @@
+{{ wifi_guard_marker }}
+# Rendered by the swarm-pi `wifi_guard` role (spec 8). Do not edit; change wifi_guard_mode in the inventory or run `wifi-guard`.
+# Not part of {{ swarm_target }} on purpose: swarm-stop must not switch the guard off.
+[Unit]
+Description=Swarm: Wi-Fi flight guard (rfkill while armed)
+# No Requires=: a missing router or FC is normal on the bench (the guard then keeps Wi-Fi on).
+After=network.target mavlink-router.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=root
+EnvironmentFile={{ wifi_guard_env_path }}
+Environment=PYTHONUNBUFFERED=1
+# Root-owned .pyc files would break the next rsync --delete of the app tree.
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONPATH={{ swarm_app_dir }}
+WorkingDirectory={{ swarm_app_dir }}
+# Wi-Fi is on whenever the guard starts, stops or crashes. The "-" keeps a failing rfkill from blocking the start or stop.
+ExecStartPre=-{{ wifi_guard_rfkill_binary }} unblock {{ wifi_guard_rfkill_type }}
+ExecStart={{ swarm_venv }}/bin/python -m {{ wifi_guard_daemon_module }}
+ExecStopPost=-{{ wifi_guard_rfkill_binary }} unblock {{ wifi_guard_rfkill_type }}
+Restart=always
+RestartSec={{ wifi_guard_restart_sec }}
+RuntimeDirectory={{ wifi_guard_state_dir_name }}
+CapabilityBoundingSet={{ wifi_guard_capabilities | join(' ') }}
+{% for option in wifi_guard_hardening %}
+{{ option }}
+{% endfor %}
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,109 @@
+---
+# Spec 8. Installs the guard (unit, settings, mode file, `wifi-guard` command) and sets the service state from wifi_guard_mode.
+# Ansible never runs `rfkill block` and never touches NetworkManager; the only radio change it can cause is the unblock that
+# the unit performs when the service starts or stops.
+- name: Check the Wi-Fi guard mode and the guard endpoint
+  ansible.builtin.assert:
+    that:
+      - wifi_guard_mode is string
+      - wifi_guard_mode in wifi_guard_modes
+      - mavlink_router_endpoints | selectattr('name', 'equalto', wifi_guard_endpoint_name) | list | length == 1
+    fail_msg: >-
+      wifi_guard_mode must be one of {{ wifi_guard_modes | join(', ') }} (got {{ wifi_guard_mode | to_json }}; quote "off" in YAML,
+      an unquoted off is the boolean false) and mavlink_router_endpoints needs exactly one endpoint named
+      {{ wifi_guard_endpoint_name }}.
+    quiet: true
+
+- name: Install the rfkill tool
+  ansible.builtin.apt:
+    name: "{{ wifi_guard_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: "{{ wifi_guard_apt_cache_valid_time }}"
+
+- name: Render the Wi-Fi guard settings
+  ansible.builtin.template:
+    src: wifi_guard.env.j2
+    dest: "{{ wifi_guard_env_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: wifi_guard_env_render
+
+- name: Install the wifi-guard command
+  ansible.builtin.template:
+    src: wifi-guard.j2
+    dest: "{{ wifi_guard_wrapper_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+    validate: bash -n %s
+
+- name: Install the Wi-Fi guard unit
+  ansible.builtin.template:
+    src: swarm-wifi-guard.service.j2
+    dest: "{{ wifi_guard_unit_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: wifi_guard_unit_render
+
+# Spec 8.2: the inventory is the source of truth. A mode set at runtime with `wifi-guard` survives only until this run.
+- name: Read the mode file on the drone
+  ansible.builtin.slurp:
+    src: "{{ wifi_guard_mode_file }}"
+  register: wifi_guard_mode_probe
+  check_mode: false
+  failed_when: false
+
+- name: Notice a runtime mode that differs from the inventory
+  ansible.builtin.debug:
+    msg: >-
+      NOTICE: {{ wifi_guard_mode_file }} holds '{{ wifi_guard_current_mode }}' (set on the drone with wifi-guard) but the
+      inventory says wifi_guard_mode='{{ wifi_guard_mode }}'. The inventory wins: the file is overwritten with '{{ wifi_guard_mode }}'.
+  vars:
+    wifi_guard_current_mode: >-
+      {{ (wifi_guard_mode_probe.content | default('') | b64decode | trim) if wifi_guard_mode_probe.content is defined else '' }}
+  when: wifi_guard_current_mode | length > 0 and wifi_guard_current_mode != wifi_guard_mode
+
+- name: Write the mode file
+  ansible.builtin.copy:
+    content: "{{ wifi_guard_mode }}\n"
+    dest: "{{ wifi_guard_mode_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: wifi_guard_mode_render
+
+# A task, not a handler: systemd must know the unit before it is restarted, enabled or started below.
+- name: Reload systemd after a unit change
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: wifi_guard_unit_render is changed  # noqa: no-handler
+  changed_when: true
+
+# The daemon reads its mode and settings at start. Restart (before the enable/start task, so a first install starts once)
+# only a running guard whose unit, settings or mode changed.
+- name: Restart a running guard whose unit, settings or mode changed
+  ansible.builtin.command:
+    argv: [systemctl, try-restart, "{{ wifi_guard_unit_name }}"]
+  when:  # noqa: no-handler
+    - wifi_guard_mode != 'off'
+    - wifi_guard_unit_render is changed or wifi_guard_env_render is changed or wifi_guard_mode_render is changed
+  changed_when: true
+
+# In --check mode on a drone without the unit nothing is rendered, so only act on a unit that exists.
+- name: Check the rendered unit
+  ansible.builtin.stat:
+    path: "{{ wifi_guard_unit_path }}"
+  register: wifi_guard_unit_stat
+  check_mode: false
+
+# off: stopped and disabled, unit still installed (the stop runs ExecStopPost, which unblocks Wi-Fi). monitor/enforce: enabled
+# and running.
+- name: Set the Wi-Fi guard service state from wifi_guard_mode
+  ansible.builtin.systemd_service:
+    name: "{{ wifi_guard_unit_name }}"
+    enabled: "{{ wifi_guard_mode != 'off' }}"
+    state: "{{ 'stopped' if wifi_guard_mode == 'off' else 'started' }}"
+  when: wifi_guard_unit_stat.stat.exists

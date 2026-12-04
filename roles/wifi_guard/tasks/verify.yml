@@ -1,0 +1,149 @@
+---
+# Read-only checks (spec 8, M7). Records results in verify_results; never fails, whatever the probes return.
+- name: Stat the Wi-Fi guard files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ wifi_guard_unit_path }}"
+    - "{{ wifi_guard_wrapper_path }}"
+    - "{{ wifi_guard_env_path }}"
+    - "{{ wifi_guard_rfkill_binary }}"
+  register: wifi_guard_verify_files
+  check_mode: false
+
+- name: Read the mode file
+  ansible.builtin.slurp:
+    src: "{{ wifi_guard_mode_file }}"
+  register: wifi_guard_verify_mode_file
+  check_mode: false
+  failed_when: false
+
+- name: Read the state of the Wi-Fi guard service
+  ansible.builtin.command:
+    argv: [systemctl, show, "{{ wifi_guard_unit_name }}", -p, LoadState, -p, ActiveState, -p, UnitFileState, -p, NRestarts]
+  register: wifi_guard_verify_unit
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: List the rfkill devices
+  ansible.builtin.command:
+    argv: ["{{ wifi_guard_rfkill_binary }}", --noheadings, --output, "TYPE,SOFT,HARD"]
+  register: wifi_guard_verify_rfkill
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: (wifi_guard_verify_files.results | last).stat.exists
+
+- name: Ask the guard for its status
+  ansible.builtin.command:
+    argv: "{{ [wifi_guard_wrapper_path] + wifi_guard_verify_status_args }}"
+  register: wifi_guard_verify_status
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: (wifi_guard_verify_files.results | first).stat.exists and (wifi_guard_verify_files.results[1]).stat.exists
+
+- name: Derive the Wi-Fi guard facts
+  ansible.builtin.set_fact:
+    wifi_guard_verify_present: "{{ wifi_guard_verify_files.results | map(attribute='stat') | map(attribute='exists') | list }}"
+    wifi_guard_verify_file_mode: >-
+      {{ (wifi_guard_verify_mode_file.content | default('') | b64decode | trim) if wifi_guard_verify_mode_file.content is defined else '' }}
+    wifi_guard_verify_props: "{{ dict(wifi_guard_verify_unit.stdout_lines | default([]) | select('match', '^[A-Za-z]+=') | map('split', '=', 1) | list) }}"
+    wifi_guard_verify_wlan: >-
+      {%- set out = [] -%}
+      {%- for line in (wifi_guard_verify_rfkill.stdout_lines | default([])) -%}
+        {%- set fields = line.split() -%}
+        {%- if fields | length >= 3 and fields[0] == 'wlan' -%}{%- set _ = out.append(fields) -%}{%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+    wifi_guard_verify_info: >-
+      {{ (wifi_guard_verify_status.stdout | from_json)
+         if (wifi_guard_verify_status.rc | default(1) == 0 and wifi_guard_verify_status.stdout | default('') | trim is match('^[{]'))
+         else {} }}
+
+- name: Derive the effective mode and the expected service state
+  ansible.builtin.set_fact:
+    # A deliberate runtime override (wifi-guard on the drone) is judged by what it asked for; a missing or invalid file by the inventory.
+    wifi_guard_verify_mode: "{{ wifi_guard_verify_file_mode if wifi_guard_verify_file_mode in wifi_guard_modes else wifi_guard_mode }}"
+    wifi_guard_verify_blocked: "{{ wifi_guard_verify_wlan | selectattr('1', 'equalto', 'blocked') | list | length > 0 }}"
+
+- name: Record the installed files check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'wifi_guard',
+        'check': wifi_guard_unit_name ~ ', ' ~ wifi_guard_wrapper_path ~ ', ' ~ wifi_guard_env_path ~ ' and rfkill installed',
+        'status': 'PASS' if (wifi_guard_verify_present | min) else 'FAIL',
+        'detail': 'unit=' ~ wifi_guard_verify_present[0] ~ ' wrapper=' ~ wifi_guard_verify_present[1] ~ ' env=' ~ wifi_guard_verify_present[2] ~
+                  ' rfkill=' ~ wifi_guard_verify_present[3] ~ ('' if (wifi_guard_verify_present | min) else ' - run make setup')
+      }] }}
+
+- name: Record the mode file check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'wifi_guard',
+        'check': wifi_guard_mode_file ~ ' equals wifi_guard_mode',
+        'status': 'PASS' if wifi_guard_verify_file_mode == wifi_guard_mode else
+                  ('WARN' if wifi_guard_verify_file_mode in wifi_guard_modes else 'FAIL'),
+        'detail': ('file=' ~ wifi_guard_verify_file_mode ~ ' inventory=' ~ wifi_guard_mode) if wifi_guard_verify_file_mode in wifi_guard_modes else
+                  ('missing or invalid (' ~ (wifi_guard_verify_file_mode | default('empty', true)) ~ ') - run make setup')
+      }] }}
+
+- name: Record the service state check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'wifi_guard',
+        'check': 'guard service matches mode ' ~ wifi_guard_verify_mode,
+        'status': 'PASS' if want_ok else 'FAIL',
+        'detail': 'state=' ~ wifi_guard_verify_props.ActiveState | default('unknown') ~
+                  ' enabled=' ~ wifi_guard_verify_props.UnitFileState | default('unknown') ~
+                  ' NRestarts=' ~ wifi_guard_verify_props.NRestarts | default('?') ~
+                  (' (expected stopped and disabled)' if wifi_guard_verify_mode == 'off' else ' (expected active and enabled)')
+      }] }}
+  vars:
+    loaded: "{{ wifi_guard_verify_props.LoadState | default('not-found') != 'not-found' }}"
+    active: "{{ wifi_guard_verify_props.ActiveState | default('inactive') == 'active' }}"
+    enabled: "{{ wifi_guard_verify_props.UnitFileState | default('') == 'enabled' }}"
+    want_ok: "{{ loaded and ((active and enabled) if wifi_guard_verify_mode != 'off' else (not active and not enabled)) }}"
+
+- name: Record the rfkill check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'wifi_guard',
+        'check': 'wlan rfkill is not soft-blocked',
+        'status': 'FAIL' if wifi_guard_verify_blocked else ('PASS' if wifi_guard_verify_wlan | length > 0 else 'WARN'),
+        'detail': ('wlan is BLOCKED: ' ~ (wifi_guard_verify_wlan | map('join', '/') | join(', ')) ~ ' - wifi-guard off')
+                  if wifi_guard_verify_blocked else
+                  (wifi_guard_verify_wlan | map('join', '/') | join(', ') if wifi_guard_verify_wlan | length > 0 else 'no wlan rfkill device reported')
+      }] }}
+
+- name: Record the guard runtime check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'wifi_guard',
+        'check': 'guard state file fresh and FC heartbeat seen (' ~ wifi_guard_verify_mode ~ ')',
+        'status': status,
+        'detail': detail
+      }] }}
+  vars:
+    info: "{{ wifi_guard_verify_info }}"
+    running: "{{ info.running | default(false) | bool }}"
+    state_age: "{{ info.state_age_s | default(none) }}"
+    hb_age: "{{ info.heartbeat_age_s | default(none) }}"
+    fresh: "{{ running and state_age is number and state_age <= wifi_guard_verify_state_max_age_s }}"
+    hb_ok: "{{ hb_age is number and hb_age <= wifi_guard_verify_heartbeat_max_age_s }}"
+    no_fc_status: "{{ 'FAIL' if (fc_require | default(false) | bool) else 'WARN' }}"
+    status: >-
+      {{ 'PASS' if (wifi_guard_verify_mode == 'off') else
+         ('FAIL' if not fresh else ('PASS' if hb_ok else no_fc_status)) }}
+    detail: >-
+      {{ 'mode off: the service is not expected to run' if wifi_guard_verify_mode == 'off' else
+         ('no fresh state file (service not running or not answering)' if not fresh else
+          ('armed=' ~ info.armed | default('?') ~ ' heartbeat_age=' ~ hb_age ~ ' s jumper=' ~ info.jumper | default('?') if hb_ok else
+           'no FC heartbeat on the guard endpoint (FC not connected or mavlink-router not running; fc_require=' ~
+           (fc_require | default(false) | string) ~ ')')) }}
