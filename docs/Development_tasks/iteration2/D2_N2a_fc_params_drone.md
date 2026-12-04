@@ -6,14 +6,16 @@ applies. Binding: [02_Iteration2_plan.md](../02_Iteration2_plan.md) §4 N2 and [
 ## 0. Gates (the architect checks them before starting this task)
 - D1 is **code-approved** (architect review 2026-12-04, track/D `accba58`). It is **not merged**: with `features.fc_params: true`,
   any other track's `make setup` would write FC parameters that haven't been verified. track/D is merged only after this task is APPROVED.
-- **B4 is merged into `automate-setup`.** It brings the onboard identity, `fc_sysid`/`FC_SYSID` and `COMPONENT_PARAMS`
-  in `mavlink_link.py`.
-- The user confirms that drone1 is on, the FC is on battery, connected by USB, and **the propellers are off**. No step
+- **B4:** it brings the onboard identity, `fc_sysid`/`FC_SYSID` and `COMPONENT_PARAMS` in `mavlink_link.py`.
+  **Changed 2026-12-04 (user: go ahead; the B4 session ran out of tokens):** B4 is code-reviewed by the architect but
+  not merged. D2 rebases track/D onto **track/B `346fa52`**. Merge order: track/B first, then track/D (fast-forward).
+  Don't edit any Track B file. A B4 problem you find goes in the report.
+- **Done 2026-12-04:** the user confirmed that drone1 is on, the FC is on battery, connected by USB, and **the propellers are off**. No step
   arms the FC or reboots it, but every step writes or reads FC parameters.
 - Nobody else holds `drone1.lock`.
 
 ## 1. Before the drone
-1. `git fetch . automate-setup:automate-setup 2>/dev/null; git rebase automate-setup`.
+1. `git rebase track/B` (track/B = `346fa52`, which already contains `automate-setup`'s code; check `git merge-base --is-ancestor automate-setup track/B`).
 2. The link factory in `app/swarm/fcparams/` now calls `mavlink_link.connect(..., component=mavlink_link.COMPONENT_PARAMS)`
    for real, and sends heartbeats with `mavlink_link.send_heartbeat`. Delete anything D1 had to stub for this.
 3. Review fixes from D1 (architect, 2026-12-04):
@@ -47,7 +49,7 @@ applies. Binding: [02_Iteration2_plan.md](../02_Iteration2_plan.md) §4 N2 and [
 If any step leaves drone1 unreachable: stop, release the lock, post OUTAGE (Track_D_FC.md §6).
 
 ## 3. Finish
-- `make lint && make test` green after the rebase.
+- `make lint && make test` green after the rebase onto track/B.
 - Make conventional commits with the trailer `Co-Authored-By: Claude Sonnet <noreply@anthropic.com>`. Never push or merge.
 - Post `READY: track/D <sha> (N2a phase 2, drone1)` and 3 evidence lines on the board.
 - Report to the architect:
