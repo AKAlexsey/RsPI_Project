@@ -44,8 +44,8 @@ tof_config_path: "{{ swarm_etc }}/tof.yaml"
 tof_defaults:                # applied to every sensor unless the sensor sets its own value
   res: 4                     # 4 (4x4) or 8 (8x8)
   hz: 15                     # ranging frequency; the driver limits are 60 Hz at 4x4 and 15 Hz at 8x8
-  fov_deg: [61, 61]          # [horizontal, vertical]; see question Q1 in §7
-  max_range_m: 4.0           # sensor documentation
+  fov_deg: [60, 60]          # [horizontal, vertical]; VL53L7CX datasheet: 60 x 60 per side (90 diagonal)
+  max_range_m: 4.0           # user value; the VL53L7CX datasheet says 3.5 m. Configurable
 tof_obstacle_band_m: 0.5     # height band for horizontal sectors (contract §5.1)
 tof_obstacles_hz: 10
 tof_retry_s: 30              # probe interval for a missing sensor
@@ -155,8 +155,9 @@ the existing `i2c_*` vars.
    code to `internal`, and log it. Test the client's base-`CommandError` path with a raw ROUTER fake instead.
 
 ## 7. Open questions for the user (don't block the start)
-- **Q1, the field of view:** the user gave 61 × 61°. The VL53L5CX datasheet says 45° × 45° (about 63° diagonal); a
-  VL53L7CX is 60° × 60°. The value is configurable either way. Which part is fitted, and is 61 the diagonal or each side?
+- **Q1, the field of view: answered.** The user says the sensors are **VL53L7CX**, so `fov_deg: [60, 60]` per side (90°
+  diagonal per the ST datasheet). If the pre-answer default `[61, 61]` is in the code, change it to `[60, 60]`. Report
+  whether `vl53l5cx_ctypes` identifies the part as L5CX or L7CX: the device id or revision reads differ.
 
 ## 8. Review checklist (architect)
 - No sensor constants in code. Every value comes from `tof.yaml`, and a bad config never crash-loops.
