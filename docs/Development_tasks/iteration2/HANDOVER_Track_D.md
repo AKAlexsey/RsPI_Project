@@ -3,6 +3,8 @@
 Written by the Track D architect on **2026-12-04 at 16:05 CET**, when the user asked to stop development. A new LLM
 session, as architect or developer, can pick up Track D from this file alone. Everything else is linked from here.
 
+**Later update:** see §11 for the 2026-12-04 Codex architect review and the defects to fix before resuming FC writes.
+
 > **Check first that the snapshot below is still current.** The D2 developer agent was running when this file was
 > written. The architect killed its drone script and posted a STOP on the board, but the agent itself may have kept
 > going for a while. Run these and compare the output with §4:
@@ -366,3 +368,59 @@ critically, don't trust it blindly, fix and commit, then continue."
 - `BOARD.md` (READY/REVIEW/APPROVED/STOP lines);
 - this file (update §4 when the state changes);
 - `D2_N2a_fc_params_drone.md` (task text).
+
+## 11. Architect review after handover (2026-12-04)
+
+**Verdict: changes required before resuming FC writes or approving a merge.** Review only; no implementation changes,
+drone contact, parameter writes, reboots, rebases or merges were performed. The user confirmed that drone1 is online,
+the FC has independent power, and the ESC/motors (without propellers) and ELRS receiver are connected.
+
+### Current snapshot and scope
+
+- Main tree `automate-setup` was `662d888`; `track/D` remains clean at `a3aff8a`, based on `track/B` `346fa52`.
+- The board now records **N1 approved** and **B4 READY and reviewed**; B4's merge remains pending.
+- Primary review: `f8ecc9a..a3aff8a` (`91103ff`, `a3aff8a`), with inspection of the surrounding D1 safety and integration
+  code. An independent architect reviewer used GPT-6.1 Sol with high reasoning effort.
+- The new commits consistently handle `MAV_SYSID` in ordering, readback and reboot patterns. `WP_SPD` derives directly
+  from `fc_max_speed_mps`. `flow_matek` is disabled, with serial validation when enabled. No additional regression was
+  substantiated in these two commits. The findings below are existing D1 defects.
+
+### Findings
+
+1. **Blocker for further parameter writes: lossy backups.** `app/swarm/fcparams/values.py:112` expands scientific notation
+   with `format(..., "f")`, which defaults to six decimal places. A local reproduction through `engine.format_dump()`
+   and `engine.parse_wanted()` showed float32 `1e-7` saved as `0` and restored as zero; `1.234567e-5` was saved as
+   `0.000012`. Backups cannot reliably restore the FC's original parameters. `json_value()` also uses this formatter,
+   so JSON evidence can misreport the values. Preserve a representation that round-trips every finite float32 and add
+   regression coverage for small values in dumps, backups and JSON reports. Take a new baseline after the fix; the old
+   dumps cannot establish the exact values of any parameters affected by this formatting.
+2. **Should-fix before merge: transmitted and resolved identities can disagree.** `app/swarm/fcparams/link.py:32`
+   passes the host/port/component but not `Settings.sysid` into the connection factory. The shared helper independently
+   reads process `FC_SYSID`. A local mock reproduced target sysid 3 (`--sysid 3`) with transmitted source sysid 1
+   (`FC_SYSID=1`). Direct module invocation using a non-default id from `drone.env` has the same gap. After an id write,
+   `client.py:247` updates the target but leaves the connection's transmitted source unchanged. Keep the resolved
+   target and onboard-computer source identity consistent, including after a vehicle-id change, and test the real
+   factory boundary rather than replacing `open_link()` throughout the test.
+3. **Minor, already noted in §4.3a:** normal Ansible output hides a successful apply's JSON. A short summary of
+   `written`, `backup` and `reboot_required` would make D2 evidence visible without `-v`.
+
+### Evidence and remaining gates
+
+- Saved baseline and second dump both contain 1197 parameters. Direct comparison found only
+  `STAT_RUNTIME: 20569 -> 21964`; no non-`STAT_*` difference. This supports the earlier read-only check but is subject to
+  the backup precision defect above.
+- Saved step-1 output confirms ArduCopter 4.7.3, sysid 1/compid 1, disarmed, with a 9.215 s dump. The enabled names and
+  the `flow_matek` names for SERIAL3 are present in the saved baseline.
+- Fresh local checks at `a3aff8a`: `make lint` **0 failures, 0 lint warnings, 198 files**; `make test` **763 passed,
+  1 skipped in 154.85 s**. The skip is `tests/test_mavlink_link.py:79` because laptop `pymavlink` is absent.
+  `site.yml` and `playbooks/verify.yml` both passed `--syntax-check` with a synthetic inventory (no drone contact).
+  `git diff --check track/B..track/D` passed. Logs are saved in
+  `/home/akalexsey/AI_Projects/swarm-coord/handover/D2_review_20261204/`.
+  The initial sandbox run could not use required local IPC sockets or the default Ansible temporary directory;
+  the successful run used Ansible temporary paths in `/tmp` and permission to use local IPC sockets.
+- D2 steps 5–8 are still unperformed: parameter apply/readback, fetched backup, the second setup with `changed=0`,
+  verify and drift/recovery evidence remain required. No milestone or hardware acceptance is approved by this review.
+- Not judged here: live firmware enforcement or reboot behavior, N2b fence semantics, the actual Matek UART and gripper
+  output. These remain their existing hardware or user-decision gates.
+- **Next action:** report this review and wait for the user to authorize the developer fixes. Do not start a new task
+  or merge automatically (standing instruction §3.2).
