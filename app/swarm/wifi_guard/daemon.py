@@ -1,6 +1,6 @@
 """swarm-wifi-guard.service: `python -m swarm.wifi_guard` (spec 8).
 
-Every tick (`poll_s`): send the GCS heartbeat once per second, read the newest autopilot heartbeat, read the jumper and the
+Every tick (`poll_s`): send the onboard-computer heartbeat once per second, read the newest autopilot heartbeat, read the jumper and the
 rfkill state, let `GuardLogic` decide, apply the action, write the state file. Everything hardware-facing is injected, so the
 loop runs on the laptop against fakes (tests/test_wifi_guard_daemon.py).
 
@@ -26,7 +26,7 @@ from swarm.wifi_guard.mavsource import MavlinkSource
 from swarm.wifi_guard.rfkill import Rfkill, RfkillError
 from swarm.wifi_guard.state import StateWriter
 
-GCS_HEARTBEAT_INTERVAL_S = 1.0
+HEARTBEAT_INTERVAL_S = 1.0
 NAME = "swarm.wifi_guard"
 
 
@@ -53,7 +53,7 @@ class Guard:
         now = self.clock()
         if now >= self._next_beat:
             self.source.beat()
-            self._next_beat = now + GCS_HEARTBEAT_INTERVAL_S
+            self._next_beat = now + HEARTBEAT_INTERVAL_S
         armed = self.source.poll()
         if armed is not None:
             self._heartbeat = Heartbeat(at=now, armed=armed)

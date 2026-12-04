@@ -52,7 +52,7 @@ wifi_guard_udp_port: "{{ mavlink_router_endpoints | selectattr('name', 'equalto'
 # Ground-mode jumper: libgpiod v2 input with the internal pull-up, low = fitted (GPIO number: shared ground_mode_gpio).
 wifi_guard_gpio_chip: gpiochip0                      # same chip as esp32_gpio_chip on the Zero 2W
 wifi_guard_jumper_gpio: "{{ ground_mode_gpio }}"
-# Tick: one pass reads the heartbeat, jumper and rfkill, and sends the 1 Hz GCS heartbeat. The FC sends 1 Hz heartbeats, so the
+# Tick: one pass reads the heartbeat, jumper and rfkill, and sends the 1 Hz onboard-computer heartbeat. The FC sends 1 Hz heartbeats, so the
 # arm-to-block latency is at most poll + 1 s. No heartbeat for more than the timeout (3 heartbeats missed) = FC gone, Wi-Fi on.
 wifi_guard_poll_s: 0.5
 wifi_guard_heartbeat_timeout_s: 3

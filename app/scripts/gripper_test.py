@@ -61,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     steps = {"open": [GRIPPER_RELEASE], "close": [GRIPPER_GRAB], "cycle": [GRIPPER_RELEASE, GRIPPER_GRAB, GRIPPER_RELEASE]}[args.action]
-    conn = mavlink_link.connect(args.mode, args.host, args.port)
+    conn = mavlink_link.connect(args.mode, args.host, args.port, component=mavlink_link.COMPONENT_TOOLS)
     try:
         beat = mavlink_link.wait_heartbeat(conn, args.timeout)
         if beat is None:

@@ -4,8 +4,8 @@
     swarm-run fc_heartbeat.py                       # udpout:127.0.0.1:14553, the 'tools' endpoint
     swarm-run fc_heartbeat.py --mode udpin --port 14553
 
-Default mode is udpout (mavlink-router has a UDP server endpoint on 127.0.0.1; this script sends a GCS heartbeat
-once per second, which registers it with the router). Exit 0 on the first autopilot HEARTBEAT, 1 on timeout
+Default mode is udpout (mavlink-router has a UDP server endpoint on 127.0.0.1; this script sends an onboard-computer
+heartbeat (sysid FC_SYSID, component 193, spec 1.3.9) once per second, which registers it with the router). Exit 0 on the first autopilot HEARTBEAT, 1 on timeout
 (no FC plugged in, mavlink-router not running, or wrong port). Needs no serial device, so it can run next to the services.
 """
 
@@ -34,7 +34,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     target = mavlink_link.connection_string(args.mode, args.host, args.port)
     print(f"connecting {target}, waiting up to {args.timeout:.0f} s for HEARTBEAT ...")
-    conn = mavlink_link.connect(args.mode, args.host, args.port)
+    conn = mavlink_link.connect(args.mode, args.host, args.port, component=mavlink_link.COMPONENT_TOOLS)
     try:
         for i in range(1, args.count + 1):
             msg = mavlink_link.wait_heartbeat(conn, args.timeout)

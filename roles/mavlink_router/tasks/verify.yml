@@ -55,7 +55,7 @@
   register: mavlink_router_verify_device
   check_mode: false
 
-# Telemetry only: the probe sends the GCS heartbeat and reads the autopilot HEARTBEAT, no command. PYTHONDONTWRITEBYTECODE:
+# Telemetry only: the probe sends the onboard-computer heartbeat and reads the autopilot HEARTBEAT, no command. PYTHONDONTWRITEBYTECODE:
 # this run is root and must not leave root-owned __pycache__ files in the app tree that the deploy owns.
 - name: Wait for the autopilot HEARTBEAT through the UDP endpoint
   ansible.builtin.command:
@@ -69,6 +69,7 @@
       - "{{ mavlink_router_verify_timeout_s }}"
   environment:
     PYTHONDONTWRITEBYTECODE: "1"
+    FC_SYSID: "{{ fc_sysid }}"  # track B: 1.3.9 (the probe is a 'tools' client, component 193)
   register: mavlink_router_verify_heartbeat
   changed_when: false
   failed_when: false

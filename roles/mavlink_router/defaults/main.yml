@@ -74,14 +74,15 @@ mavlink_router_hardening:
 mavlink_router_verify_port: 14553
 mavlink_router_verify_timeout_s: 5
 # One interpreter start from the venv: reuses swarm.mavlink_link from the deployed app (argv: app dir, port, timeout).
-# Sends the GCS heartbeat first (a UDP server endpoint only answers a client it has heard from), reads telemetry only.
+# Sends the onboard-computer heartbeat first (component 193, spec 1.3.9; a UDP server endpoint only answers a client it has
+# heard from), reads telemetry only.
 # Prints one line: `HB ok=1 type=.. autopilot=.. armed=0|1` or `HB ok=0 error=..`.
 mavlink_router_verify_script: |
   import sys
   try:
       sys.path.insert(0, sys.argv[1])
       from swarm import mavlink_link
-      conn = mavlink_link.connect("udpout", mavlink_link.DEFAULT_HOST, int(sys.argv[2]))
+      conn = mavlink_link.connect("udpout", mavlink_link.DEFAULT_HOST, int(sys.argv[2]), component=mavlink_link.COMPONENT_TOOLS)
       try:
           msg = mavlink_link.wait_heartbeat(conn, float(sys.argv[3]))
       finally:
