@@ -1,259 +1,295 @@
 # Handover: Track F (ESP32 ESP-NOW mesh firmware, milestone N6)
 
-**Resume update, 2026-12-04:** the user authorized implementation and confirmed N1 is complete. The on-disk state
-is ahead of the historical snapshot below: F1b items 2–6 were committed as `b31a2b6`, `866b3fa`, `b251ef5`,
-`724bbd1`; item 7 has an uncommitted draft in `sw_mesh.h`/`sw_mesh.c`. A developer is completing F1b and an
-independent reviewer is checking the inherited commits. The main repository's contract is now explicitly approved
-and includes answers to Q1–Q4 (§8.2a/§8.3); the user-linked `swarm-wt-A` contract is an older v1 copy.
-F1b is now complete and approved at **`f9e85d8`**: all five review findings fixed; independent unit tests
-2,195,874 checks / 0 failures and fuzz 8,442,379 / 0; mesh coverage 99.74–100%, sim-check 14 PASS, tool tests pass.
-Both firmware builds passed with zero warnings (release RAM/flash 57,524/633,283 B; meshtest 75,172/640,883 B).
-F2 is in progress: a pure-C UART/mesh adapter with static queues, strict opaque JSON validation, one UART writer,
-OTA pause barrier and host simulation. A second developer owns only `tools/smoke_v2.py` and its tool tests.
-One spare ESP32 is connected to the laptop at `/dev/ttyUSB0` (CH340, by-id `usb-1a86_USB_Serial-if00-port0`).
-The drone is reserved by another agent: no Track F drone access. Single-board UART/OTA checks can proceed after
-implementation review; two-board radio acceptance and `FW READY` still require a second spare board. The concrete
-hardware and release gates are in [F3b_N6_hardware_release.md](F3b_N6_hardware_release.md).
+**State as of 2026-12-04 at 21:33 CET.** Written by the Claude architect when the user asked to back everything up and
+stop. A new LLM session, as architect or developer, can continue Track F from this file alone.
 
-**Resume update, 2026-12-04 at 19:58 (Claude architect):**
-- **F2 restarted** with one developer that owns all of F2, including `tools/smoke_v2.py`. It continues from the
-  uncommitted draft on `f9e85d8`. Laptop only. Don't start a second F2 developer.
-- **Contract check:** the contract is approved (`c002152`, `f4d9469`), and §8.2a/§8.3 answer Q1–Q4 the same way as
-  the firmware choices. Gaps raised with the user:
-  - (a) `peers` as one line exceeds 512 B above about 5 peers. Firmware choice: several `peers` lines with
-    `"more":true`, pending the user's decision;
-  - (b) `rx` has no unicast/broadcast indicator;
-  - (c) `state_hz` 10 with 180 B `data` exceeds 115200 for 4 peers, so `uart_drops` is expected.
-- The UWB IRQ pin is aligned to GPIO34 (registry) in the firmware README by F2.
-- **Two spare boards attached (20:00):** A = `ttyUSB0` (MAC `8C:94:DF:8F:36:08`), B = `ttyUSB1` (MAC
-  `8C:94:DF:8F:48:24`). Use the by-path names in [F3b §0](F3b_N6_hardware_release.md), not by-id (shared CH340 id).
-
-Written by the architect on **2026-12-04 at 15:55 CET**, when the user asked to suspend. A new LLM session, as
-architect or developer, can pick up Track F from this file alone. All the context is linked here.
-
-> **Check first that the snapshot below is still current.** A developer agent was running F1b when this file was
-> written. The user was asked to stop it, but it may have committed more first. Run
-> `git -C /home/akalexsey/AI_Projects/swarm-esp32-fw log --oneline a92b660..HEAD` and
-> `git -C /home/akalexsey/AI_Projects/swarm-esp32-fw status --short`, and compare them with §4.
+> **Check first.** The F2b developer was running when this file was written, and the user stops it after the backup.
+> It may have changed files or committed after 21:33. Run:
+> ```bash
+> git -C /home/akalexsey/AI_Projects/swarm-esp32-fw log --oneline ee11aac..HEAD   # expected: empty
+> git -C /home/akalexsey/AI_Projects/swarm-esp32-fw status --short                 # expected: " M test/hostsim.c" (debug WIP)
+> pgrep -af "sim_check|hostsim"                                                    # expected: nothing running
+> ```
+> If any of that differs, read the new commits and the diff before you do anything else (§5.1).
 
 ---
 
-## 1. What the project is (30 seconds)
-- **swarm-pi** provisions a Raspberry Pi Zero 2W companion computer on each of 5 drones with Ansible.
-- Each drone also has an **ESP32**, wired to the Pi's UART. It is the ESP-NOW mesh gateway between the drones.
-- **Track F** owns the ESP32 firmware. It's a separate C repo (ESP-IDF 5.5.3 via PlatformIO). Iteration 2's goal for
-  Track F is **N6**: ESP-NOW mesh firmware that speaks **UART protocol v2** to the Pi and is ready for UWB later.
-- Track E (Pi side, `swarm-comm`, milestone N7) waits for Track F's `FW READY`.
+## 1. The project in 30 seconds
+- **swarm-pi** provisions a Raspberry Pi Zero 2W companion computer on each of 5 drones with Ansible. Each drone also
+  carries an **ESP32**, wired to the Pi's UART, as the ESP-NOW mesh gateway between the drones.
+- **Track F** owns the ESP32 firmware. It's a separate C repo (ESP-IDF 5.5.3 via PlatformIO, DOIT DevKit V1 /
+  ESP32-WROOM-32).
+- Iteration 2's goal for Track F is **N6**: mesh firmware that speaks **UART protocol v2** to the Pi, with the radio
+  ready for UWB later.
+- Track E (the Pi side: `swarm-comm`, milestone N7) waits for Track F's `FW READY`.
 
 ## 2. Where everything is
 
 ### 2.1 Repos and folders
 | What | Path | Notes |
 |---|---|---|
-| Main project (Ansible, docs, Pi code) | `/home/akalexsey/AI_Projects/Swarm_Intelligence` | branch `automate-setup`. The architect works here (docs only) |
-| **Firmware repo (Track F)** | `/home/akalexsey/AI_Projects/swarm-esp32-fw` | its own git, branch `main`. Track F commits here directly; there's no merge step. It has **no `.claude/` folder** |
-| Coordination folder | `/home/akalexsey/AI_Projects/swarm-coord/` | `BOARD.md` (the only channel between tracks), `drone1.lock`, `firmware/esp32/` (the release drop), `handover/` (WIP patches) |
-| Other worktrees (not Track F) | `swarm-wt-A`, `swarm-wt-B` (iteration 1), `swarm-wt-D`/`-E` (iteration 2) | don't touch them |
+| Main project (Ansible, docs, Pi code) | `/home/akalexsey/AI_Projects/Swarm_Intelligence` | branch `automate-setup`. The architect edits only `docs/**`, `README.md`, `CLAUDE.md` |
+| **Firmware repo (Track F)** | `/home/akalexsey/AI_Projects/swarm-esp32-fw` | its own git, branch `main`, **never pushed**. Commits go to `main` directly; there's no merge step. It has no `.claude/` folder |
+| Coordination | `/home/akalexsey/AI_Projects/swarm-coord/` | `BOARD.md` (the only channel between tracks), `drone1.lock`, `firmware/esp32/` (the release drop, still holding iteration 1's `a92b660`), `handover/` (backups, evidence) |
+| **Backup of this suspend** | `swarm-coord/handover/F_20261204_2133_suspend/` | see §2.4 |
+| Older Track F evidence | `swarm-coord/handover/F1b_20261204/`, `F1b_wip_20261204_1555_on_148a650.patch` | historical |
+| Other worktrees (not Track F) | `swarm-wt-A`, `-B` (iteration 1), `swarm-wt-D`, `-E` (iteration 2) | don't touch them. `swarm-wt-A` has an old v1 copy of the contract, so don't read the contract there |
 
 ### 2.2 Agentic configuration of the project
 | File | What it holds |
 |---|---|
-| `Swarm_Intelligence/CLAUDE.md` | Project rules: idempotency, evidence on real hardware, never lose SSH, propellers off, commit per task, never push. The team is **architect** (Opus) and **developer** (Sonnet) |
-| `Swarm_Intelligence/.claude/agents/architect.md` | Architect role: plan, delegate, review (blocker / should-fix / nit), document. **Edits only `docs/**`, `README.md`, `CLAUDE.md` and the spec.** Bash is for read-only inspection |
-| `Swarm_Intelligence/.claude/agents/developer.md` | Developer role: implements and verifies. It's written for Ansible. For firmware work, the prompt tells it to ignore the Ansible parts (see §6) |
-| `Swarm_Intelligence/.claude/settings.json` | Permissions: `make`, git status/diff/log/add/commit allowed; **`git push` and `ssh` ask**. The default agent is `architect` |
-| `Swarm_Intelligence/.claude/skills/` | `ansible-ops`, `git-workflow-and-versioning`, `gpio-config`, `python-packaging`, `python-testing`, `requesting-code-review`, `systematic-debugging`, `verification-before-completion`, `wdio-testing`. For Track F the useful ones are: `requesting-code-review` and `verification-before-completion` (architect); `systematic-debugging`, `python-testing` (the tools) and `git-workflow-and-versioning` (developer); and `gpio-config` (pin plan) |
+| `Swarm_Intelligence/CLAUDE.md` | Project rules: idempotency, evidence on real hardware, never lose SSH, propellers off, commit per task, never push. The team is **architect** (Opus) and **developer** (Sonnet); the workflow is plan → implement → review → fix |
+| `Swarm_Intelligence/.claude/agents/architect.md` | The architect role: plan, delegate to `developer`, review (blocker / should-fix / nit), document. **Edits only docs.** Bash is for read-only inspection. Approves nothing without command-output evidence |
+| `Swarm_Intelligence/.claude/agents/developer.md` | The developer role: implement, test, commit per task, verify before claiming done. It's written for Ansible; firmware prompts tell it to ignore the Ansible parts (§6.2) |
+| `Swarm_Intelligence/.claude/settings.json` | Allowed: `make`, `ansible*`, git status/diff/log/add/commit, `ssh drone1.local`. **Asks first:** `git push`, `ssh`. The default agent is `architect` |
+| `Swarm_Intelligence/.claude/skills/` | For Track F: `requesting-code-review` and `verification-before-completion` (architect); `systematic-debugging`, `python-testing` and `git-workflow-and-versioning` (developer); `gpio-config` (pins). The others (`ansible-ops`, `python-packaging`, `wdio-testing`) aren't needed |
+| `Swarm_Intelligence/docs/Development_tasks/parallel/00_COORDINATION.md` | Board rules: each track writes only its own section; `READY`, `APPROVED` and `LOG` lines; the drone lock |
+
+Several LLM sessions have worked on Track F: Claude (architect + developer subagents) and a Codex architect session in
+the afternoon. Their board lines are signed. Commit trailers:
+- developer: `Co-Authored-By: Claude Sonnet <noreply@anthropic.com>`;
+- architect docs: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
 ### 2.3 Binding documents (read in this order)
 1. `Swarm_Intelligence/docs/Development_tasks/02_Iteration2_plan.md`: the iteration 2 plan (**binding**). The goal,
-   decisions D1–D9 (D8: what's out of scope; D9: UWB later, on the ESP32), and milestone **N6** in §4.
-2. `Swarm_Intelligence/docs/Development_tasks/iteration2/Track_F_ESP32_mesh.md`: the full N6 scope and the split into
-   F1/F2/F3.
-3. `Swarm_Intelligence/docs/contracts/esp32_uart_protocol.md`: **the Pi ↔ ESP32 contract, v1 + v2.** It's the only
-   interface to the Pi.
-   - v1 is §1–§7, and v2 (mesh) is §8–§11. §10 is the firmware-internal rules that bind Track F.
-   - The user said on 2026-12-04 that the specification is ready. The header line still says "v2 draft for the
-     user's approval" (see §7).
-4. `Swarm_Intelligence/docs/architecture/PORTS_AND_IDS.md`: the registry. Its §5 lists the ESP32 pins reserved for
-   UWB.
-5. `Swarm_Intelligence/docs/Development_tasks/01_Ansible_automation.md`: the iteration 1 spec. For Track F only §1.3.2
-   (the ESP32 link) and **Appendix A** (RF: a fixed channel at a band edge, reduced TX power) matter.
-6. `Swarm_Intelligence/docs/Development_tasks/parallel/00_COORDINATION.md`: the board rules, the drone lock, the merge
-   flow.
-7. The Track F task files, all in `Swarm_Intelligence/docs/Development_tasks/iteration2/`:
-   - `F1_N6_mesh_core.md`: F1, the mesh core. **Ignore its §9 table**, which compared against an old draft.
-   - `F3a_N6_radio_glue.md`: F3a, the radio glue, the test build and the hardware test plan.
-   - `F1b_F2_uart_v2.md`: **F1b and F2. Your next work.**
-8. The firmware's own `swarm-esp32-fw/README.md`: build and test, layout, the air protocol, mesh behaviour and
-   defaults, the pin plan, the hardware procedure, and the two-board radio test sequence.
-9. The live status: `Swarm_Intelligence/docs/STATUS_iteration2.md` and the `## Track F` and `## Architect` sections of
-   `swarm-coord/BOARD.md`.
+   decisions D1–D9 (D8: out of scope; D9: UWB later, on the ESP32), and milestone **N6** in §4.
+2. `…/iteration2/Track_F_ESP32_mesh.md`: the N6 scope and its split into tasks.
+3. **`Swarm_Intelligence/docs/contracts/esp32_uart_protocol.md`: the Pi ↔ ESP32 contract, v1 + v2, APPROVED.** It's
+   the only interface to the Pi.
+   - v1 is §1–§7, and v2 (mesh) is §8–§11.
+   - §8.2a has the answers to Track F's questions.
+   - §8.1a/§8.2 hold the user's amendment of 2026-12-04 (`2c422da`): `peers` in numbered parts and `rx.to`.
+   - §10 is the firmware-internal rules.
+   - Track F never edits the contract. A change needs the user's approval, then the architect writes it.
+4. `Swarm_Intelligence/docs/architecture/PORTS_AND_IDS.md`: the registry. §5 has the ESP32 pins reserved for UWB
+   (SPI 18/19/23, CS 4, IRQ 34, RST 27, UART2 16/17).
+5. `Swarm_Intelligence/docs/Development_tasks/01_Ansible_automation.md`: §1.3.2 (the ESP32 link) and Appendix A (RF).
+6. The Track F task files, in `Swarm_Intelligence/docs/Development_tasks/iteration2/`, in history order:
 
-## 3. Standing instructions from the user (this session)
-- **Don't develop or edit the N1 contracts** (`docs/contracts/*`). Another agent owns them.
-  - Track F only reads the contract and implements it.
-  - A gap goes on the board as a `Q:`, and the firmware continues with a stated, reversible choice.
-- Before the user called the contract ready, only contract-independent work was allowed. Now (2026-12-04) the contract
-  is ready, and F1b and F2 are unblocked.
-- **Suspended at 15:55 on 2026-12-04:** finish nothing further and **don't start F2** until the user says to continue.
-- Ask the user when something is unclear. Keep answers concise. End each answer with the single next action.
-- The account hits usage limits. One run of F1 stopped half-way. **Commit after every step** so an interruption loses
-  little.
+   | File | Task | State |
+   |---|---|---|
+   | `F1_N6_mesh_core.md` | F1 mesh core (ignore its §9: it compared against an old draft) | done |
+   | `F3a_N6_radio_glue.md` | F3a ESP-IDF radio glue, test-only meshtest build, two-board test plan | code done, **hardware pending** |
+   | `F1b_F2_uart_v2.md` | F1b engine aligned with the contract; F2 UART v2 | done (F2a fixes on top) |
+   | **`F2b_review_fixes_and_user_decisions.md`** | **F2b: the sim-check blocker, `peers` parts, `rx.to`, `sent` at the wire** | **in progress: next step** |
+   | `F3b_N6_hardware_release.md` | F3b hardware acceptance (single board + two boards), release, `FW READY`. §0 identifies the boards | not started |
+7. The firmware `swarm-esp32-fw/README.md`: build and test, layout, the air protocol, the mesh defaults, the pin plan,
+   UART protocol v2, "The `sent` budget", the hardware procedure and the two-board test sequence.
+8. Live status: `Swarm_Intelligence/docs/STATUS_iteration2.md` (the N6 row), and the `## Track F` and `## Architect`
+   sections of `swarm-coord/BOARD.md`.
 
-## 4. State at 15:55 on 2026-12-04
+### 2.4 The backup (`swarm-coord/handover/F_20261204_2133_suspend/`)
+| File | What it is | Restore |
+|---|---|---|
+| `swarm-esp32-fw_all.bundle` | the whole firmware repo, all refs; `main` = `ee11aac`. Verified | `git clone swarm-esp32-fw_all.bundle swarm-esp32-fw` |
+| `Swarm_Intelligence_all.bundle` | the whole main project, all refs (HEAD `dfd7329` at backup time). Verified | `git clone …` |
+| `F2b_wip_on_ee11aac.patch` | the uncommitted F2b work: **temporary debug counters in `test/hostsim.c` only** | Don't apply it. It's diagnostics, not a fix (§5.1) |
+| `swarm-esp32-fw_commits.txt`, `_status.txt` | `a92b660..HEAD` and `git status` at backup time | – |
+| `F2a_review_simcheck/run1..4.log` | the architect's 4 `make sim-check` runs on `ee11aac`: **all 4 fail the same step** | evidence for the F2b blocker |
+| `BOARD_copy.md` | a copy of the board at backup time | – |
+| `SHA256SUMS` | hashes of the bundles and the patch | `sha256sum -c` |
 
-### 4.1 Firmware commits (`swarm-esp32-fw` `main`, none pushed)
-| Commit | Task | What | Review |
+## 3. Decisions and standing instructions from the user (2026-12-04)
+1. **N6 is split** into tasks: F1 → F3a → F1b → F2 → F2a → F2b → F3b. Each task is one developer run.
+2. **The contract:** N1 was developed by another agent and approved by the user (`c002152`), and its clarifications
+   are in `f4d9469`.
+   - Track F never edits it.
+   - The architect added the user-approved amendment in `2c422da`.
+   - For future contract changes, ask the user first.
+3. **`peers` is split into numbered parts, as integers:** `"part":P,"parts":N` on **every** `peers` line, including
+   `1/1`. All parts come from one snapshot and carry the same `rid`. The Pi discards an incomplete set. `"more":true`
+   is gone. (The user's idea was the string `"1/4"`; integers were agreed.)
+4. **`rx.to`:** `"*"` for a broadcast, or our own id for a message sent only to us. Both sending modes (to an id, to
+   `"*"`) are needed.
+5. **Hardware needs the user's go:** no board is flashed or tested until the user says so, after the laptop review of
+   F2b.
+6. **Boards** (the user confirmed: laptop USB only, no Pi harness):
+   - Track F owns both until `FW READY`;
+   - then board A goes to Track E (N7 laptop peer, release image) and B stays free;
+   - whoever uses a board posts it on the board first.
+7. **Commit after every step.** The account hits 5-hour usage limits; two developer runs stopped half-way today.
+8. Answer concisely, end with the single next action, and ask when unclear. The user asks "what's the progress"
+   often: answer from `git log` and the file modification times, never by guessing.
+9. drone1 belongs to other tracks. **Track F never needs drone1 or `drone1.lock`, and never touches the drone's ESP32**
+   (MAC `8C:94:DF:60:CD:A4`).
+
+## 4. Current state
+
+### 4.1 Firmware commits (`swarm-esp32-fw` `main`, base `a92b660` = iteration 1 `FW READY`)
+| Commits | Task | What | Review |
 |---|---|---|---|
-| `a92b660` | iteration 1 (Track C) | v1 firmware: JSON lines, UART OTA, rollback. Published as `FW READY a92b660` | done |
-| `332549b` | F1 | pure-C mesh core: air codec, peer table, engine, time base, ranging stub | **approved** (laptop step) |
-| `1df354a` | F1 | tests: codec, peers, engine, multi-node simulator, fuzzing, coverage | approved |
-| `d961a81` | F1 | `src` REQUIRES mesh | approved |
-| `3cc4511` | F1 | README: air protocol, mesh defaults, pin plan | approved |
-| `c3e5b1d` | F3a | F1 review fixes: `dup_id` reported once per (MAC, id); a comment fix | **approved** (laptop step) |
-| `c5c544d` | F3a | `components/mesh_esp/`: the ESP-IDF radio glue (Wi-Fi STA, country, channel, TX power, ESP-NOW, rx/cmd queues, mesh task) | approved |
-| `a6d7faf` | F3a | test-only `env:esp32dev_meshtest`, `tools/meshtest.py`; `package.py` refuses meshtest images | approved |
-| `148a650` | **F1b** | item 1: contract §8.1 defaults and ranges, TX power in dBm, timeout/announce cross-check | **not reviewed** |
+| `332549b` `1df354a` `d961a81` `3cc4511` | F1 | pure-C mesh core (air codec, peers, engine, time base, ranging stub), tests, fuzz, README | approved (laptop) |
+| `c3e5b1d` `c5c544d` `a6d7faf` | F3a | F1 review fixes; `components/mesh_esp/` ESP-IDF radio glue; test-only `esp32dev_meshtest` env and `tools/meshtest.py`; `package.py` refuses meshtest | code approved; **hardware pending** |
+| `148a650` `b31a2b6` `866b3fa` `b251ef5` `724bbd1` `f9e85d8` | F1b | contract defaults/ranges (dBm), air v2 (sender id in every frame), empty id = silence, lost peers stay and board swap, `dup_id`, the `peer_state` gate, `sent` correlation | approved (Codex architect, independent review) |
+| `530c063` `4ca5636` `ee63509` `61157f6` `827f92a` | F2 | UART v2: commands, writers, the `sw_mesh_uart` adapter, one UART writer, v2 fuzz, hostsim with 2 peers, `smoke_v2.py`, `esp32ctl` against hostsim, README | reviewed: OK, 2 should-fix → F2a |
+| `075f977` `ee11aac` | F2a | `sent` ≤ 100 ms when queued (80 ms timeout + 2 ticks); `caps` from the real mesh state (a capped 1.5 s `hello` wait) | **NOT approved: blocker → F2b §1** |
 
-**Uncommitted F1b work-in-progress** (item 2: the sender id in every frame header, air version 2):
-- files: `components/mesh/include/sw_air.h`, `include/sw_mesh.h`, `sw_air.c`, `sw_mesh.c`, `test/test_mesh_air.c`,
-  `test/test_mesh_fuzz.c` (about 200 lines changed);
-- a snapshot is saved as
-  `/home/akalexsey/AI_Projects/swarm-coord/handover/F1b_wip_20261204_1555_on_148a650.patch`. Apply it with
-  `git apply` on `148a650` if the working tree was lost;
-- it's **unverified**. Treat it as a colleague's draft: review it, run the tests, then finish or redo it.
+**Uncommitted (F2b WIP):** `test/hostsim.c`, about 15 lines of temporary `SIMDBG` debug counters added by the F2b
+developer while it looked for the §1 root cause. The root cause was **not found yet**.
 
-### 4.2 Verified numbers (at `a6d7faf`, re-run by the architect)
-- `make test`: 2,042,790 checks, 0 failures.
-- `make fuzz`: 1e6 + 1e6 + 1e5 iterations in about 2.5 s, 0 failures.
-- `make sim-check`: 14 PASS, 0 FAIL. That's the v1 conformance against the host simulator.
-- Mesh line coverage: 99.6–100 %.
-- `pio run -e esp32dev`: 0 warnings, RAM 52,932 B, flash 631,539 B. Wi-Fi accounts for the growth from F1's
-  194 KB.
-- `-e esp32dev_meshtest`: 0 warnings.
-- `components/link`, `ota` and `identity` are **unchanged** since `a92b660`.
+### 4.2 Verified numbers (architect re-runs on `ee11aac`)
+- `make test`: 2,370,552 checks, 0 failures.
+- `make fuzz` at `827f92a`: 9,120,143 checks, 0 failures.
+- **`make sim-check`: exit 2 in 4 of 4 runs.** The step that fails is "ota_send then smoke + smoke_v2 on the same
+  device (mesh resumes after a full OTA reboot)", where `smoke_v2 --sim-peers2` gives 363 checks and **3 failures**.
+  Every other step passes, including the 14 v1 steps, the `--no-mesh` steps and `esp32ctl`. The F2a developer had
+  reported it green.
+- `components/ota` and `components/identity` are unchanged since `a92b660`. `tools/smoke.py` keeps its v1
+  strictness: v2 lines are still checked as JSON of 512 bytes or less.
+- Builds (F2a report): `esp32dev` RAM 80,572 B and flash 642,111 B; `esp32dev_meshtest` RAM 75,708 B and flash
+  642,155 B. Both have 0 warnings.
+- Worst-case lines (F2): the longest is 475 B (the v1 error echo); `rx` 277 B before `to` is added; `peer_state`
+  288 B; `peers` ≤ 447 B per part.
 
-### 4.3 Milestone view (N6 = F1 → F3a → F1b → F2 → F3b)
+### 4.3 Milestone view (N6)
 | Task | State | Needs |
 |---|---|---|
-| F1 mesh core | done, approved | – |
-| F3a radio glue + test build | code done, approved; **hardware part (§4.2 of F3a) pending** | 2 ESP32 boards on the laptop |
-| **F1b** engine ↔ contract | **in progress: item 1 of 9 committed, item 2 WIP** | – |
-| F2 UART v2 | not started (the task is written) | F1b |
-| F3b two-board test through UART v2, OTA regression, release, `FW READY` | not started | F2 + 2 boards |
+| F1, F3a code, F1b, F2 | done | – |
+| F2a | done, but sim-check is red | F2b §1 |
+| **F2b** | **in progress, item 1 of 4 (debugging); nothing committed** | – |
+| F3a §4.2 + F3b hardware | not started | F2b approved + **the user's go** + boards A/B |
+| Release, `FW READY` | not started | F3b passed |
 
-Estimate of what's left:
-- F1b: about 30–45 min of agent time;
-- F2: about 1–1.5 h;
-- hardware (F3a + F3b): about 1 h with the boards;
-- release: short.
+## 5. Next step (as soon as the user says to continue)
 
-## 5. Next steps, in order (only after the user says to continue)
-1. **Re-check the state** (the box at the top).
-2. **Finish F1b** (`F1b_F2_uart_v2.md`, the "F1b" section, items 2–9). Start a developer with the prompt in §6 and the
-   resume note (WIP, patch path).
-3. **Architect reviews F1b**, with the §8 checklist. Then post `APPROVED` on the board and update
-   `STATUS_iteration2.md`.
-4. **F2**: same file, the "F2" section, one developer run.
-5. **Architect reviews F2.**
-6. **Hardware**, when the user has attached two boards and named their ports (neither may be wired to a Pi):
-   - the F3a §4.2 sequence. It's in the firmware README under "Two-board radio test (F3a, spec 4.2)", and the F3a
-     report gave it as a script;
-   - then F3b: the same mesh checks through UART v2 instead of the `dbg_*` build, plus the OTA regression;
-   - put the release image back on both boards at the end.
-7. **Release (F3b):** run `make package`, which refuses dirty, stale and meshtest builds, and copy
-   `firmware.bin`, `firmware-merged.bin`, `VERSION` and `SHA256SUMS` into `swarm-coord/firmware/esp32/`. Then post
-   `FW READY <version> (N6, proto 2)` on the board with a three-line evidence summary. Track E then flashes drone1
-   through the Pi.
+### 5.1 Finish F2b (`F2b_review_fixes_and_user_decisions.md`)
+1. **Clean start:** `git -C swarm-esp32-fw checkout -- test/hostsim.c` drops the debug WIP. It's saved in the backup if
+   you want the counters back. Do this in the developer run, not as the architect.
+2. **§1 blocker:** reproduce the failing step alone (`test/sim_check.sh` lines 55–56):
+   - start hostsim with `--id DRONE_1` and 120 s;
+   - run `ota_send.py --baud 921600 --chunk 4096`;
+   - run `smoke.py --reset none`;
+   - run `smoke_v2.py --reset none --sim-peers2`.
+
+   Name the 3 failing checks and find the root cause. Fix the cause, not the test. Then `make sim-check` must pass
+   **3× in a row with exit 0**, with nothing heavy running in parallel. The suspects:
+   - the F2a 1500 ms `hello` wait for the mesh bring-up after the OTA reboot;
+   - the simulated peers or the mesh not resuming after the reboot (hostsim's `mesh_up`, the adapter `paused` flag,
+     `frames_refused`);
+   - a timing assumption in `smoke_v2.py`.
+
+   The F2a commits (`075f977`, `ee11aac`) are the prime suspects, because the step passed at `827f92a` in the F2
+   developer's runs. Bisect without touching the working tree: `git worktree add <scratch dir> 827f92a`, build hostsim there and run
+   the step.
+3. **§2:** `peers` parts with integers (§3.3 above).
+4. **§3:** `rx.to`.
+5. **§4:** `sent` ≤ 100 ms **at the wire**: wake the link task when a reply is queued, and budget the write time.
+6. README, then post `STATUS … F2b done (laptop)` on the board.
+
+### 5.2 Architect review of F2b (§8 checklist), then ask the user for the hardware go
 
 ## 6. How to start the agents
 
-### 6.1 Architect (coordinates, reviews, writes docs)
+### 6.1 Architect
 ```bash
 cd /home/akalexsey/AI_Projects/Swarm_Intelligence && claude --agent architect
 ```
 Paste: "Read `docs/Development_tasks/iteration2/HANDOVER_Track_F.md` and continue Track F from §5." The architect
-delegates to the `developer` subagent (Agent tool, `subagent_type: developer`, in the background) and never edits
-firmware code itself.
+delegates to the `developer` subagent (Agent tool, `subagent_type: developer`, in the background). It never edits
+firmware code itself. It re-runs the evidence itself before approving.
 
-### 6.2 Developer prompt template (what worked this session)
-The developer agent is Ansible-oriented, so each firmware prompt starts with this paragraph:
+### 6.2 Developer prompt template (it worked for every Track F task today)
+Start with:
 
 > You are the firmware developer on Track F of the swarm project (iteration 2). This task is ESP32 firmware in C,
 > NOT Ansible: ignore the Ansible-specific parts of your standing instructions (roles, make setup, drone1 runs). The
-> general rules still apply: verify before you claim done, use systematic debugging, make atomic commits, never push.
+> general rules still apply: verify before you claim done, use systematic debugging (root cause first), make atomic
+> commits, never push.
 
 Then give:
-- the task file path and the section to do ("ONLY F1b" / "ONLY F2");
-- the binding inputs, in reading order;
-- the repo path and the HEAD;
-- the constraints in §7 of this file;
-- "commit each step as soon as its checks pass";
+- the task file path and the exact section(s) to do;
+- the reading order (this file §7, the contract, the repo README and the code);
+- the repo, branch and HEAD;
+- the WIP note when resuming ("a colleague's unreviewed draft: review it, don't throw it away without a reason";
+  for F2b: "the hostsim.c WIP is only debug counters");
+- the §7 constraints;
+- "commit after each item, the session may hit a usage limit";
 - the board line to post;
 - the exact report contents.
 
-For a resume, add the WIP note: "Work on disk is a colleague's draft: review it, don't throw it away without a
-reason".
+You can also open a plain `claude` in `swarm-esp32-fw` and paste the same prompt.
 
-Alternative: open a plain `claude` in `swarm-esp32-fw` (there's no agents folder there) and paste the same prompt.
-
-## 7. Rules for Track F (from the task files; all still apply)
-- **Laptop only** until the hardware step.
-  - Never open a serial port without the user naming the ports and confirming the boards aren't wired to a Pi.
-  - **Never touch the drone's ESP32.** It's updated only through the Pi (`make flash`, Track E).
-  - Track F never needs drone1 or `drone1.lock`.
-- `components/link/`, `components/ota/` and `components/identity/` keep their v1 behaviour. Every v1 command must
-  answer exactly as before. `make sim-check` and, on hardware, `tools/smoke.py` prove it.
-- `components/mesh/` is pure C11 with no ESP-IDF calls, behind HAL and sink vtables, with static buffers, built
-  under `-Werror` with ASan/UBSan. The ESP-IDF code goes only in `components/mesh_esp/` and `src/`.
-- Before any commit, these stay green:
-  - `make test`, `make fuzz`, `make sim-check`, `make -C test coverage` (mesh ≥ 90 %) and the tools tests (the
-    `tools-test` target);
+## 7. Rules for Track F
+- **Laptop only**, until the user gives the hardware go. No serial port before that.
+- **Boards:**
+  - check the MAC with `esptool flash_id` before every flash;
+  - check `fuser <port>` first;
+  - use the by-path ports from F3b §0, because both boards' by-id names are the same.
+- **Never** touch the drone's ESP32 or drone1.
+- `components/ota` and `components/identity` stay unchanged. Every v1 command answers exactly as in contract
+  §4–§5, so the v1 steps of `make sim-check` and, on hardware, `tools/smoke.py` stay green.
+- `components/mesh/` is pure C11 behind HAL and sink vtables, with static buffers, built under `-Werror` with
+  ASan/UBSan. The ESP-IDF code goes only in `components/mesh_esp/` and `src/`.
+- Green before every commit:
+  - `make test`, `make fuzz`, `make sim-check`, `make tools-test`;
+  - `make -C test coverage` (mesh ≥ 90 %) and `coverage-link`;
   - `pio run -e esp32dev` and `-e esp32dev_meshtest`, both with 0 warnings.
-  If `sdkconfig.defaults` changes, delete `sdkconfig.esp32dev` and the meshtest one before building.
-- Commits: conventional and atomic, with the trailer `Co-Authored-By: Claude Sonnet <noreply@anthropic.com>` (as
-  used so far). **Never push.**
-- Never publish to `swarm-coord/firmware/esp32/` before the F3b release. Never flash a meshtest image to a drone.
-- Board: write only in the `## Track F` section, and re-read it right before editing, because other agents write to
-  the same file. The architect writes `APPROVED` and `LOG` lines in `## Architect`.
+  If `sdkconfig.defaults` changes, delete the generated `sdkconfig.esp32dev*` first.
+- Never push. Never publish to `swarm-coord/firmware/esp32/` before the F3b release. Never flash a meshtest image to
+  a drone.
+- Board: the developer writes only in `## Track F`; the architect writes `REVIEW`, `APPROVED` and `LOG` in
+  `## Architect`. Re-read `BOARD.md` right before editing it, because many agents write to it.
 
-## 8. Review checklist for the architect (F1b, F2)
-- **Contract conformance**, field by field against §3, §4, §8.1, §8.2, §8.3, §9 and §10: the names, ranges, defaults,
-  reasons and timing (§6).
-- **v1 unchanged:** `git diff --stat a92b660..HEAD -- components/link components/ota components/identity` (F2 will
-  change `link`; check that every v1 test still passes unchanged), plus `make sim-check`.
+## 8. Review checklist (architect)
+- **Contract conformance**, field by field: §3, §4, §6 (timing at the wire), §8.1, §8.1a, §8.2, §8.2a, §8.3, §9
+  and §10.
+- **Re-run the evidence yourself:** `make test` and `make fuzz` once, and **`make sim-check` 3 times in a row**.
+  A single green run proved nothing today.
+- **v1 unchanged:** `git diff --stat a92b660..HEAD -- components/ota components/identity` is empty, and every v1
+  test passes.
 - **Safety:**
-  - received radio data is re-validated as one JSON object before it reaches the UART (F2 item 3);
-  - every line is 512 bytes or less, with a test per event;
+  - received radio data is re-validated before it reaches the UART;
+  - every line is 512 B or less, with a worst-case test per line;
   - `rx` and `sent` are never dropped;
-  - the mesh pauses during an OTA.
-- **Robustness:** the fuzz covers the v2 commands and random air frames, and coverage stays ≥ 90 %.
-- **Evidence:** re-run `make test` and `make fuzz` yourself. Don't approve on the report alone.
-- **Hardware:** never approve N6 without the two-board run, the OTA regression with the radio on, and evidence from
-  both.
+  - the mesh pauses during an OTA;
+  - `caps` reflects the real mesh state.
+- **N6 approval** needs hardware evidence: F3a §4.2 + F3b, two boards, the OTA regression with the radio on, and a
+  10-minute soak.
 
-## 9. Open questions and known risks
-1. **Contract gaps**, posted on the board for the contract's owner (`## Architect`, 2026-12-04). The firmware goes
-   ahead with the choice in brackets, and each is reversible:
-   - Q1: the mesh during an OTA [paused];
-   - Q2: `peer_timeout_ms` < 2 × `announce_ms` [`bad_arg` with `field: "peer_timeout_ms"`];
-   - Q3: `dup_id` against a lost peer [a board swap replaces the entry];
-   - Q4: the `peer_state` gate uses the receiver's own `state_hz`.
-2. **The contract header still says "draft".** The contract's owner should flip it. Track F doesn't edit it.
-3. **The UWB IRQ pin.** The registry (`PORTS_AND_IDS.md` §5) and contract §10 say **GPIO34**. The firmware README
-   (F1) says **GPIO35**. Both work (input-only, external pull). Recommendation: align the firmware README to GPIO34
-   in F2 or F3b, unless the user decides otherwise.
-4. **TX power quantisation:** 8 dBm reads back as 7 dBm. F2 reports the read-back value (F2 item 11).
-5. **Hardware-only risks** (from F3a):
+## 9. Later stages (after F2b)
+1. **The user's go for hardware.** Boards (F3b §0):
+   - A: `/dev/serial/by-path/pci-0000:00:14.0-usb-0:5:1.0-port0`, MAC `8C:94:DF:8F:36:08`;
+   - B: `/dev/serial/by-path/pci-0000:00:14.0-usb-0:2:1.0-port0`, MAC `8C:94:DF:8F:48:24`.
+2. **Single board** (F3b §1): the release build, `smoke.py` (v1 with the radio on), `smoke_v2.py` against the real
+   board, the OTA at 460800/921600 with every fault mode and the rollback, UART0 silence, the time to `hello`, and
+   `loop_gap_ms_max`.
+3. **Two boards** (F3a §4.2 + F3b):
+   - discovery, unicast and broadcast through UART v2, the state rate, RSSI and loss;
+   - leave and re-join, and the quick-reset resync;
+   - channels 1 and 13, and the TX power read-back;
+   - a 10-minute soak with the heap and stack figures.
+   Use the meshtest image only for telemetry. Put the release image back on both boards at the end.
+4. **Release:** `make package` (it refuses a dirty, stale or meshtest build), copy the artifacts into
+   `swarm-coord/firmware/esp32/`, then post `FW READY <version> (N6, proto 2)` with three lines of evidence. Update
+   `STATUS_iteration2.md`.
+5. **Hand board A to Track E** for N7: the release image, posted on the board. Track E flashes drone1's ESP32 through
+   the Pi (`make flash`).
+6. **N11 docs (architect):** the registry pin confirmation (UWB IRQ GPIO34 is final), the measured numbers in the
+   architecture docs, and the spec cross-references.
+
+## 10. Open questions and known risks
+1. **The F2b §1 root cause is unknown** (§5.1).
+2. **Link budget:** at `state_hz` 10 with 180 B `data` and 4 peers, about 12.6 KB/s exceeds 115200 baud, so
+   `uart_drops` is expected. The Pi should use `state_hz` ≤ 5 or smaller data until `link_baud` exists. That's a later
+   contract item.
+3. **Interpretations accepted by the architect,** to report to Track E (they're on the board):
+   - beyond the budget, radio frames are refused and counted in `uart_drops`;
+   - an id change is reported as `peer` lost (old id) followed by joined (new id);
+   - a broadcast `send` can get `queue_full` while the board's own frame awaits its status, so the Pi retries;
+   - a raw CR in `data` gives `bad_arg`;
+   - if the radio fails, mesh commands answer `busy` and `caps` is `["ota"]`.
+4. **TX power quantisation:** 8 dBm reads back as 7 dBm. The firmware reports the read-back value.
+5. **Hardware-only risks:**
    - whether UART0 stays silent with the radio on;
-   - OTA speed with the larger image (compare ms per frame);
-   - a brownout on laptop USB power at Wi-Fi TX peaks;
-   - IRAM margin while writing flash during an OTA;
-   - the resync after a peer resets faster than `peer_timeout_ms`.
-6. **Hardware needed from the user:** two spare ESP32 boards on the laptop's USB (a DOIT DevKit V1 or any
-   ESP32-WROOM; no WROVER, because UART2 is on GPIO16/17). None was attached on 2026-12-04.
+   - OTA speed with the 642 KB image (compare ms per frame);
+   - a brownout on laptop USB power;
+   - IRAM margin during flash writes;
+   - the real time to `hello` (computed: 0.5–0.7 s, capped at 1.7 s);
+   - the mesh tick gap ≤ 10 ms;
+   - the mesh task stack (5120 B, computed);
+   - the quick-reset resync.
 
-## 10. Status pages to keep current
+## 11. Status pages to keep current
 - `Swarm_Intelligence/docs/STATUS_iteration2.md`: the N6 row.
-- `swarm-coord/BOARD.md`: the `## Track F` section (developer) and `## Architect` (approvals, logs).
-- This file: update §4 when you suspend again.
+- `swarm-coord/BOARD.md`: `## Track F` (developer) and `## Architect` (reviews, approvals, logs).
+- This file: update §4 and the top box whenever Track F is suspended again.

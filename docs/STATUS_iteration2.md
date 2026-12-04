@@ -32,7 +32,7 @@ Integrate all systems and build the basic functions:
 | N3 | `swarm-fc` real service + safety layer + control mode (`swarm-control`) | D | N1, N2, E0 | **Unblocked** (N1, N2a, E0 done); **Track D PAUSED 2026-12-04 21:50 by the user**, not started. Resume from [HANDOVER_Track_D.md](Development_tasks/iteration2/HANDOVER_Track_D.md) §5.1 |
 | N4 | `swarm-tof` real service (frames, sectors, health) | E | N1, E0 | Not started |
 | N5 | Collision avoidance (`OBSTACLE_DISTANCE`) | D | N2, N3, N4 | Not started |
-| N6 | ESP32 ESP-NOW mesh firmware, UWB-ready | F | N1 | **F1b approved (laptop)** at `f9e85d8`, 2026-12-04; F1 and F3a code approved. F2 UART v2 in progress. Independent tests/fuzz, coverage, simulator/tools and both builds passed. One spare laptop ESP32 identified; single-board UART/OTA checks follow F2 review, and two-board acceptance remains pending. [Handover](Development_tasks/iteration2/HANDOVER_Track_F.md), [hardware/release gate](Development_tasks/iteration2/F3b_N6_hardware_release.md) |
+| N6 | ESP32 ESP-NOW mesh firmware, UWB-ready | F | N1 | **SUSPENDED 2026-12-04 21:33** (user). F1, F3a code, F1b, F2 done; F2a (`ee11aac`) NOT approved: `make sim-check` red 4/4 (OTA-reboot + smoke_v2 step). F2b in progress (blocker, `peers` parts, `rx.to`, `sent` at wire), nothing committed. Hardware (boards A/B attached) after F2b + the user's go. Resume: [HANDOVER_Track_F.md](Development_tasks/iteration2/HANDOVER_Track_F.md); backup `swarm-coord/handover/F_20261204_2133_suspend/` |
 | N7 | `swarm-comm` real service (UART v2) | E | N1, N6 `FW READY` | Not started |
 | N8 | API library `swarm.api` (`fc`, `tof`, `esp32`) | E | N1 (+ N3, N4, N7) | Not started |
 | N9 | Servo/gripper through the API | D | N2, N3, N8 | Not started |
