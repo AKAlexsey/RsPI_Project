@@ -215,6 +215,9 @@ Rules (spec §1.3.4, §1.3.7):
 
 ### 4.4 Network ports and device names
 
+The complete registry (ports, sockets, MAVLink ids, pins, radio channels; how to allocate new ones):
+[PORTS_AND_IDS.md](PORTS_AND_IDS.md).
+
 | Name | Value |
 |---|---|
 | UDP 14551 | `swarm` endpoint → `swarm-fc` (`FC_UDP_PORT`) |

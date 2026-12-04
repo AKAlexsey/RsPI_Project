@@ -1,6 +1,9 @@
-# ESP32 ↔ Pi UART protocol — contract v1
+# ESP32 ↔ Pi UART protocol: contract v2
 
-**Binding for:** Track B (Pi side: `esp32ctl`, `swarm.comm`) and Track C (ESP32 firmware).
+**Status:** v1 (§1–§7) is implemented and verified (firmware `a92b660`). **v2 (§8–§11) is a draft** for the user's
+approval (N1, 2026-12-04). v2 = v1 + mesh; every v1 message stays as it is.
+**Binding for:** iteration 2 Track E (Pi side: `esp32ctl`, `swarm-comm`) and Track F (ESP32 firmware). In iteration 1
+these were Tracks B and C.
 **Owner:** architect. Tracks don't edit this file. To change it, post a proposal in the coordination
 board (`/home/akalexsey/AI_Projects/swarm-coord/BOARD.md`). An agreed change bumps `proto`.
 **Source:** spec `docs/Development_tasks/01_Ansible_automation.md` §1.3.2, §4.8.1–4.8.2, Appendix A. This file
@@ -42,7 +45,8 @@ instead of GPIO23. Never connect USB while the ESP32 is wired to the Pi (spec §
 
 | Field | Meaning |
 |---|---|
-| `proto` | Protocol version, integer. This document = **1**. |
+| `proto` | Protocol version, integer. Firmware `a92b660` = **1**; the mesh firmware (N6) = **2**. |
+| `caps` | **v2 only:** a list of capability strings, e.g. `["ota","mesh"]`; later also `"uwb"`. Missing (v1) = `["ota"]`. |
 | `fw` | Firmware version string, ≤ 32 chars. Comes from `esp_app_get_description()->version`; use `git describe --tags --dirty`. |
 | `sha256` | SHA-256 of the **running app image**, 64 hex chars. Must equal `sha256sum firmware.bin` of the file that was flashed (see §5.6). |
 | `id` | Drone ID, e.g. `"DRONE_1"`, stored in NVS. Pattern `^[A-Z0-9_]{1,16}$`; empty string `""` if never set. |
@@ -54,15 +58,15 @@ instead of GPIO23. Never connect USB while the ESP32 is wired to the Pi (spec §
 
 | Direction | Message | Reply / notes |
 |---|---|---|
-| ESP→Pi | `{"evt":"hello","proto":1,"fw":..,"sha256":..,"id":..,"mac":..,"partition":..,"ota_pending":bool,"reset":"<reason>"}` | Sent **once**, ≤ 3 s after reset, at 115200. `reset` comes from `esp_reset_reason()`, e.g. `"poweron"`, `"sw"`, `"panic"`, `"wdt"`, `"brownout"`, `"ext"`. |
-| Pi→ESP | `{"cmd":"info"}` | `{"evt":"info","proto":1,"fw":..,"sha256":..,"id":..,"mac":..,"partition":..,"ota_pending":bool,"uptime_ms":N}` within 500 ms |
+| ESP→Pi | `{"evt":"hello","proto":1|2,"caps":[..] (v2),"fw":..,"sha256":..,"id":..,"mac":..,"partition":..,"ota_pending":bool,"reset":"<reason>"}` | Sent **once**, ≤ 3 s after reset, at 115200. `reset` comes from `esp_reset_reason()`, e.g. `"poweron"`, `"sw"`, `"panic"`, `"wdt"`, `"brownout"`, `"ext"`. |
+| Pi→ESP | `{"cmd":"info"}` | `{"evt":"info","proto":1|2,"caps":[..] (v2),"fw":..,"sha256":..,"id":..,"mac":..,"partition":..,"ota_pending":bool,"uptime_ms":N}` within 500 ms |
 | Pi→ESP | `{"cmd":"ping"}` | `{"evt":"pong","uptime_ms":N}` within 200 ms |
 | Pi→ESP | `{"cmd":"set_id","id":"DRONE_1"}` | Persists to NVS, then `{"evt":"id","id":"DRONE_1"}`. Invalid → `bad_arg`. |
 | Pi→ESP | `{"cmd":"reboot"}` | `{"evt":"rebooting"}`, then `esp_restart()` after the TX buffer drains |
 | Pi→ESP | `ota_*` | §5 |
 
-**Reserved for later (not in v1):** mesh traffic `{"cmd":"send",...}` / `{"evt":"rx",...}`, `{"evt":"status",...}`.
-Until then, the only unsolicited line the ESP32 sends is `hello` (and the OTA events during an OTA).
+In **v1** the only unsolicited line the ESP32 sends is `hello` (and the OTA events during an OTA). **v2** adds the mesh
+messages and events in §8.
 
 ## 5. Firmware update over UART (`uart_ota`)
 
@@ -158,6 +162,10 @@ frame seq=1 ...
 | Silence during OTA (ESP32 abort) | 10 s |
 | `hello` after `ota_ok` (Pi waits) | ≤ 10 s |
 | `ota_confirm` deadline (ESP32) | 30 s after boot |
+| v2: `sent` after `send` | ≤ 100 ms (unicast: after the MAC ACK or its failure) |
+| v2: `peers`, `status`, `mesh_config` reply | ≤ 200 ms |
+| v2: unsolicited `status` | every 5 s |
+| v2: peer `lost` | after `peer_timeout_ms` without any frame from it |
 
 ## 7. Conformance
 
@@ -167,3 +175,90 @@ frame seq=1 ...
   `info`, `ping`, `set_id`, a full `flash`, a corrupted image (rejected with `sha256`, the old fw keeps running), and an
   unconfirmed image (rolled back after 30 s).
 - **Integration point (laptop, no Pi):** C's firmware + B's `esp32ctl` over USB. Then track A wires the `esp32` role on drone1.
+
+---
+
+## 8. Mesh (v2)
+
+### 8.1 Pi → ESP32
+
+| Command | Fields | Reply |
+|---|---|---|
+| `mesh_config` | `channel` (1–13), `tx_power_dbm` (2–20), `state_hz` (1–10), `peer_timeout_ms` (1000–10000), `announce_ms` (200–5000). Every field optional | `{"evt":"mesh_config", ...the effective values}`. **Not stored in NVS**: `swarm-comm` sends it after every `hello`. Out of range → `bad_arg` |
+| `send` | `to` (peer id, or `"*"` = all), `data` (JSON object, serialized ≤ **180 bytes**), `rid` (optional) | `{"evt":"sent","rid":..,"seq":S,"ok":true|false,"reason":null|"no_peer"|"tx_fail"|"too_big"|"queue_full"}`. A unicast `ok` = MAC-level ACK; a broadcast `ok` = transmitted |
+| `set_state` | `data` (JSON object, ≤ 180 bytes) | **No reply** (it may come at 5–10 Hz). Errors only (`bad_arg` / `too_big`). The firmware broadcasts the latest state every `1/state_hz` s; with no `set_state` yet, it broadcasts nothing |
+| `peers` | – | `{"evt":"peers","peers":[{"id":..,"mac":..,"rssi":..,"last_seen_ms":..,"state":"active"|"lost"}]}` |
+| `status` | – | the same as the unsolicited `status` below |
+
+**Firmware defaults** (used until `mesh_config`, and when no Pi is attached):
+`channel` 1, `tx_power_dbm` 8, `state_hz` 5, `peer_timeout_ms` 3000, `announce_ms` 1000.
+
+### 8.2 ESP32 → Pi (unsolicited)
+
+| Event | Fields | When |
+|---|---|---|
+| `rx` | `from` (peer id), `mac`, `rssi`, `seq`, `data` | each message received from a peer (unicast to us, or broadcast) |
+| `peer_state` | `from`, `mac`, `rssi`, `age_ms` (time since the peer sent it), `data` | each state broadcast received, **at most `state_hz` per peer** (the newest wins; older ones are dropped) |
+| `peer` | `from`, `mac`, `state` (`"joined"`\|`"lost"`) | a peer appears, or isn't heard for `peer_timeout_ms` |
+| `status` | `peers` (count), `tx_ok`, `tx_fail`, `rx`, `uart_drops`, `channel`, `tx_power_dbm`, `uptime_ms` | every 5 s |
+| `range` | **reserved for UWB** (§10). Not sent in v2 | – |
+
+- Every field in §8 uses the v1 framing rules (§2): one JSON object per line, ≤ 512 bytes, `snake_case`.
+- `data` is opaque to the firmware: it is forwarded as it is.
+
+### 8.3 Identity in the mesh
+- A peer's id is its NVS `id` (`set_id`, v1). **The mesh sends nothing until the id is set:** a drone with `id: ""`
+  doesn't announce, and `send`/`set_state` return `bad_arg` with `field: "id"`.
+- Ids must be unique in the swarm (`DRONE_1` … `DRONE_5`, from the inventory). A second peer announcing an id that's
+  already known, from another MAC, is reported as an `error` event (`reason: "dup_id"`), and its frames are ignored.
+
+## 9. Link budget (why v2 stays at 115200)
+- 115200 baud ≈ 11.5 KB/s in each direction.
+- **Budget for iteration 2** (5 drones, ≤ 4 peers):
+  - `peer_state` 4 peers × 5 Hz × about 260 B per line ≈ 5.2 KB/s;
+  - plus messages, `status` and replies: well under 70 % of the link.
+- So **v2 keeps 115200**, which keeps `esp32ctl`, OTA and recovery unchanged.
+- **Rules that keep it safe:**
+  - `data` ≤ 180 bytes;
+  - `state_hz` ≤ 10 (default 5);
+  - the firmware drops older `peer_state` lines when its UART TX queue is over 75 % full and counts them in `uart_drops`. It
+    **never drops `rx` or `sent`**.
+- **Reserved for later** (10–20 Hz swarm awareness, spec Appendix A): a session baud switch,
+  `{"cmd":"link_baud","baud":460800}` → `{"evt":"link_ready","baud":B'}`, with the same handshake as `ota_begin`. The
+  ESP32 drops back to 115200 after 3 s without a valid line from the Pi, so `esp32ctl` always finds it at 115200. Not
+  implemented in v2.
+
+## 10. Firmware-internal requirements (not on the UART, binding for Track F)
+- **The ESP-NOW frame** carries a magic or version byte, a message type, the sender id and a sequence number. Frames
+  from other firmware are ignored.
+- **Message types 0x10–0x1F are reserved for UWB:**
+  - a ranging schedule (time slots);
+  - a ranging request/response;
+  - a range report.
+- **A time base:** the peers share a clock (beacon or announce based). It's needed later for scheduled ranging and is
+  reported in `status` once implemented (an optional `time_offset_ms`).
+- **Separate modules:** the UART link, the mesh, the peer table, the time base, and `ranging` (an empty implementation in
+  v2). The future `range` event (§8.2) is the only UART change UWB needs: proposed fields `peer`, `distance_m`,
+  `quality`, `ts_ms`.
+- **ESP32 pins kept free for a UWB module** (proposed; Track F confirms them, and the registry
+  `docs/architecture/PORTS_AND_IDS.md` records the result):
+  - one SPI bus (VSPI: GPIO18 SCK, GPIO19 MISO, GPIO23 MOSI, GPIO4 CS);
+  - IRQ on GPIO34 (input-only is fine);
+  - RST on GPIO27;
+  - UART2 on GPIO16/17.
+
+  Never a strapping pin (GPIO0/2/5/12/15).
+- **RF** (spec Appendix A): a fixed channel at a band edge (default 1) and reduced TX power (default 8 dBm). Both are
+  configurable through `mesh_config`.
+- **No ESP-NOW encryption in v2.** It is a later option (the PMK/LMK peer limits apply).
+
+## 11. Compatibility and conformance (v2)
+- **Pi side (`swarm-comm`, `esp32ctl`):**
+  - accept `proto` 1 and 2;
+  - with `proto` 1 or without `"mesh"` in `caps`, `swarm-comm` reports `degraded` ("firmware without mesh") and
+    serves no mesh commands;
+  - `esp32ctl` uses only v1 messages.
+- **Firmware v2** answers every v1 command exactly as in §4–§5. Track F's v1 conformance tests must still pass.
+- **Conformance for v2:**
+  - Track E extends `tests/fake_esp32.py` with §8 (two fake peers, `rx`, `peer_state`, `lost`, `sent` failures, `uart_drops`);
+  - Track F proves the firmware against the host simulator (§8 logic) and on two real boards (plan N6 acceptance).
