@@ -1,5 +1,8 @@
 # D2: N2a phase 2, `fc-params` + `fc_params` on drone1 (Track D)
 
+> **SUSPENDED 2026-12-04 16:00 (user).** Steps 1–4 are done; step 5 was killed in role `common` (no FC write).
+> To resume, start from step 4. See [HANDOVER_Track_D.md](HANDOVER_Track_D.md).
+
 Architect task for Track D, 2026-12-04. It continues [D1_N2a_fc_params.md](D1_N2a_fc_params.md); every rule in D1 still
 applies. Binding: [02_Iteration2_plan.md](../02_Iteration2_plan.md) §4 N2 and [Track_D_FC.md](Track_D_FC.md) §6–§7.
 
@@ -36,10 +39,10 @@ applies. Binding: [02_Iteration2_plan.md](../02_Iteration2_plan.md) §4 N2 and [
 | 1 | **Read-only baseline, before any write.** Run `make deploy HOST=drone1` (app only). Then, over ssh, run `/opt/swarm/venv/bin/python -m swarm.fcparams dump` from `/opt/swarm/app`, through the `tools` endpoint 14553. The `params` endpoint 14554 doesn't exist before the setup run, and nothing else may be using 14553 at that time. Save the dump as `backups/fc_params/drone1/baseline-<UTC>.param` on the laptop (gitignored). Also read `AUTOPILOT_VERSION` (the firmware version) | Number of parameters, firmware version, the time the dump took |
 | 2 | **Check the names and units.** Note: the ArduCopter docs give `FENCE_ALT_MAX` a range of 10–1000 m; a `PARAM_SET` isn't range-checked, so 1.5 should read back. Report what the FC returns. Every name in the enabled sets (D1 §5) must be in the baseline. Check the units (`FENCE_ALT_MAX` in m, `WPNAV_SPEED` in cm/s) against the ArduCopter docs of that firmware version. If something differs: fix `fc_params.yml`, commit, and report it | A table: name, baseline value, wanted value, unit, OK |
 | 3 | **Matek placeholder** (user, 2026-12-04: the sensor comes later, in stages). Add the set `flow_matek` to `fc_params.yml`. It's **defined but not enabled**. Add the variable `fc_params_matek_serial: null` (the SERIAL port number). The set holds `SERIAL{n}_PROTOCOL: 32` (MSP), `SERIAL{n}_BAUD`, `FLOW_TYPE` (MSP) and `RNGFND1_TYPE` (MSP). Check every name in the baseline, and use the values for this firmware. If the set is enabled while the serial is `null`, the role fails with a clear message (assert). A test covers it. **Nothing from this set is written in this task** | The set's names found in the baseline (`FLOW_TYPE` can be missing if the build has no optical flow: report it) |
-| 4 | `make check HOST=drone1`: shows the fc_params diff and reports changed for it. Then dump again and compare with step 1: they must be **identical** | The diff output, and `cmp` of the two dumps |
+| 4 | `make check HOST=drone1`: shows the fc_params diff and reports changed for it. Then dump again and compare with step 1: they must be identical **apart from the `STAT_*` counters** (e.g. `STAT_RUNTIME`, which changes on its own; seen on 2026-12-04) | The diff output, and `cmp` of the two dumps |
 | 5 | **Setup pair**, under the same lock. The first `make setup HOST=drone1` adds the `params` endpoint (router restart), installs the role and applies the diff. The second run must show `changed=0` | Both PLAY RECAPs verbatim, the apply JSON (written, read back, `reboot_required`), the backup file on the drone and on the laptop |
 | 6 | `make verify HOST=drone1` | 0 FAIL, and the fc_params rows |
-| 7 | **The drift test (the only manual write).** Run `fc-params set WPNAV_SPEED 60`. `make verify` must FAIL and name `WPNAV_SPEED`. `make setup` puts it back (changed). `make verify` must then PASS. A backup must exist before the manual set | The verify rows before and after, and the backup list |
+| 7 | **The drift test (the only manual write).** Run `fc-params set WP_SPD 0.6`. `make verify` must FAIL and name `WP_SPD`. (ArduCopter 4.7.3 has `WP_SPD` in m/s; `WPNAV_SPEED` doesn't exist.) `make setup` puts it back (changed). `make verify` must then PASS. A backup must exist before the manual set | The verify rows before and after, and the backup list |
 | 8 | Release the lock | |
 
 **Not in this task:**

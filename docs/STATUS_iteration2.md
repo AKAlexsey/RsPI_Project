@@ -28,7 +28,7 @@ Integrate all systems and build the basic functions:
 |---|---|---|---|---|
 | N1 | Data contracts: bus v1, ESP32 UART v2, port/id registry | architect | – | **Done** (user approved 2026-12-04): [swarm_bus.md](contracts/swarm_bus.md), [esp32_uart_protocol.md](contracts/esp32_uart_protocol.md) §8–§11, [PORTS_AND_IDS.md](architecture/PORTS_AND_IDS.md) |
 | E0 | Bus command channel (request/reply helper) | E | N1 | Not started |
-| N2 | ArduPilot parameter management (`fc-params` + role) | D | N1, Matek install | **N2a phase 1 running** (laptop only, [D1](Development_tasks/iteration2/D1_N2a_fc_params.md)); phase 2 (drone, [D2](Development_tasks/iteration2/D2_N2a_fc_params_drone.md), prepared) after D1 approval + B4 merge; N2b after the Matek UART / gripper / fence answers |
+| N2 | ArduPilot parameter management (`fc-params` + role) | D | N1, Matek install | **SUSPENDED 2026-12-04 16:00** (user). D1 code-approved; D2 (drone) steps 1–4 done, step 5 killed before any FC write; `track/D` `a3aff8a` on `track/B` `346fa52`, unmerged. Resume from [HANDOVER_Track_D.md](Development_tasks/iteration2/HANDOVER_Track_D.md). N2b waits for the fence semantics, the gripper output and the Matek |
 | N3 | `swarm-fc` real service + safety layer + control mode (`swarm-control`) | D | N1, N2, E0 | Not started |
 | N4 | `swarm-tof` real service (frames, sectors, health) | E | N1, E0 | Not started |
 | N5 | Collision avoidance (`OBSTACLE_DISTANCE`) | D | N2, N3, N4 | Not started |
