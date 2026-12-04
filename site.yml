@@ -75,10 +75,12 @@
         name: python_env
       when: features.python_env | default(false)
       tags: [python_env]
-    # - name: Apply role mavlink_router        # M5
-    #   ansible.builtin.import_role: { name: mavlink_router }
-    #   when: features.mavlink_router | default(false)
-    #   tags: [mavlink_router]
+    # track A: M5 mavlink_router (pinned source build, UDP endpoints, service)
+    - name: Apply role mavlink_router
+      ansible.builtin.import_role:
+        name: mavlink_router
+      when: features.mavlink_router | default(false)
+      tags: [mavlink_router]
     - name: Apply role app_deploy
       ansible.builtin.import_role:
         name: app_deploy

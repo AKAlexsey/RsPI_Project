@@ -1,0 +1,17 @@
+# {{ ansible_managed }}
+# mavlink-router: the flight controller UART <-> local UDP server endpoints (spec 4.6).
+[General]
+# 0 = no TCP server. Upstream default is 5760 on every interface, which must not be reachable over Wi-Fi.
+TcpServerPort = 0
+ReportStats = false
+
+[UartEndpoint {{ mavlink_router_uart_name }}]
+Device = {{ fc_device_symlink }}
+Baud = {{ fc_baud }}
+{% for endpoint in mavlink_router_endpoints %}
+
+[UdpEndpoint {{ endpoint.name }}]
+Mode = Server
+Address = {{ mavlink_router_bind_address }}
+Port = {{ endpoint.port }}
+{% endfor %}

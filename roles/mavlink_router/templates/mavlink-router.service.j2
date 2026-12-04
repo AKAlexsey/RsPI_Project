@@ -1,0 +1,21 @@
+# {{ ansible_managed }}
+[Unit]
+Description=MAVLink router (flight controller UART to local UDP endpoints)
+# Ordering only. No BindsTo=/Requires= on the device: the router survives an FC replug and retries by restart.
+After={{ mavlink_router_device_unit }}
+# Restart rate limit (mavlink_router_start_limit_interval_sec, 0 = never give up).
+StartLimitIntervalSec={{ mavlink_router_start_limit_interval_sec }}
+
+[Service]
+Type=simple
+User={{ mavlink_router_user }}
+SupplementaryGroups={{ mavlink_router_supplementary_groups | join(' ') }}
+ExecStart={{ mavlink_router_binary }} --conf-file {{ mavlink_router_conf }}
+Restart=always
+RestartSec={{ mavlink_router_restart_sec }}
+{% for option in mavlink_router_hardening %}
+{{ option }}
+{% endfor %}
+
+[Install]
+WantedBy={{ mavlink_router_wanted_by }}

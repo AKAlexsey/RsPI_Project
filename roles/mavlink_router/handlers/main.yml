@@ -1,0 +1,9 @@
+---
+# Notified when main.conf, the unit file or the installed binary changed. The tasks flush handlers before the
+# enable/start step, so a first install starts the service once.
+- name: Restart mavlink-router
+  ansible.builtin.systemd_service:
+    name: "{{ mavlink_router_unit_name }}"
+    state: restarted
+  # No unit yet (--check before the first install): nothing to restart.
+  when: mavlink_router_unit_stat.stat.exists | default(false)

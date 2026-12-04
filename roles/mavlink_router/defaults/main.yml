@@ -1,0 +1,95 @@
+---
+# Spec 4.6. fc_device_symlink, fc_baud, fc_require, mavlink_router_endpoints, swarm_user, swarm_state, swarm_venv and
+# swarm_app_dir are shared variables from inventory/group_vars/drones/main.yml.
+
+# ---- source build ----
+# Upstream release tag. v4 (2023-11-22) is the newest tag of https://github.com/mavlink-router/mavlink-router
+# (`git ls-remote --tags`: v1..v4). master is 19 commits ahead, none of them tagged: do not build an untagged commit.
+# A new tag = a new cache directory = one rebuild on the next run. `mavlink-routerd --version` prints this tag
+# because the build runs in a git checkout (`git describe`).
+mavlink_router_version: v4
+mavlink_router_repo: https://github.com/mavlink-router/mavlink-router.git
+# Scratch tree: the clone (with the mavlink c_library_v2 submodule) and the meson build directory. Removed after a successful build.
+mavlink_router_build_dir: /var/tmp/mavlink-router-build
+mavlink_router_src_dir: "{{ mavlink_router_build_dir }}/src"
+mavlink_router_meson_dir: "{{ mavlink_router_build_dir }}/out"
+# apt packages needed only while building (installed only when the cache has no binary for the pinned version)
+mavlink_router_build_packages: [git, meson, ninja-build, pkg-config, g++]
+# systemdsystemunitdir is set explicitly: the default `auto` would need systemd.pc and the build installs nothing
+# (only the binary is copied); our own unit is rendered below.
+mavlink_router_meson_args:
+  - --buildtype=release
+  - -Dsystemdsystemunitdir=/usr/lib/systemd/system
+# 1 job: the Zero 2W has 512 MB RAM and the ardupilotmega headers are heavy. nice keeps the running swarm services responsive.
+mavlink_router_ninja_jobs: 1
+mavlink_router_build_nice: 10
+# The build takes 10+ minutes on the Zero 2W: async with a poll keeps the SSH session alive without a long-held command.
+mavlink_router_build_timeout: 7200
+mavlink_router_build_poll: 30
+
+# Built binary kept per version, so a reinstall (or a rolled-back pin) never rebuilds.
+mavlink_router_cache_dir: "{{ swarm_state }}/mavlink-router/{{ mavlink_router_version }}"
+mavlink_router_binary_name: mavlink-routerd
+mavlink_router_cache_binary: "{{ mavlink_router_cache_dir }}/{{ mavlink_router_binary_name }}"
+# ninja target = path of the executable below the build directory
+mavlink_router_ninja_target: "src/{{ mavlink_router_binary_name }}"
+mavlink_router_built_binary: "{{ mavlink_router_meson_dir }}/{{ mavlink_router_ninja_target }}"
+mavlink_router_binary: "/usr/local/bin/{{ mavlink_router_binary_name }}"
+
+# ---- config ----
+mavlink_router_conf_dir: /etc/mavlink-router
+mavlink_router_conf: "{{ mavlink_router_conf_dir }}/main.conf"
+mavlink_router_uart_name: fc
+# The UDP endpoints are servers on this address only. Never 0.0.0.0: the router must not be reachable over Wi-Fi.
+mavlink_router_bind_address: 127.0.0.1
+# Upstream listens on TCP 5760 on every interface unless TcpServerPort is 0. The template writes 0 (not a knob on purpose);
+# verify checks the file and that nothing listens on this port.
+mavlink_router_upstream_tcp_port: 5760
+# Section names cannot contain blanks (upstream config syntax).
+mavlink_router_endpoint_name_regex: '^[A-Za-z0-9_-]+$'
+
+# ---- service ----
+mavlink_router_unit_name: mavlink-router.service
+mavlink_router_unit_path: "/etc/systemd/system/{{ mavlink_router_unit_name }}"
+# Non-root, with access to the CDC-ACM port through the dialout group. A plain User= would also get the groups from
+# /etc/group; SupplementaryGroups makes the access independent of the user's group list.
+mavlink_router_user: "{{ swarm_user }}"
+mavlink_router_supplementary_groups: [dialout]
+# systemd name of the FC device unit (dev-fc.device for /dev/fc). Only After=: no BindsTo=/Requires= (the router must
+# survive an FC replug, spec 4.6; it retries by restart).
+mavlink_router_device_unit: "dev-{{ fc_device_symlink | regex_replace('^/dev/', '') | replace('/', '-') }}.device"
+mavlink_router_restart_sec: 2
+# 0 = never give up: the router keeps retrying while the FC stays unplugged for a long time.
+mavlink_router_start_limit_interval_sec: 0
+mavlink_router_wanted_by: multi-user.target
+# Light hardening; none of it touches the serial device access.
+mavlink_router_hardening:
+  - NoNewPrivileges=yes
+  - ProtectSystem=strict
+  - ProtectHome=yes
+  - PrivateTmp=yes
+
+# ---- verify ----
+# Seconds to wait for the autopilot HEARTBEAT, and the endpoint (one of mavlink_router_endpoints) the probe uses.
+mavlink_router_verify_port: 14553
+mavlink_router_verify_timeout_s: 5
+# One interpreter start from the venv: reuses swarm.mavlink_link from the deployed app (argv: app dir, port, timeout).
+# Sends the GCS heartbeat first (a UDP server endpoint only answers a client it has heard from), reads telemetry only.
+# Prints one line: `HB ok=1 type=.. autopilot=.. armed=0|1` or `HB ok=0 error=..`.
+mavlink_router_verify_script: |
+  import sys
+  try:
+      sys.path.insert(0, sys.argv[1])
+      from swarm import mavlink_link
+      conn = mavlink_link.connect("udpout", mavlink_link.DEFAULT_HOST, int(sys.argv[2]))
+      try:
+          msg = mavlink_link.wait_heartbeat(conn, float(sys.argv[3]))
+      finally:
+          conn.close()
+      if msg is None:
+          print("HB ok=0 error=no-heartbeat")
+      else:
+          armed = int(bool(msg.base_mode & mavlink_link.MAV_MODE_FLAG_SAFETY_ARMED))
+          print("HB ok=1 type=%d autopilot=%d armed=%d" % (msg.type, msg.autopilot, armed))
+  except Exception as exc:
+      print("HB ok=0 error=%s" % type(exc).__name__)

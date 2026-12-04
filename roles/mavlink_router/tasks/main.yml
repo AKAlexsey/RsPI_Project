@@ -1,0 +1,192 @@
+---
+# Spec 4.6. Build mavlink-router from a pinned tag once, keep the binary in swarm_state, install it from there.
+- name: Check the mavlink_router_endpoints list
+  ansible.builtin.assert:
+    that:
+      - mavlink_router_endpoints is sequence
+      - mavlink_router_endpoints is not string
+      - mavlink_router_endpoints is not mapping
+      - mavlink_router_endpoints | length > 0
+      - mavlink_router_endpoints | select('mapping') | list | length == mavlink_router_endpoints | length
+      - names | map('string') | select('match', mavlink_router_endpoint_name_regex) | list | length == names | length
+      - names | unique | list | length == names | length
+      - uart_name not in names
+      - ports | unique | list | length == ports | length
+      - ports | select('gt', 0) | select('lt', 65536) | list | length == ports | length
+    fail_msg: >-
+      mavlink_router_endpoints must be a non-empty list of {name, port} with unique names (letters, digits, - and _, not
+      '{{ mavlink_router_uart_name }}') and unique ports 1-65535, got {{ mavlink_router_endpoints | to_json }}
+    quiet: true
+  vars:
+    names: "{{ mavlink_router_endpoints | map(attribute='name') | map('string') | list }}"
+    ports: "{{ mavlink_router_endpoints | map(attribute='port') | map('int') | list }}"
+    uart_name: "{{ mavlink_router_uart_name }}"
+  tags: [always]
+
+# ---- build (only when the cache holds no binary for the pinned version) ----
+# --check: apt and git are simulated; the commands and the copy of the build result need a real tree and are skipped.
+- name: Check the cached binary of the pinned version
+  ansible.builtin.stat:
+    path: "{{ mavlink_router_cache_binary }}"
+  register: mavlink_router_cache_stat
+  check_mode: false
+
+- name: Build mavlink-router from source
+  when: not mavlink_router_cache_stat.stat.exists
+  block:
+    - name: Install the build dependencies
+      ansible.builtin.apt:
+        name: "{{ mavlink_router_build_packages }}"
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    # No depth: a shallow clone at a tag makes a second run of the git module fail (NoneType .startswith, ansible-core 2.2x).
+    # The full clone is only about 30 MB and `git describe` (the version string of the binary) needs the tag.
+    - name: Clone the pinned tag with its submodules
+      ansible.builtin.git:
+        repo: "{{ mavlink_router_repo }}"
+        dest: "{{ mavlink_router_src_dir }}"
+        version: "{{ mavlink_router_version }}"
+        recursive: true
+
+    - name: Configure the build
+      ansible.builtin.command:
+        argv: "{{ ['meson', 'setup', mavlink_router_meson_dir, '.'] + mavlink_router_meson_args }}"
+        chdir: "{{ mavlink_router_src_dir }}"
+        creates: "{{ mavlink_router_meson_dir }}/build.ninja"
+      when: not ansible_check_mode
+
+    # Several minutes to 10+ on the Zero 2W with one job. Hold the drone lock for the whole run.
+    - name: Compile mavlink-router
+      ansible.builtin.command:
+        argv:
+          - nice
+          - -n
+          - "{{ mavlink_router_build_nice }}"
+          - ninja
+          - -j
+          - "{{ mavlink_router_ninja_jobs }}"
+          - -C
+          - "{{ mavlink_router_meson_dir }}"
+          - "{{ mavlink_router_ninja_target }}"
+        creates: "{{ mavlink_router_built_binary }}"
+      async: "{{ mavlink_router_build_timeout }}"
+      poll: "{{ mavlink_router_build_poll }}"
+      when: not ansible_check_mode
+
+    - name: Create the cache directory of this version
+      ansible.builtin.file:
+        path: "{{ mavlink_router_cache_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Cache the built binary
+      ansible.builtin.copy:
+        src: "{{ mavlink_router_built_binary }}"
+        dest: "{{ mavlink_router_cache_binary }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+      when: not ansible_check_mode
+
+    - name: Remove the build tree
+      ansible.builtin.file:
+        path: "{{ mavlink_router_build_dir }}"
+        state: absent
+
+# ---- install ----
+# Skipped only in --check on a drone that has no cached binary yet (the build was not run).
+- name: Install the binary from the cache
+  ansible.builtin.copy:
+    src: "{{ mavlink_router_cache_binary }}"
+    dest: "{{ mavlink_router_binary }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0755"
+  when: mavlink_router_cache_stat.stat.exists or not ansible_check_mode
+  notify: Restart mavlink-router
+
+- name: Check the installed binary
+  ansible.builtin.stat:
+    path: "{{ mavlink_router_binary }}"
+  register: mavlink_router_binary_stat
+  check_mode: false
+
+# The binary prints "mavlink-router version <git describe>"; the guard keeps a missing binary from failing the play.
+- name: Read the installed version
+  ansible.builtin.command:
+    argv: ["{{ mavlink_router_binary }}", --version]
+  register: mavlink_router_version_out
+  when: mavlink_router_binary_stat.stat.exists
+  changed_when: false
+  check_mode: false
+
+- name: Check that the installed binary is the pinned version
+  ansible.builtin.assert:
+    that: >-
+      (mavlink_router_version_out.stdout | default('') | regex_findall('version (\S+)') | first | default(''))
+      == mavlink_router_version
+    fail_msg: >-
+      {{ mavlink_router_binary }} reports '{{ mavlink_router_version_out.stdout | default('') | trim }}', pinned is
+      {{ mavlink_router_version }}. Remove {{ mavlink_router_cache_dir }} to rebuild.
+    quiet: true
+  when: mavlink_router_binary_stat.stat.exists
+
+# ---- config and unit ----
+- name: Create the config directory
+  ansible.builtin.file:
+    path: "{{ mavlink_router_conf_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# No syntax checker exists for main.conf (mavlink-routerd has no dry-run mode): verify reads the result instead.
+- name: Render main.conf
+  ansible.builtin.template:
+    src: main.conf.j2
+    dest: "{{ mavlink_router_conf }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart mavlink-router
+
+- name: Install the mavlink-router unit
+  ansible.builtin.template:
+    src: mavlink-router.service.j2
+    dest: "{{ mavlink_router_unit_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: mavlink_router_unit_render
+  notify: Restart mavlink-router
+
+# A task, not a handler: systemd must know the new unit before the restart handler and the start task below run.
+- name: Reload systemd after a unit change
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: mavlink_router_unit_render is changed  # noqa: no-handler
+  changed_when: true
+
+# --check on a drone without the unit renders nothing: the stat tells the handler and the start task there is no unit yet.
+- name: Check the rendered unit
+  ansible.builtin.stat:
+    path: "{{ mavlink_router_unit_path }}"
+  register: mavlink_router_unit_stat
+  check_mode: false
+
+# Restarts the service once when the binary, the config or the unit changed; a first install is started by the handler.
+- name: Run the pending handlers
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start mavlink-router
+  ansible.builtin.systemd_service:
+    name: "{{ mavlink_router_unit_name }}"
+    enabled: true
+    state: started
+  when: mavlink_router_unit_stat.stat.exists

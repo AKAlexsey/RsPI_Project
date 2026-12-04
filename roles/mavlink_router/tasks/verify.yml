@@ -1,0 +1,160 @@
+---
+# Read-only checks. Records results in verify_results (convention C4); never fails, also with a missing binary,
+# an inactive service or empty probe output. Uses only this role's defaults and the shared group_vars.
+- name: Read the state of the service
+  ansible.builtin.command:
+    argv: [systemctl, show, "{{ mavlink_router_unit_name }}", -p, LoadState, -p, ActiveState, -p, UnitFileState, -p, NRestarts]
+  register: mavlink_router_verify_unit
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Check the installed binary
+  ansible.builtin.stat:
+    path: "{{ mavlink_router_binary }}"
+  register: mavlink_router_verify_binary_stat
+  check_mode: false
+
+- name: Read the installed version
+  ansible.builtin.command:
+    argv: ["{{ mavlink_router_binary }}", --version]
+  register: mavlink_router_verify_binary
+  when: mavlink_router_verify_binary_stat.stat.exists
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Read main.conf
+  ansible.builtin.slurp:
+    src: "{{ mavlink_router_conf }}"
+  register: mavlink_router_verify_conf
+  check_mode: false
+  failed_when: false
+
+# No -p: listing the owner would need root. Local address and port of every UDP / TCP listener.
+- name: List the UDP listeners
+  ansible.builtin.command:
+    argv: [ss, -H, -uln]
+  register: mavlink_router_verify_udp
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: List the TCP listeners
+  ansible.builtin.command:
+    argv: [ss, -H, -tln]
+  register: mavlink_router_verify_tcp
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Stat the FC device symlink
+  ansible.builtin.stat:
+    path: "{{ fc_device_symlink }}"
+    follow: false
+  register: mavlink_router_verify_device
+  check_mode: false
+
+# Telemetry only: the probe sends the GCS heartbeat and reads the autopilot HEARTBEAT, no command. PYTHONDONTWRITEBYTECODE:
+# this run is root and must not leave root-owned __pycache__ files in the app tree that the deploy owns.
+- name: Wait for the autopilot HEARTBEAT through the UDP endpoint
+  ansible.builtin.command:
+    argv:
+      - "{{ swarm_venv }}/bin/python"
+      - -B
+      - -c
+      - "{{ mavlink_router_verify_script }}"
+      - "{{ swarm_app_dir }}"
+      - "{{ mavlink_router_verify_port }}"
+      - "{{ mavlink_router_verify_timeout_s }}"
+  environment:
+    PYTHONDONTWRITEBYTECODE: "1"
+  register: mavlink_router_verify_heartbeat
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Derive the verify facts
+  ansible.builtin.set_fact:
+    mavlink_router_verify_state: "{{ dict(mavlink_router_verify_unit.stdout_lines | default([]) | select('search', '=') | map('split', '=', 1) | list) }}"
+    mavlink_router_verify_found_version: >-
+      {{ (mavlink_router_verify_binary.stdout | default('') | regex_findall('version (\S+)') | first | default('')) }}
+    mavlink_router_verify_conf_text: "{{ mavlink_router_verify_conf.content | default('') | b64decode }}"
+    mavlink_router_verify_udp_text: "{{ mavlink_router_verify_udp.stdout | default('') }}"
+    mavlink_router_verify_tcp_text: "{{ mavlink_router_verify_tcp.stdout | default('') }}"
+    mavlink_router_verify_hb_text: "{{ mavlink_router_verify_heartbeat.stdout | default('') }}"
+    mavlink_router_verify_hb_ok: "{{ mavlink_router_verify_heartbeat.stdout | default('') is search('HB ok=1') }}"
+
+- name: Record the service check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'mavlink_router',
+        'check': mavlink_router_unit_name ~ ' active',
+        'status': 'PASS' if mavlink_router_verify_state.ActiveState | default('') == 'active' else 'FAIL',
+        'detail': 'state=' ~ mavlink_router_verify_state.ActiveState | default('unknown')
+                  ~ ' NRestarts=' ~ mavlink_router_verify_state.NRestarts | default('?')
+                  ~ ' enabled=' ~ mavlink_router_verify_state.UnitFileState | default('unknown')
+      }] }}
+
+- name: Record the binary version check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'mavlink_router',
+        'check': mavlink_router_binary ~ ' is ' ~ mavlink_router_version,
+        'status': 'PASS' if mavlink_router_verify_found_version == mavlink_router_version else 'FAIL',
+        'detail': ('reports ' ~ mavlink_router_verify_found_version) if mavlink_router_verify_found_version != ''
+                  else ('missing' if not mavlink_router_verify_binary_stat.stat.exists else 'no version in the output')
+      }] }}
+
+- name: Record the TCP server check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'mavlink_router',
+        'check': mavlink_router_conf ~ ' has TcpServerPort = 0 and nothing listens on TCP ' ~ mavlink_router_upstream_tcp_port,
+        'status': 'PASS' if (mavlink_router_verify_conf_text is search('(?m)^TcpServerPort = 0$')
+                             and (mavlink_router_verify_tcp_text | regex_findall('(?m):' ~ mavlink_router_upstream_tcp_port ~ '(?=\s)') | length) == 0)
+                  else 'FAIL',
+        'detail': ('TcpServerPort = 0' if mavlink_router_verify_conf_text is search('(?m)^TcpServerPort = 0$') else 'TcpServerPort = 0 not in the file')
+                  ~ ('; TCP ' ~ mavlink_router_upstream_tcp_port ~ ' is listening'
+                     if (mavlink_router_verify_tcp_text | regex_findall('(?m):' ~ mavlink_router_upstream_tcp_port ~ '(?=\s)') | length) > 0 else '')
+      }] }}
+
+# Every endpoint port must be listened on at 127.0.0.1 and on no other address (Wi-Fi must not see the router).
+- name: Record the UDP endpoint checks
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'mavlink_router',
+        'check': 'UDP ' ~ item.port ~ ' (' ~ item.name ~ ') listens on ' ~ mavlink_router_bind_address ~ ' only',
+        'status': 'PASS' if (listeners | length > 0 and (listeners | unique | list) == [mavlink_router_bind_address]) else 'FAIL',
+        'detail': ('listening on ' ~ (listeners | unique | join(', '))) if listeners | length > 0 else 'not listening'
+      }] }}
+  vars:
+    listeners: >-
+      {{ mavlink_router_verify_udp_text | regex_findall('(?m)(\S+):' ~ item.port ~ '(?=\s)') }}
+  loop: "{{ mavlink_router_endpoints }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# Without the FC (or with it unplugged) there is nothing to answer: WARN unless fc_require is set.
+- name: Record the HEARTBEAT check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'mavlink_router',
+        'check': 'autopilot HEARTBEAT within ' ~ mavlink_router_verify_timeout_s ~ ' s on udpout:'
+                 ~ mavlink_router_bind_address ~ ':' ~ mavlink_router_verify_port,
+        'status': 'PASS' if mavlink_router_verify_hb_ok else ('FAIL' if hb_must_answer else 'WARN'),
+        'detail': hb_detail
+      }] }}
+  vars:
+    hb_must_answer: "{{ mavlink_router_verify_device.stat.exists or (fc_require | default(false) | bool) }}"
+    hb_found: "{{ mavlink_router_verify_hb_text | regex_search('HB ok=1 type=\\d+ autopilot=\\d+ armed=\\d') | default('', true) }}"
+    hb_error: "{{ mavlink_router_verify_hb_text | regex_search('error=\\S+') | default('no probe output', true) }}"
+    hb_absent_note: >-
+      {{ '' if mavlink_router_verify_device.stat.exists else
+         ' (' ~ fc_device_symlink ~ ' absent, FC not plugged in; fc_require is ' ~ (fc_require | default(false) | string) ~ ')' }}
+    hb_detail: "{{ hb_found if mavlink_router_verify_hb_ok else hb_error ~ hb_absent_note }}"
