@@ -201,7 +201,7 @@ Mesh between drones over the ESP32 (UART protocol v2, [esp32_uart_protocol.md](e
 | `esp32.rx` | per message | `from` (peer id), `mac`, `rssi_dbm`, `seq` (int), `data` (object) |
 | `esp32.peer_state` | per received state, ≤ the mesh `state_hz` per peer | `from`, `mac`, `rssi_dbm`, `age_ms`, `data` (object) |
 | `esp32.tx` | per `send` result | `seq`, `to`, `ok` (bool), `reason` (or `null`) |
-| `esp32.status` | every 5 s | the firmware counters: `tx_ok`, `tx_fail`, `rx`, `uart_drops`, `channel`, `tx_power_dbm` |
+| `esp32.status` | every 5 s | the firmware counters: `tx_ok`, `tx_fail`, `rx`, `uart_drops`, `state_stale`, `channel`, `tx_power_dbm` |
 | `esp32.service` | 1 Hz | the common service health (§7) |
 
 **Commands** (plus the common ones):
@@ -209,7 +209,7 @@ Mesh between drones over the ESP32 (UART protocol v2, [esp32_uart_protocol.md](e
 | `cmd` | `args` | Result |
 |---|---|---|
 | `send` | `to` (peer id, or `"*"` for all), `data` (object, compact JSON ≤ **180 bytes**) | `{"seq": n}` when queued. The delivery result follows as `esp32.tx`; a unicast is MAC-acknowledged, a broadcast only reports "transmitted" |
-| `set_state` | `data` (object, ≤ 180 bytes) | `{}`. The firmware rebroadcasts the latest state at `state_hz`. Call it again to update |
+| `set_state` | `data` (object, ≤ 180 bytes) | `{}`. The firmware rebroadcasts the latest state at `state_hz`. **Call it at least every 0.5 s** (`state_max_age_ms`, UART v2 §8.1): a state that isn't refreshed stops being broadcast, so peers never see an old state as current |
 | `peers` | – | `{"peers": [...]}` (same shape as the topic) |
 
 No lease: the mesh commands can't move the drone.

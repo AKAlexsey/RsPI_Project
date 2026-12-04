@@ -184,14 +184,14 @@ frame seq=1 ...
 
 | Command | Fields | Reply |
 |---|---|---|
-| `mesh_config` | `channel` (1–13), `tx_power_dbm` (2–20), `state_hz` (1–10), `peer_timeout_ms` (1000–10000), `announce_ms` (200–5000). Every field optional | `{"evt":"mesh_config", ...the effective values}`. **Not stored in NVS**: `swarm-comm` sends it after every `hello`. Out of range → `bad_arg` |
+| `mesh_config` | `channel` (1–13), `tx_power_dbm` (2–20), `state_hz` (1–10), `state_max_age_ms` (100–5000), `peer_timeout_ms` (1000–10000), `announce_ms` (200–5000). Every field optional | `{"evt":"mesh_config", ...the effective values}`. **Not stored in NVS**: `swarm-comm` sends it after every `hello`. Out of range → `bad_arg` |
 | `send` | `to` (peer id, or `"*"` = all), `data` (JSON object, serialized ≤ **180 bytes**), `rid` (optional) | `{"evt":"sent","rid":..,"seq":S,"ok":true|false,"reason":null|"no_peer"|"tx_fail"|"too_big"|"queue_full"}`. A unicast `ok` = MAC-level ACK; a broadcast `ok` = transmitted |
-| `set_state` | `data` (JSON object, ≤ 180 bytes) | **No reply** (it may come at 5–10 Hz). Errors only (`bad_arg` / `too_big`). The firmware broadcasts the latest state every `1/state_hz` s; with no `set_state` yet, it broadcasts nothing |
+| `set_state` | `data` (JSON object, ≤ 180 bytes) | **No reply** (it may come at 5–10 Hz). Errors only (`bad_arg` / `too_big`). The firmware broadcasts the latest state every `1/state_hz` s; with no `set_state` yet, it broadcasts nothing. **Staleness rule:** when the last `set_state` is older than `state_max_age_ms`, the firmware **stops broadcasting** the state until the next `set_state`, and counts each skipped broadcast in `status.state_stale`. So if the Pi or `swarm-comm` dies, peers never keep receiving an old state as if it were current. The Pi must therefore repeat `set_state` faster than `state_max_age_ms` |
 | `peers` | – | `{"evt":"peers","peers":[{"id":..,"mac":..,"rssi":..,"last_seen_ms":..,"state":"active"|"lost"}]}` |
 | `status` | – | the same as the unsolicited `status` below |
 
 **Firmware defaults** (used until `mesh_config`, and when no Pi is attached):
-`channel` 1, `tx_power_dbm` 8, `state_hz` 5, `peer_timeout_ms` 3000, `announce_ms` 1000.
+`channel` 1, `tx_power_dbm` 8, `state_hz` 5, `state_max_age_ms` 500, `peer_timeout_ms` 3000, `announce_ms` 1000.
 
 ### 8.2 ESP32 → Pi (unsolicited)
 
@@ -200,7 +200,7 @@ frame seq=1 ...
 | `rx` | `from` (peer id), `mac`, `rssi`, `seq`, `data` | each message received from a peer (unicast to us, or broadcast) |
 | `peer_state` | `from`, `mac`, `rssi`, `age_ms` (time since the peer sent it), `data` | each state broadcast received, **at most `state_hz` per peer** (the newest wins; older ones are dropped) |
 | `peer` | `from`, `mac`, `state` (`"joined"`\|`"lost"`) | a peer appears, or isn't heard for `peer_timeout_ms` |
-| `status` | `peers` (count), `tx_ok`, `tx_fail`, `rx`, `uart_drops`, `channel`, `tx_power_dbm`, `uptime_ms` | every 5 s |
+| `status` | `peers` (count), `tx_ok`, `tx_fail`, `rx`, `uart_drops`, `state_stale`, `channel`, `tx_power_dbm`, `uptime_ms` | every 5 s |
 | `range` | **reserved for UWB** (§10). Not sent in v2 | – |
 
 - Every field in §8 uses the v1 framing rules (§2): one JSON object per line, ≤ 512 bytes, `snake_case`.
