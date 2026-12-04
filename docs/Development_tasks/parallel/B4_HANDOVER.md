@@ -1,4 +1,15 @@
-# B4 handover: M7 stage 2 + spec §1.3.9 (paused 2026-12-04 16:05, out of tokens)
+# B4 handover: M7 stage 2 + spec §1.3.9: COMPLETE (2026-12-04 16:08)
+
+**Update 16:08:** the developer finished every remaining step before the pause took effect, and posted READY.
+- **d:** the captured Pi heartbeat is sysid 1, comp 193, type 18, autopilot 8. No sysid 255 observed.
+- **e:** `ExecStartPre` rfkill unblock exit 0 (`CAP_NET_ADMIN` only). 0 `would block` lines. The soak is in the table below.
+- **h:** the `systemd-rfkill` journal for this boot has `-- No entries --`.
+- `make lint` 0 failures; `make test` 547 passed, 1 skipped.
+
+**Left:** the architect merges (rebase `track/B` onto `automate-setup` first: docs-only drift), then stage 3 with the user.
+The section "Still to do" below is obsolete.
+
+## Original pause note (16:05)
 
 Paused by the user. Code is on `track/B` at **`346fa52`**, rebased onto `automate-setup`. It is not merged and not
 `READY` yet. The developer's logs are copied to `/home/akalexsey/AI_Projects/swarm-coord/handover/B4_logs/`
