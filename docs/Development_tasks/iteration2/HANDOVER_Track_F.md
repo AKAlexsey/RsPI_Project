@@ -5,9 +5,15 @@ is ahead of the historical snapshot below: F1b items 2–6 were committed as `b3
 `724bbd1`; item 7 has an uncommitted draft in `sw_mesh.h`/`sw_mesh.c`. A developer is completing F1b and an
 independent reviewer is checking the inherited commits. The main repository's contract is now explicitly approved
 and includes answers to Q1–Q4 (§8.2a/§8.3); the user-linked `swarm-wt-A` contract is an older v1 copy.
+F1b is now complete and approved at **`f9e85d8`**: all five review findings fixed; independent unit tests
+2,195,874 checks / 0 failures and fuzz 8,442,379 / 0; mesh coverage 99.74–100%, sim-check 14 PASS, tool tests pass.
+Both firmware builds passed with zero warnings (release RAM/flash 57,524/633,283 B; meshtest 75,172/640,883 B).
+F2 is in progress: a pure-C UART/mesh adapter with static queues, strict opaque JSON validation, one UART writer,
+OTA pause barrier and host simulation. A second developer owns only `tools/smoke_v2.py` and its tool tests.
 One spare ESP32 is connected to the laptop at `/dev/ttyUSB0` (CH340, by-id `usb-1a86_USB_Serial-if00-port0`).
 The drone is reserved by another agent: no Track F drone access. Single-board UART/OTA checks can proceed after
-implementation review; two-board radio acceptance and `FW READY` still require a second spare board.
+implementation review; two-board radio acceptance and `FW READY` still require a second spare board. The concrete
+hardware and release gates are in [F3b_N6_hardware_release.md](F3b_N6_hardware_release.md).
 
 Written by the architect on **2026-12-04 at 15:55 CET**, when the user asked to suspend. A new LLM session, as
 architect or developer, can pick up Track F from this file alone. All the context is linked here.
