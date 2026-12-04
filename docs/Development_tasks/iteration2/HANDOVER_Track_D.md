@@ -216,6 +216,30 @@ a311a43 feat(fc_params): role - wanted values from the inventory, check-mode dif
   - `test2.log`, `lint2.log`;
   - `fwver.py`, `baseline.txt`.
 
+### 4.3a Extra facts from the D2 developer's final report (16:10, agent stopped, ACK on the board)
+- **FC serial ports in use:**
+  - SERIAL0 and SERIAL2: protocol 2 (MAVLink2);
+  - SERIAL1: 42 (DisplayPort);
+  - SERIAL4: 5 (GPS);
+  - SERIAL8: 16 (ESC telemetry).
+- **SERIAL3, SERIAL6 and SERIAL7 are free (-1).** These are the Matek candidates; the user chooses. `FLOW_TYPE` and
+  `RNGFND1_TYPE` exist in this build, so optical flow is compiled in.
+- `MAV_GCS_SYSID` = 255 (the 4.7 name of `SYSID_MYGCS`). `WP_SPD` has a range of 0.10–20 m/s. Related 4.7 names:
+  `WP_SPD_UP` 2.5, `WP_SPD_DN` 1.5, `LOIT_SPEED_MS` 12.5.
+- **Units checked against the ArduPilot source at tag `Copter-4.7.3`.** `flow_matek` uses a `{matek}` token in its
+  keys, because ansible-core 2.22 doesn't template dict keys. The role replaces it with `fc_params_matek_serial`, which
+  must be 1..9.
+- **`make check` can't show the fc_params diff before the first real setup.** The wrapper isn't installed yet, and the
+  role prints a NOTE. Accept the NOTE as the step 4 evidence on a fresh drone, or run `make setup` with
+  `--tags fc_params` first. From the second check on, the diff appears. `make check` takes about 9 min on the Zero 2W.
+- **Should-fix candidate:** the role doesn't print the apply JSON (`written`, `backup`, `reboot_required`) unless the
+  run is `-v`. Add a short summary `debug` after the apply.
+- `make setup` puts `wifi_guard_mode` back to the inventory value `off`. Track B's `monitor` test runs set it at
+  runtime, so coordinate setup runs with B.
+- Comments that still say `SYSID_THISMAV` (Track B files: the `fc_sysid` comment in `group_vars/drones/main.yml`,
+  `mavlink_link.py`) and the docs (plan N2, spec, `Track_D_FC.md`, `PORTS_AND_IDS.md`) should say `MAV_SYSID` on 4.7.
+  This is a docs task for the architect, and a note for B.
+
 ### 4.4 Other tracks (as far as they touch Track D)
 | Track | State at 16:05 | Effect on D |
 |---|---|---|
