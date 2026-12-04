@@ -32,7 +32,7 @@ Integrate all systems and build the basic functions:
 | N3 | `swarm-fc` real service + safety layer + control mode (`swarm-control`) | D | N1, N2, E0 | Not started |
 | N4 | `swarm-tof` real service (frames, sectors, health) | E | N1, E0 | Not started |
 | N5 | Collision avoidance (`OBSTACLE_DISTANCE`) | D | N2, N3, N4 | Not started |
-| N6 | ESP32 ESP-NOW mesh firmware, UWB-ready | F | N1 | **F1 running** (mesh core, host-only, no contract or hardware needed; [F1_N6_mesh_core.md](Development_tasks/iteration2/F1_N6_mesh_core.md)). F2 (UART v2) waits for N1; F3 (radio glue, two-board test, release) waits for F2 and the boards |
+| N6 | ESP32 ESP-NOW mesh firmware, UWB-ready | F | N1 | **F1 running** (mesh core, host-only, no contract or hardware needed; [F1_N6_mesh_core.md](Development_tasks/iteration2/F1_N6_mesh_core.md)). Next: **F3a** (ESP-IDF radio glue, OTA regression with the radio on, two-board test through a test-only build; [F3a_N6_radio_glue.md](Development_tasks/iteration2/F3a_N6_radio_glue.md)), not blocked by N1. F1b (align with N1), F2 (UART v2) and F3b (release, `FW READY`) wait for N1 |
 | N7 | `swarm-comm` real service (UART v2) | E | N1, N6 `FW READY` | Not started |
 | N8 | API library `swarm.api` (`fc`, `tof`, `esp32`) | E | N1 (+ N3, N4, N7) | Not started |
 | N9 | Servo/gripper through the API | D | N2, N3, N8 | Not started |
