@@ -319,6 +319,7 @@ cd $FW && make test && make package
 
 Architecture (roles, services, data paths): [docs/architecture/README.md](docs/architecture/README.md).
 Finding and diagnosing the services on the Pi (`ps`, systemd, logs): [docs/architecture/DIAGNOSTICS.md](docs/architecture/DIAGNOSTICS.md).
+All deployment settings (what they configure, values, how to apply): [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 After the [initial Pi setup](docs/INSTALL.md#3-set-up-the-pi-with-ansible), systemd starts `swarm-comm`,
 `swarm-tof` and `swarm-fc` at boot. `swarm-logic` is disabled until application logic is implemented.

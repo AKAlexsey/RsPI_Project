@@ -4,6 +4,7 @@ Status: **2026-12-04**. This describes iteration 1, branch `automate-setup` at `
 Binding spec: [01_Ansible_automation.md](../Development_tasks/01_Ansible_automation.md). If this file and the spec
 disagree, the spec wins. Progress and handover: [STATUS.md](../STATUS.md).
 How to find and debug the running pieces on the Pi: [DIAGNOSTICS.md](DIAGNOSTICS.md).
+Every deployment setting, its values and how to apply it: [CONFIGURATION.md](../CONFIGURATION.md).
 
 ## 1. The system at a glance
 
