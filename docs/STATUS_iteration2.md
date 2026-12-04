@@ -27,8 +27,8 @@ Integrate all systems and build the basic functions:
 | # | Milestone | Track | Depends on | Status |
 |---|---|---|---|---|
 | N1 | Data contracts: bus v1, ESP32 UART v2, port/id registry | architect | – | **Done** (user approved 2026-12-04): [swarm_bus.md](contracts/swarm_bus.md), [esp32_uart_protocol.md](contracts/esp32_uart_protocol.md) §8–§11, [PORTS_AND_IDS.md](architecture/PORTS_AND_IDS.md) |
-| E0 | Bus command channel (request/reply helper) | E | N1 | Not started |
-| N2 | ArduPilot parameter management (`fc-params` + role) | D | N1, Matek install | **D2a fixes locally code-approved** (2026-12-04): `track/D` `9e76a3c`, unmerged; float32 backups/reports and MAVLink source identity fixed. Developer and architect each passed 812 tests / 1 expected skip, lint clean. [Handover §12](Development_tasks/iteration2/HANDOVER_Track_D.md#12-d2a-review-fixes-complete-local-code-approved-2026-12-04). Await user go-ahead for D2 hardware: new baseline using patched tool, setup pair, readbacks/backups, verify and drift recovery. N2b waits for the fence semantics, the gripper output and the Matek |
+| E0 | Bus command channel (request/reply helper) | E | N1 | **Approved** (2026-12-04): `track/E` `2029b08`, ff-merge pending the user's OK. `swarm.bus` `CommandServer`/`CommandClient`, typed errors, `<ns>.service` health, `bus_cmd.py`. Deploy pair changed=2/0, verify 94 PASS 0 FAIL, `kill -9` of `swarm-tof` → restarted, ping OK. Task: [E0_bus_command_channel.md](Development_tasks/iteration2/E0_bus_command_channel.md). **N3 is unblocked** |
+| N2 | ArduPilot parameter management (`fc-params` + role) | D | N1, Matek install | **N2a DONE on drone1 (2026-12-04 21:15)**, architect-approved on hardware evidence; `track/D` `9e76a3c` on `track/B` `346fa52`, **merge waits for the user**. FC now `FENCE_ALT_MAX` 1.5, `WP_SPD` 0.5 (ArduCopter 4.7.3). N2b waits for the fence semantics, the gripper output and the Matek |
 | N3 | `swarm-fc` real service + safety layer + control mode (`swarm-control`) | D | N1, N2, E0 | Not started |
 | N4 | `swarm-tof` real service (frames, sectors, health) | E | N1, E0 | Not started |
 | N5 | Collision avoidance (`OBSTACLE_DISTANCE`) | D | N2, N3, N4 | Not started |
@@ -70,7 +70,7 @@ drone1 is shared through the lock. Track F needs no drone until `FW READY`.
 | Item | For | Status |
 |---|---|---|
 | Matek 3901-L0X on an FC UART (tell Track D which SERIALx) | N2b, N5, N10 | Later, possibly in stages (user 2026-12-04). N2 ships a disabled placeholder set for it |
-| Second ESP32 on the laptop's USB (mesh peer) | N6, N7 | Open |
+| Second ESP32 on the laptop's USB (mesh peer) | N6, N7 | **Available** (user 2026-12-04): Track F's two laptop boards (by-path ports); N7 shares them with Track F through the board |
 | Final drone power wiring | indoor flights (N5, N10) | On hold (iteration 1 STATUS) |
 | Propeller guards (recommended indoors) | indoor flights | Open |
 | GPS on the FC | not needed indoors | Optional |

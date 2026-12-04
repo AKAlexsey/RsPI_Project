@@ -459,3 +459,22 @@ occurred in D2a. The minor apply-summary suggestion from §11 was outside these 
 **new baseline before any FC write or check-mode comparison**; retain the old dumps as historical evidence only, since
 the old formatter could lose precision. Then complete D2's check, setup pair, readbacks/backups, verify and drift/recovery
 under the coordinated drone lock. This does not start N2b or authorize a merge.
+
+## 13. D2 hardware acceptance done (2026-12-04 21:15, Claude architect)
+
+- **APPROVED on hardware evidence**: `track/D` `9e76a3c`; evidence `/home/akalexsey/AI_Projects/swarm-coord/handover/D2_resume_20261204_1957/`.
+  - The new baseline `baseline-20261204T185814Z.param` has 1197 parameters (sha256 `f21c08f0…a2f3`).
+  - The setup pair: run 1 `changed=6`, wrote only `FENCE_ALT_MAX` 100 → 1.5 and `WP_SPD` 10 → 0.5, with a backup first. Run 2 `changed=0`.
+  - `make verify` 105 PASS, 0 WARN, 0 FAIL.
+  - The drift test: `WP_SPD` 0.6 → verify FAIL naming it → setup restored it → verify PASS.
+- **FC state now:** `FENCE_ALT_MAX` 1.5 (the fence is still disabled), `WP_SPD` 0.5, `MAV_SYSID` 1.
+- **Not merged (needs the user's approval).** The trial merges are clean, and Track E (`2029b08`, E0 approved) has no file
+  overlap with D. Order:
+  1. `track/B`: rebase onto `automate-setup` (docs only), then ff-merge;
+  2. `track/D`: rebase onto that, then ff-merge.
+
+  Until D merges, a deploy from any other branch removes `swarm/fcparams` from drone1, and the fc_params verify rows fail.
+- **Still open:**
+  - nit: the role prints the apply summary only at `-v`;
+  - N2b: the fence semantics, the gripper output, the Matek UART (SERIAL3/6/7 free).
+- **N3 is unblocked once E0 is merged:** N1 is approved, N2a is done, and E0 is approved.
