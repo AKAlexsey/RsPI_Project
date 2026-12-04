@@ -1,7 +1,8 @@
 ---
 # A deploy that changed app files notifies "Restart swarm target" (app_deploy). The guard runs outside swarm.target, so it
 # listens to the same topic and restarts itself too, but only when it is running (mode off = stopped = nothing to restart).
-# Only effective in plays that include this role (site.yml, services.yml); `make deploy` alone does not load these handlers.
+# `make deploy` loads these handlers too: playbooks/deploy.yml imports them with tasks_from handlers_only. They run only in
+# plays that import this role or those handlers.
 - name: Check whether the Wi-Fi guard is active
   ansible.builtin.command:
     argv: [systemctl, is-active, --quiet, "{{ wifi_guard_unit_name }}"]
