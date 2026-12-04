@@ -1,0 +1,105 @@
+---
+# Read-only checks (iteration 1 verify contract, convention C4): records rows in verify_results and never fails. Uses only this
+# role's defaults and the shared group_vars. The wrapper refuses root, so the probe runs as the login user (become: false).
+# The one `diff` run answers two rows: it reaches the FC (or not) and says whether the FC still equals the inventory.
+- name: Stat the fc-params wrapper and the wanted file
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ fc_params_wrapper_path }}"
+    - "{{ fc_params_wanted_path }}"
+  register: fc_params_verify_stat
+  check_mode: false
+
+- name: Compare the FC with the wanted file (read-only)
+  ansible.builtin.command:
+    argv: ["{{ fc_params_wrapper_path }}", diff, "{{ fc_params_wanted_path }}", --json]
+  become: false
+  register: fc_params_verify_diff
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: fc_params_verify_stat.results | map(attribute='stat.exists') | min
+
+- name: Find the parameter backups on the drone
+  ansible.builtin.find:
+    paths: "{{ fc_params_backup_dir }}"
+    patterns: "{{ fc_params_backup_pattern }}"
+  register: fc_params_verify_backups
+  check_mode: false
+  failed_when: false
+
+- name: Derive the verify facts
+  ansible.builtin.set_fact:
+    fc_params_verify_files_ok: "{{ fc_params_verify_stat.results | map(attribute='stat.exists') | min }}"
+    fc_params_verify_rc: "{{ fc_params_verify_diff.rc | default(-1) | int }}"
+    fc_params_verify_doc: "{{ fc_params_verify_text | from_json if fc_params_verify_text.startswith('{') else {} }}"
+    fc_params_verify_backup_count: "{{ fc_params_verify_backups.files | default([]) | length }}"
+  vars:
+    fc_params_verify_text: "{{ fc_params_verify_diff.stdout | default('') | trim }}"
+
+# A reached FC answers with exit 0 (in sync), 3 (differs) or 4 (refused: a wanted name it does not have); 2 with another reason
+# is a tool error (timeout, ...) that is reported as not reachable as well, with the message in the detail.
+- name: Derive the reachability and the drift
+  ansible.builtin.set_fact:
+    fc_params_verify_reached: "{{ fc_params_verify_rc in [0, 3, 4] }}"
+    fc_params_verify_error: >-
+      {{ fc_params_verify_doc.error | default((fc_params_verify_diff.stderr | default('') | trim)
+         or ('wrapper or wanted file missing' if not fc_params_verify_files_ok else 'no output')) }}
+    fc_params_verify_names: "{{ fc_params_verify_doc.differences | default([]) | map(attribute='name') | list }}"
+
+- name: Record the files check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'fc_params',
+        'check': fc_params_wrapper_path ~ ' and ' ~ fc_params_wanted_path ~ ' present',
+        'status': 'PASS' if fc_params_verify_files_ok else 'FAIL',
+        'detail': ('both present, ' ~ (fc_params_verify_stat.results[1].stat.size | default(0)) ~ ' bytes of wanted values')
+                  if fc_params_verify_files_ok else
+                  ((fc_params_wrapper_path ~ ' missing') if not fc_params_verify_stat.results[0].stat.exists else (fc_params_wanted_path ~ ' missing'))
+      }] }}
+
+# Without the FC (bench drone, USB unplugged) there is nothing to answer: WARN unless fc_params_require_fc is set.
+- name: Record the FC reachability check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'fc_params',
+        'check': 'FC answers on udp ' ~ fc_params_udp_host ~ ':' ~ fc_params_port ~ ' (endpoint params)',
+        'status': 'PASS' if fc_params_verify_reached else ('FAIL' if fc_params_require_fc | bool else 'WARN'),
+        'detail': ('autopilot heartbeat and parameter list ok') if fc_params_verify_reached else
+                  (fc_params_verify_error ~ ' (fc_params_require_fc is ' ~ (fc_params_require_fc | bool | string | lower) ~ ')')
+      }] }}
+
+- name: Record the drift check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'fc_params',
+        'check': 'FC parameters equal the inventory (no drift)',
+        'status': drift_status,
+        'detail': drift_detail
+      }] }}
+  vars:
+    drift_status: >-
+      {{ 'PASS' if fc_params_verify_rc == 0 else
+         'FAIL' if fc_params_verify_rc in [3, 4] else
+         ('FAIL' if fc_params_require_fc | bool else 'WARN') }}
+    drift_detail: >-
+      {{ (fc_params_verify_doc.checked | default('?') ~ ' wanted parameters match') if fc_params_verify_rc == 0 else
+         ((fc_params_verify_names | length) ~ ' of ' ~ fc_params_verify_doc.checked | default('?') ~ ' differ: ' ~ (fc_params_verify_names | join(', ')))
+         if fc_params_verify_rc == 3 else
+         ('refused: ' ~ fc_params_verify_error) if fc_params_verify_rc == 4 else
+         ('not compared: ' ~ fc_params_verify_error) }}
+
+- name: Record the backup check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'fc_params',
+        'check': 'a parameter backup exists in ' ~ fc_params_backup_dir,
+        'status': 'PASS' if (fc_params_verify_backup_count | int) > 0 else 'WARN',
+        'detail': (fc_params_verify_backup_count ~ ' backup(s)') if (fc_params_verify_backup_count | int) > 0
+                  else 'none yet (the first apply that writes a parameter makes one)'
+      }] }}

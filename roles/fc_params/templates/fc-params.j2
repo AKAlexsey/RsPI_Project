@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+# fc-params <command> [options]: dump / get / set / diff / apply of the ArduPilot parameters through mavlink-router.
+# Runs swarm.fcparams with the venv Python, as the calling user (never root: the service user has the router access).
+# `fc-params --help` lists the commands, the options and the exit codes. It never arms the FC.
+set -euo pipefail
+
+SWARM_VENV="{{ swarm_venv }}"
+SWARM_APP_DIR="{{ swarm_app_dir }}"
+DEFAULT_DRONE_ENV="{{ fc_params_drone_env_path }}"
+DEFAULT_FC_PARAMS_ENV="{{ fc_params_env_path }}"
+: "${SWARM_ENV_FILE:=${DEFAULT_DRONE_ENV}}"
+: "${FC_PARAMS_ENV_FILE:=${DEFAULT_FC_PARAMS_ENV}}"
+
+# Export KEY=VALUE lines of a file without overriding what the caller already has in its environment.
+load_env() {
+    local file="$1" line key value
+    [ -r "${file}" ] || return 0
+    while IFS= read -r line || [ -n "${line}" ]; do
+        case "${line}" in
+            ''|'#'*|';'*) continue ;;
+            *=*) ;;
+            *) continue ;;
+        esac
+        key="${line%%=*}"
+        value="${line#*=}"
+        [[ "${key}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+        case "${value}" in
+            \"*\"|\'*\') value="${value#?}"; value="${value%?}" ;;
+        esac
+        if [ -z "${!key+x}" ]; then
+            export "${key}=${value}"
+        fi
+    done < "${file}"
+}
+
+if [ "$(id -u)" -eq 0 ]; then
+    echo "fc-params: run it as {{ swarm_user }}, not as root" >&2
+    exit 2
+fi
+if [ ! -x "${SWARM_VENV}/bin/python" ]; then
+    echo "fc-params: ${SWARM_VENV} does not exist: run 'make setup' (python_env role)" >&2
+    exit 2
+fi
+if [ ! -f "${SWARM_APP_DIR}/swarm/fcparams/cli.py" ]; then
+    echo "fc-params: ${SWARM_APP_DIR}/swarm/fcparams/cli.py not found: run 'make deploy'" >&2
+    exit 2
+fi
+
+load_env "${SWARM_ENV_FILE}"
+load_env "${FC_PARAMS_ENV_FILE}"
+export SWARM_ENV_FILE FC_PARAMS_ENV_FILE
+export PYTHONPATH="${SWARM_APP_DIR}${PYTHONPATH:+:${PYTHONPATH}}"
+export PYTHONDONTWRITEBYTECODE=1
+# No `cd`: a relative path in `fc-params diff ./wanted.param` must keep meaning the caller's directory.
+exec "${SWARM_VENV}/bin/python" -m {{ fc_params_cli_module }} "$@"

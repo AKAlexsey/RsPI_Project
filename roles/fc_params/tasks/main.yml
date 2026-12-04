@@ -1,0 +1,229 @@
+---
+# Iteration 2, N2: ArduPilot parameters from the inventory. Flow: validate and merge -> install the tool settings -> compare with the FC
+# (read-only, also in --check) -> apply only when something differs (never in --check, never with --reboot) -> fetch the backups.
+- name: Check the parameter sets
+  ansible.builtin.assert:
+    that:
+      - fc_params_sets is mapping
+      - fc_params_enabled_sets is sequence
+      - fc_params_enabled_sets is not string
+      - fc_params_enabled_sets | difference(fc_params_sets.keys() | list) | length == 0
+      - fc_params_sets.values() | select('mapping') | list | length == fc_params_sets | length
+      - fc_params_host is mapping
+      - fc_params_sysid | string is match('^[0-9]+$')
+      - (fc_params_requested.get('SYSID_THISMAV', fc_params_sysid) | string) == (fc_params_sysid | string)
+    fail_msg: >-
+      fc_params_sets must map set names to {PARAM: value}, fc_params_enabled_sets may only name sets that exist
+      (unknown: {{ fc_params_enabled_sets | difference(fc_params_sets.keys() | list) | join(', ') }}), fc_params_host must be a
+      mapping, and SYSID_THISMAV may only come from fc_sysid ({{ fc_params_sysid }}), not from a set or fc_params_host
+      (it asks for {{ fc_params_requested.get('SYSID_THISMAV', fc_params_sysid) }}).
+    quiet: true
+  vars:
+    fc_params_requested: >-
+      {{ (fc_params_enabled_sets | map('extract', fc_params_sets) | list + [fc_params_host]) | combine }}
+
+- name: Merge the wanted parameter values
+  ansible.builtin.set_fact:
+    fc_params_wanted: >-
+      {{ (fc_params_enabled_sets | map('extract', fc_params_sets) | list + [fc_params_host, {'SYSID_THISMAV': fc_params_sysid | int}])
+         | combine }}
+
+# ---- files ----
+- name: Create the fc-params state and backup directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ swarm_user }}"
+    group: "{{ swarm_user }}"
+    mode: "0755"
+  loop:
+    - "{{ fc_params_state_dir }}"
+    - "{{ fc_params_backup_dir }}"
+
+- name: Render the fc-params settings
+  ansible.builtin.template:
+    src: fc_params.env.j2
+    dest: "{{ fc_params_env_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the fc-params wrapper
+  ansible.builtin.template:
+    src: fc-params.j2
+    dest: "{{ fc_params_wrapper_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+    validate: bash -n %s
+
+# JSON with sorted keys: the same inventory gives the same bytes, so a second run changes nothing.
+- name: Render the wanted parameter file
+  ansible.builtin.copy:
+    content: "{{ fc_params_wanted | to_nice_json(indent=2, sort_keys=true) }}\n"
+    dest: "{{ fc_params_wanted_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+# ---- compare ----
+# In --check on a drone that has no wrapper or no deployed tool yet there is nothing to run.
+- name: Check that the fc-params tool can run
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ fc_params_wrapper_path }}"
+    - "{{ fc_params_cli_file }}"
+    - "{{ swarm_venv }}/bin/python"
+  register: fc_params_tool_stat
+  check_mode: false
+
+- name: Decide whether the FC can be compared
+  ansible.builtin.set_fact:
+    fc_params_can_run: "{{ fc_params_tool_stat.results | map(attribute='stat.exists') | min }}"
+
+- name: "NOTE: fc-params cannot run yet (first --check, run 'make setup' first)"
+  ansible.builtin.debug:
+    msg: >-
+      {{ fc_params_wrapper_path }}, {{ fc_params_cli_file }} or {{ swarm_venv }}/bin/python is not on the drone yet, so the FC is
+      not compared. The settings and the wrapper are installed by the real run.
+  when: not (fc_params_can_run | bool)
+
+# The wanted values go in on stdin: in --check the file above was not written, and the diff must show what the inventory says now.
+- name: Compare the wanted parameters with the FC (read-only, also in check mode)
+  ansible.builtin.command:
+    argv: ["{{ fc_params_wrapper_path }}", diff, "-", --json]
+    stdin: "{{ fc_params_wanted | to_json(sort_keys=true) }}"
+  become: false
+  register: fc_params_diff_run
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: fc_params_can_run | bool
+
+- name: Read the result of the comparison
+  ansible.builtin.set_fact:
+    fc_params_diff_doc: "{{ fc_params_doc }}"
+    fc_params_diff_rc: "{{ fc_params_diff_run.rc | default(-1) | int }}"
+    fc_params_diff_state: >-
+      {{ 'skipped' if fc_params_diff_run.rc is not defined else
+         'in_sync' if fc_params_diff_run.rc == 0 else
+         'diff' if fc_params_diff_run.rc == 3 else
+         'unreachable' if fc_params_diff_run.rc == 2 and fc_params_doc.get('reason', '') == 'unreachable' else
+         'refused' if fc_params_diff_run.rc == 4 else 'error' }}
+  vars:
+    fc_params_text: "{{ fc_params_diff_run.stdout | default('') | trim }}"
+    fc_params_doc: "{{ fc_params_text | from_json if fc_params_text.startswith('{') else {} }}"
+
+- name: "WARNING: the FC does not answer, the parameters were not compared"
+  ansible.builtin.debug:
+    msg: >-
+      {{ fc_params_diff_doc.error | default('no heartbeat') }}. Continuing without the FC
+      (fc_params_require_fc: {{ fc_params_require_fc }}).
+  when: fc_params_diff_state == 'unreachable' and not (fc_params_require_fc | bool)
+
+- name: The FC is required but does not answer
+  ansible.builtin.fail:
+    msg: "fc_params_require_fc is true and the FC does not answer: {{ fc_params_diff_doc.error | default('no heartbeat') }}"
+  when: fc_params_diff_state == 'unreachable' and (fc_params_require_fc | bool)
+
+- name: Stop on parameters the FC refuses or on a failing tool
+  ansible.builtin.fail:
+    msg: >-
+      fc-params diff exit {{ fc_params_diff_rc }} ({{ fc_params_diff_state }}):
+      {{ fc_params_diff_doc.error | default((fc_params_diff_run.stderr | default('') | trim) or 'no output') }}
+      {{ ('(unknown parameters: ' ~ (fc_params_diff_doc.unknown | join(', ')) ~ ')') if fc_params_diff_doc.unknown is defined else '' }}
+  when: fc_params_diff_state in ['refused', 'error'] and not (ansible_check_mode and fc_params_diff_state == 'error')
+
+- name: "WARNING: fc-params failed during --check, the parameters were not compared"
+  ansible.builtin.debug:
+    msg: "{{ fc_params_diff_run.stderr | default('') | trim }} {{ fc_params_diff_run.stdout | default('') | trim }}"
+  when: ansible_check_mode and fc_params_diff_state == 'error'
+
+- name: Show the parameters that differ
+  ansible.builtin.debug:
+    msg: "{{ fc_params_diff_lines }}"
+  vars:
+    fc_params_diff_lines: >-
+      {%- set out = [] -%}
+      {%- for d in fc_params_diff_doc.differences | default([]) -%}
+      {%- set _ = out.append(d.name ~ ': FC ' ~ d.fc ~ ', wanted ' ~ d.wanted) -%}
+      {%- endfor -%}
+      {{ out }}
+  when: fc_params_diff_state == 'diff'
+  # In --check this is the whole report: one "changed" for a drone whose FC differs from the inventory, and nothing is written.
+  changed_when: ansible_check_mode
+
+- name: "WARNING: these parameters need an FC reboot to take effect once written"
+  ansible.builtin.debug:
+    msg: >-
+      {{ fc_params_diff_doc.reboot_required | join(', ') }}. The role never reboots the FC: after the apply, reboot it by hand
+      (propellers removed) or run `fc-params apply --reboot` as {{ swarm_user }}.
+  when:
+    - ansible_check_mode
+    - fc_params_diff_state == 'diff'
+    - fc_params_diff_doc.reboot_required | default([]) | length > 0
+
+# ---- apply ----
+# Never in --check. The wanted file on the drone is the one just rendered. No --reboot, ever.
+- name: Apply the differing parameters (backup, write, read back; never reboots)
+  ansible.builtin.command:
+    argv: ["{{ fc_params_wrapper_path }}", apply, "{{ fc_params_wanted_path }}", --json]
+  become: false
+  register: fc_params_apply_run
+  changed_when: (fc_params_apply_doc.written | default([]) | length) > 0
+  failed_when: false
+  vars:
+    fc_params_apply_text: "{{ fc_params_apply_run.stdout | default('') | trim }}"
+    fc_params_apply_doc: "{{ fc_params_apply_text | from_json if fc_params_apply_text.startswith('{') else {} }}"
+  when:
+    - not ansible_check_mode
+    - fc_params_diff_state == 'diff'
+
+- name: Read the result of the apply
+  ansible.builtin.set_fact:
+    fc_params_apply_doc: "{{ fc_params_text | from_json if fc_params_text.startswith('{') else {} }}"
+    fc_params_apply_rc: "{{ fc_params_apply_run.rc | int }}"
+  vars:
+    fc_params_text: "{{ fc_params_apply_run.stdout | default('') | trim }}"
+  when: fc_params_apply_run is not skipped
+
+- name: Stop when the apply was refused or failed
+  ansible.builtin.fail:
+    msg: >-
+      fc-params apply exit {{ fc_params_apply_rc }}
+      ({{ 'REFUSED' if fc_params_apply_rc == 4 else 'ERROR' }}, reason {{ fc_params_apply_doc.reason | default('unknown') }}):
+      {{ fc_params_apply_doc.error | default((fc_params_apply_run.stderr | default('') | trim) or 'no output') }}
+      Written before the stop: {{ (fc_params_apply_doc.written | default([]) | map(attribute='name') | list) or 'nothing' }}.
+      Backup: {{ fc_params_apply_doc.backup | default('see ' ~ fc_params_backup_dir) }}.
+      {{ 'An armed FC is never written: disarm it (propellers removed) and run again.' if fc_params_apply_doc.reason | default('') == 'armed' else '' }}
+  when: fc_params_apply_run is not skipped and fc_params_apply_rc != 0
+
+- name: "WARNING: these parameters were written but need an FC reboot to take effect"
+  ansible.builtin.debug:
+    msg: >-
+      {{ fc_params_apply_doc.reboot_required | join(', ') }}. The FC was NOT rebooted. Reboot it by hand (propellers removed) or
+      run `fc-params apply --reboot` as {{ swarm_user }}; verify reports drift until the values are active.
+  when:
+    - fc_params_apply_run is not skipped
+    - fc_params_apply_doc.reboot_required | default([]) | length > 0
+
+# ---- backups to the laptop ----
+- name: Find the parameter backups on the drone
+  ansible.builtin.find:
+    paths: "{{ fc_params_backup_dir }}"
+    patterns: "{{ fc_params_backup_pattern }}"
+  register: fc_params_backups
+  check_mode: false
+  when: not ansible_check_mode
+
+# fetch compares checksums: an existing identical file is "ok", only a backup the laptop does not have yet is "changed".
+- name: Fetch the parameter backups to the laptop
+  ansible.builtin.fetch:
+    src: "{{ item.path }}"
+    dest: "{{ fc_params_fetch_dir }}/{{ inventory_hostname }}/"
+    flat: true
+  loop: "{{ fc_params_backups.files | default([]) }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  when: not ansible_check_mode

@@ -1,0 +1,53 @@
+---
+# Iteration 2, N2. Shared variables (not repeated here): swarm_user, swarm_etc, swarm_state, swarm_venv, swarm_app_dir,
+# fc_sysid (the vehicle's MAVLink sysid, task B4; falls back to 1 = ArduPilot's default SYSID_THISMAV until it is merged),
+# mavlink_router_endpoints (the `params` endpoint, UDP 14554, is added in inventory/group_vars/drones/main.yml).
+
+# ---- the wanted values (the data lives in inventory/group_vars/drones/fc_params.yml) ----
+# Named sets: name -> {PARAM: value}. The role merges, in this order: the sets of fc_params_enabled_sets (later wins), then
+# fc_params_host (per-drone overrides, set it in host_vars), then SYSID_THISMAV = fc_params_sysid. A set or an override that
+# gives SYSID_THISMAV another value is an error: the vehicle id has one source, fc_sysid.
+fc_params_sets: {}
+fc_params_enabled_sets: []
+fc_params_host: {}
+fc_params_sysid: "{{ fc_sysid | default(1) }}"
+
+# ---- installed files ----
+fc_params_wrapper_path: /usr/local/bin/fc-params
+fc_params_env_path: "{{ swarm_etc }}/fc_params.env"
+fc_params_wanted_path: "{{ swarm_etc }}/fc_params.json"
+fc_params_state_dir: "{{ swarm_state }}/fc-params"
+fc_params_backup_dir: "{{ fc_params_state_dir }}/backups"
+fc_params_cli_module: swarm.fcparams
+fc_params_cli_file: "{{ swarm_app_dir }}/swarm/fcparams/cli.py"   # the deployed app must contain the tool (app_deploy)
+# Written by `common` (drone.env, FC_SYSID); the wrapper reads it. Repeated because verify.yml uses only this role's defaults.
+fc_params_drone_env_path: "{{ swarm_etc }}/drone.env"
+
+# ---- the tool's settings (rendered into fc_params_env_path; a command-line flag wins) ----
+fc_params_udp_host: 127.0.0.1
+fc_params_port: 14554                  # mavlink-router endpoint `params`: one client only, so it is not shared with `tools`
+fc_params_connect_timeout_s: 5         # wait for the first autopilot heartbeat; none = FC unreachable
+fc_params_heartbeat_max_age_s: 3       # a write needs a heartbeat at most this old (checked again before every PARAM_SET)
+fc_params_dump_timeout_s: 90           # a complete parameter dump
+fc_params_idle_timeout_s: 2            # quiet seconds in the dump stream before the missing indices are requested one by one
+fc_params_read_timeout_s: 1            # one parameter answer
+fc_params_retries: 5
+fc_params_backup_keep: 20              # newest backups kept on the drone; the laptop keeps every fetched one
+# Parameters that only take effect after an FC reboot (fnmatch). The role lists them in a warning and never reboots.
+fc_params_reboot_patterns:
+  - SERIAL*_PROTOCOL
+  - SERIAL*_BAUD
+  - FLOW_TYPE
+  - RNGFND*_TYPE
+  - PRX*_TYPE
+  - GRIP_ENABLE
+  - EK3_SRC*
+  - SYSID_THISMAV
+
+# ---- behaviour ----
+# false: an FC that does not answer is a warning and the run goes on (bench drone without the FC). true: it fails the run
+# and verify reports FAIL instead of WARN.
+fc_params_require_fc: false
+# Backups are fetched here, one folder per inventory host. `backups/` is in .gitignore.
+fc_params_fetch_dir: "{{ inventory_dir | dirname }}/backups/fc_params"
+fc_params_backup_pattern: "*.param"
