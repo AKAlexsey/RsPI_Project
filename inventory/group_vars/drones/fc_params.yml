@@ -1,0 +1,19 @@
+---
+# track D: N2 - wanted ArduPilot parameters. The fc_params role merges, in this order: the sets of fc_params_enabled_sets (later
+# wins), then fc_params_host (per-drone overrides, put it in inventory/host_vars/<drone>.yml), then SYSID_THISMAV = fc_sysid
+# (the vehicle id has one source and cannot be set here). `fc-params apply` refuses a name the FC does not have.
+fc_params_sets:
+  # SYSID_THISMAV itself is not listed: the role adds it from fc_sysid.
+  base: {}
+  # Indoor limits (D5), derived from fc_max_alt_m / fc_max_speed_mps in main.yml, no literal numbers here.
+  # TO BE CHECKED AGAINST THE drone1 DUMP IN PHASE 2: the names and the units below are the ArduCopter 4.5/4.6 ones from memory.
+  #   FENCE_ALT_MAX  metres, REAL32.       WPNAV_SPEED  cm/s (so m/s * 100), REAL32.
+  # A name that is missing or has other units on this firmware is corrected in phase 2, not guessed now.
+  limits_indoor:
+    FENCE_ALT_MAX: "{{ fc_max_alt_m }}"
+    WPNAV_SPEED: "{{ (fc_max_speed_mps * 100) | int }}"
+
+fc_params_enabled_sets: [base, limits_indoor]
+
+# Per-drone overrides (host_vars): {PARAM: value}. Wins over every set, except SYSID_THISMAV.
+fc_params_host: {}

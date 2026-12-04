@@ -21,6 +21,8 @@ features:
   services: true
   wifi_guard: true                  # installs the guard; behaviour is set by wifi_guard_mode (§8)
   servo_bench_pwm: false
+  # track D: N2
+  fc_params: true                   # ArduPilot parameters from the inventory (fc-params)
 
 # ---- Hardware ----
 esp32_uart_device: /dev/serial0
@@ -65,6 +67,9 @@ mavlink_router_endpoints:
   - { name: swarm, port: 14551 }
   - { name: guard, port: 14552 }
   - { name: tools, port: 14553 }    # for ad-hoc SSH test scripts / mavproxy
+  # track D: N2 - own endpoint for fc-params (component 194): a UDP server endpoint answers only the last client it heard
+  # from, so `tools` cannot be shared with the verify probe and the scripts
+  - { name: params, port: 14554 }
 
 # track A: the one name of the stack's target (spec 3.3); services, app_deploy and common default to it
 swarm_target: swarm.target
@@ -93,3 +98,8 @@ swarm_services:
     exec: "{{ swarm_venv }}/bin/python -m swarm.logic"
     after: [swarm-comm, swarm-tof, swarm-fc]
     enabled: false                  # off until logic exists
+
+# ---- track D: N2 - indoor flight limits (user decision D5), the single source ----
+# The FC parameter sets in fc_params.yml and the swarm-fc clamps (N3) are derived from these two values.
+fc_max_speed_mps: 0.5               # m/s
+fc_max_alt_m: 1.5                   # m
