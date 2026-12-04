@@ -223,9 +223,10 @@ or the build needs a change outside §3.
 
 ## 9. Alignment with the N1 draft (added 2026-12-04, after F1 started)
 
-The N1 draft of `esp32_uart_protocol.md` v2 (`f0c7409`, written by another agent) came out after this file. **Where
-the two differ, the draft wins**, because its §10 is binding for Track F. If F1 is already done, these changes become
-the follow-up task **F1b**, laptop only, under the same rules.
+The N1 draft of `esp32_uart_protocol.md` v2 (`f0c7409`, written by another agent) came out after this file. **N1 isn't
+approved yet, so F1 does NOT apply this table.** F1 is built to §1–§8 above. Once the user approves N1, the approved
+contract wins wherever it differs, and the changes become the follow-up task **F1b**, laptop only, under the same
+rules. The table below lists the differences against the draft, to be re-checked against the approved text.
 
 | # | This file said | The N1 draft (§ in the contract) | Change |
 |---|---|---|---|
