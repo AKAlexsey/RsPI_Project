@@ -45,7 +45,7 @@ i2c_require_devices: false          # warn (not fail) if the sensor harness is u
 
 fc_device_symlink: /dev/fc
 fc_usb_vendor_id: "1209"            # ArduPilot default - VERIFY with lsusb on target
-# track A: M5 - FC with ArduPilot (GEPRC_TAKER_H743) shows 1209:5741 (lsusb, 2026-12-03); the bootloader (-BL) uses 5740
+# track A: M5 - FC with ArduPilot (GEPRC_TAKER_H743) shows 1209:5741 (lsusb, 2026-12-03); the bootloader (-BL) uses a different id
 fc_usb_product_id: "5741"
 fc_baud: 115200                     # nominal for USB CDC
 fc_require: false                   # warn (not fail) if /dev/fc is absent
