@@ -1,5 +1,10 @@
 # D2a: fix the parameter-tool review findings (Track D, laptop only)
 
+> **Complete and locally code-approved, 2026-12-04:** `track/D` `9e76a3c` (commits `f4d3c8a`, `9e76a3c`).
+> Developer and architect full runs each passed 812 tests / 1 expected skip; lint clean.
+> See [handover §12](HANDOVER_Track_D.md#12-d2a-review-fixes-complete-local-code-approved-2026-12-04).
+> D2 hardware acceptance and merging remain separate gates.
+
 Authorized by the user after the architect review in [HANDOVER_Track_D.md §11](HANDOVER_Track_D.md#11-architect-review-after-handover-2026-12-04).
 This task fixes the two reported defects; it does not resume D2 hardware acceptance or authorize a merge.
 

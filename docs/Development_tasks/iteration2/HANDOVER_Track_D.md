@@ -3,7 +3,8 @@
 Written by the Track D architect on **2026-12-04 at 16:05 CET**, when the user asked to stop development. A new LLM
 session, as architect or developer, can pick up Track D from this file alone. Everything else is linked from here.
 
-**Later update:** see §11 for the 2026-12-04 Codex architect review and the defects to fix before resuming FC writes.
+**Latest update:** the review findings in §11 are fixed and locally code-approved at `9e76a3c`; see §12.
+D2 hardware acceptance and merging still await the user's go-ahead.
 
 > **Check first that the snapshot below is still current.** The D2 developer agent was running when this file was
 > written. The architect killed its drone script and posted a STOP on the board, but the agent itself may have kept
@@ -424,3 +425,37 @@ the FC has independent power, and the ESC/motors (without propellers) and ELRS r
   output. These remain their existing hardware or user-decision gates.
 - **Next action:** report this review and wait for the user to authorize the developer fixes. Do not start a new task
   or merge automatically (standing instruction §3.2).
+
+## 12. D2a review fixes complete, local code approved (2026-12-04)
+
+The user authorized the fixes after §11. Task: [D2a_fc_params_review_fixes.md](D2a_fc_params_review_fixes.md).
+Developer GPT-6.1 Sol at medium effort; independent architect reviewer GPT-6.1 Sol at high effort.
+
+- **`f4d3c8a`** preserves exact float32 values in dumps, backups and JSON reports. Decimal expansion no longer rounds
+  small values to zero. Signed zero is preserved, and overflowing intermediate candidates near the largest finite
+  float32 are skipped while searching for an exact decimal.
+- **`9e76a3c`** passes the resolved source id through the real connection factory. An additive `source_system` argument
+  to `mavlink_link.connect()` preserves environment-based behavior for existing callers. After either vehicle-id
+  parameter changes, both `conn.source_system` and the packet encoder's `conn.mav.srcSystem` follow the new id before
+  explicit readback. Invalid vehicle ids are refused during planning, before any backup or parameter write, including
+  mixed applies with other valid changes.
+- Regressions demonstrated red/green: **22** float failures, **4** identity-boundary failures (with 2 passing controls),
+  and **16** invalid-id preflight failures before their respective fixes. Final focused checks: **232 passed, 1 skipped**.
+- Developer full run: **812 passed, 1 skipped in 165.19 s**. Architect independent full rerun: **812 passed, 1 skipped
+  in 163.67 s**. Both lint runs passed with **0 failures, 0 lint warnings, 199 files**. The expected skip remains the
+  laptop's missing `pymavlink` constants test; no dependency was installed or changed.
+- Architect property check: **11,994 finite float32 patterns** round-trip through public dump/parse and JSON paths
+  without a failure (the original formatter failed 5,295 of those samples). File checksums confirm that the code and
+  tests checked by the architect match the final committed files. `git diff --check` passes; Track D is clean.
+- Independent code review found **no remaining findings** in the scoped fixes. Track B remains unchanged at `346fa52`.
+  The exception allowing minimal shared-helper edits was confined to `track/D`.
+- Evidence: `/home/akalexsey/AI_Projects/swarm-coord/handover/D2a_review_fixes_20261204/`, including red/green logs,
+  developer and architect full checks, `architect-float-property.log`, and `implementation-notes.txt`.
+
+**Approval is local code approval only.** No drone contact, deploy, lock, parameter write, reboot, rebase, merge or push
+occurred in D2a. The minor apply-summary suggestion from §11 was outside these two fixes and remains open.
+
+**Next action (requires the user's go-ahead, §3.2):** resume D2 hardware acceptance. Deploy the patched tool and take a
+**new baseline before any FC write or check-mode comparison**; retain the old dumps as historical evidence only, since
+the old formatter could lose precision. Then complete D2's check, setup pair, readbacks/backups, verify and drift/recovery
+under the coordinated drone lock. This does not start N2b or authorize a merge.

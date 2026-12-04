@@ -3,6 +3,11 @@
 > **SUSPENDED 2026-12-04 16:00 (user).** Steps 1–4 are done; step 5 was killed in role `common` (no FC write).
 > To resume, start from step 4. See [HANDOVER_Track_D.md](HANDOVER_Track_D.md).
 
+> **Baseline correction after D2a (2026-12-04):** review fixes are locally approved at `track/D` `9e76a3c`.
+> Before resuming step 4, deploy the patched tool and take a **new read-only baseline before any FC write**.
+> Use that new baseline for step 4's comparison; the historical dumps were formatted by the old tool and can have
+> lost precision. Hardware work still needs the user's go-ahead. See handover §12.
+
 Architect task for Track D, 2026-12-04. It continues [D1_N2a_fc_params.md](D1_N2a_fc_params.md); every rule in D1 still
 applies. Binding: [02_Iteration2_plan.md](../02_Iteration2_plan.md) §4 N2 and [Track_D_FC.md](Track_D_FC.md) §6–§7.
 
