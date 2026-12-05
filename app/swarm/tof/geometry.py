@@ -10,14 +10,17 @@ Frames and angles (contract §3, §5.1)
     rolling right: the top of the grid moves towards the sensor's right).
     The sensor frame is built as yaw, then pitch, then roll. `roll_deg: 0` is the grid as defined below.
 
-The grid (VL53L5CX, a property of the part, not of a channel)
+The grid (VL53L7CX per the user, 60x60 degree FOV, driven through vl53l5cx_ctypes; a property of the part, not of a channel)
     The driver delivers `res * res` zones row-major. ZONE_COLUMNS_MIRRORED / ZONE_ROWS_FLIPPED say how the raw buffer
     maps to the scene as seen looking along the sensor axis (scene column 0 = the sensor's LEFT, scene row 0 = the TOP).
-    Values: the legacy bring-up test (test_scripts/test_tof_4x4.py) flips the buffer left-right to get the scene; N4 keeps
-    that and the hand test (tools/tof_watch.py --grid) confirms it on the real sensors. See ZONE_ORDER_NOTE.
+    UNVERIFIED assumption: the legacy bring-up test (test_scripts/test_tof_4x4.py) flips the buffer left-right to get the
+    scene (np.fliplr), N4 keeps that, but it has NOT been confirmed on the real sensors. It is to be calibrated with the
+    hand test (tools/tof_watch.py --grid) once the sensors are mounted (N4 plan section 0: the test is deferred).
+    See ZONE_ORDER_NOTE.
     Zone centres are equally spaced in the image plane, i.e. in tangent space: tan(az) is linear in the column.
 
-Distance meaning (the single place that handles it): DISTANCE_IS_RADIAL, see DISTANCE_NOTE.
+Distance meaning (the single place that handles it): DISTANCE_IS_RADIAL, see DISTANCE_NOTE. UNVERIFIED assumption
+(perpendicular), to be calibrated with the flat-wall test once the sensors are mounted (deferred, N4 plan section 0).
 """
 
 from __future__ import annotations
@@ -32,17 +35,20 @@ from swarm import tofstatus
 Vec = tuple[float, float, float]
 
 # ---- the ST grid convention (see the module docstring) ----
+# UNVERIFIED assumptions: the zone order comes from the legacy test_tof_4x4.py fliplr, not from a hand test on the real
+# sensors; calibrate with tools/tof_watch.py --grid once the sensors are mounted (deferred, N4 plan section 0).
 ZONE_COLUMNS_MIRRORED = True  # raw column 0 is the scene's right-most column
 ZONE_ROWS_FLIPPED = False  # raw row 0 is the scene's top row
 ZONE_ORDER_NOTE = (
     "raw index = row * res + col as the driver delivers it; scene col = res-1-col (mirrored), scene row = row. "
-    "Source: legacy test_tof_4x4.py (np.fliplr). Hand-test status: see the N4 report."
+    "Source: legacy test_tof_4x4.py (np.fliplr). UNVERIFIED on the real sensors: the hand test is deferred until they are mounted."
 )
 
-# ---- distance meaning (set from the flat-wall test on the real sensors) ----
+# ---- distance meaning (UNVERIFIED assumption: perpendicular; to be calibrated with the flat-wall test once the sensors
+# are mounted, deferred, N4 plan section 0) ----
 DISTANCE_IS_RADIAL = False
 DISTANCE_NOTE = (
-    "perpendicular: the value is the distance along the sensor axis, so a flat wall facing the sensor reads the same in all "
+    "UNVERIFIED assumption, perpendicular: the value is the distance along the sensor axis, so a flat wall facing the sensor reads the same in all "
     "zones. Point = pos + d * (axis + tan(az) * right + tan(el) * up)."
 )
 
