@@ -1,7 +1,8 @@
 # Swarm bus: contract v1 (services ↔ programs on one drone)
 
 **Status:** **approved by the user 2026-12-04** (N1). Version 1.
-**Changes without a version bump (§9):** 2026-12-04, §5.1 ToF sensor pose and 3D geometry (user decision, for N4).
+**Changes without a version bump (§9):** 2026-12-04, §5.1 ToF sensor pose and 3D geometry (user decision, for N4);
+2026-12-05, `esp32.rx.to` (mirrors the UART v2 amendment `2c422da`, for N7).
 **Binding for:**
 - Track D (`swarm-fc`, programs);
 - Track E (`swarm.bus`, `swarm-tof`, `swarm-comm`, the API `swarm.api`);
@@ -252,7 +253,7 @@ Mesh between drones over the ESP32 (UART protocol v2, [esp32_uart_protocol.md](e
 |---|---|---|
 | `esp32.link` | on change + every 5 s | `connected` (bool), `proto` (int), `fw`, `id`, `mac`, `caps` (list), `uptime_s` |
 | `esp32.peers` | 1 Hz + on change | `peers`: list of `{"id", "mac", "rssi_dbm", "last_seen_s", "state": "active"\|"lost"}` |
-| `esp32.rx` | per message | `from` (peer id), `mac`, `rssi_dbm`, `seq` (int), `data` (object) |
+| `esp32.rx` | per message | `from` (peer id), `to` (`"*"` = a broadcast, or this drone's id = sent only to it; UART v2 §8.2), `mac`, `rssi_dbm`, `seq` (int), `data` (object) |
 | `esp32.peer_state` | per received state, ≤ the mesh `state_hz` per peer | `from`, `mac`, `rssi_dbm`, `age_ms`, `data` (the peer's **drone state v1**, §8.1) |
 | `esp32.tx` | per `send` result | `seq`, `to`, `ok` (bool), `reason` (or `null`) |
 | `esp32.status` | every 5 s | the firmware counters: `tx_ok`, `tx_fail`, `rx`, `uart_drops`, `state_stale`, `channel`, `tx_power_dbm` |
