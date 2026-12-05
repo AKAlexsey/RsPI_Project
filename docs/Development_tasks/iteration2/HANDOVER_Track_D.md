@@ -1,6 +1,8 @@
 # Handover: Track D (flight controller, iteration 2)
 
 **Written:** 2026-12-04 at 21:50 CET by the Track D architect, when the user paused the track after N2a was merged.
+**Updated:** 2026-12-05 at 10:05 CET. N3 started with **D3 (telemetry)**, and the user stopped it during the laptop
+phase to delegate it to another agent. **Start with §12**: the current task and how to resume it.
 **Purpose:** a new LLM session, as architect or developer, can continue Track D from this file alone. Everything else
 is linked from here. This version replaces the earlier ones; the history is in git (`git log -- <this file>`) and in §11.
 
@@ -147,7 +149,7 @@ parallel on the same docs and board. That's allowed: each track has its own file
 |---|---|
 | **N2a** (tool + role + first sets) | **DONE.** Hardware-approved on drone1 at 21:15, **merged into `automate-setup` at 21:35** (`10e6aef`, together with track/B) |
 | N2b (fence, avoidance/proximity, gripper, EKF flow sources, Matek enable) | Waiting for the user's answers (§3.3, §3.5, §3.6) |
-| **N3** `swarm-fc` | **Unblocked** (N1 approved, N2a merged, E0 merged `291ef4a`). Not started: waiting for the user's go. Sketch in §5.1 |
+| **N3** `swarm-fc` | **D3 (telemetry) in progress, stopped in its laptop phase on 2026-12-05 at 10:01** (uncommitted WIP, see §12). D4 and D5 follow. Sketch in §5.1 |
 | N5 collision avoidance | Needs N3 and Track E's N4 (`swarm-tof`, planned in `N4_tof_service.md`) |
 | N9 gripper | Needs N3 and Track E's N8 (`swarm.api`), plus the gripper output |
 | N10 velocity program | Needs N3, N5 and N8 |
@@ -357,3 +359,97 @@ fix and commit, then continue."
 | 21:15 | D2 approved on the hardware evidence |
 | 21:35 | The user approved the merge. track/B, then track/D, ff-merged after a rebase onto `automate-setup` (with E0). 867 tests |
 | 21:50 | The user paused the track. This handover |
+
+## 12. Current task: D3 (N3 part 1, telemetry), stopped at 10:01 on 2026-12-05
+
+**Task file (binding, complete):** [D3_N3_fc_telemetry.md](D3_N3_fc_telemetry.md). It covers the scope, the code, the
+Ansible, the tests, the drone acceptance, the hard limits and the finish. The developer prompt used is in §12.4.
+
+### 12.1 State at the stop
+- The user said "resume" at 09:43. The task file was committed as `658f52b`, and the developer started at 09:50. The
+  user stopped it at 10:01 to delegate the track to another agent. A STOP is on the board.
+- **Only the laptop phase was reached.** No drone contact, no lock, no Ansible run, no FC traffic. drone1 is unchanged
+  from the N2a state (§4.3); `swarm-fc` there is still the iteration 1 stub.
+- **Nothing is committed** on `track/D` (still `10e6aef` + rebase). The work is **uncommitted in `swarm-wt-D`**, and it is
+  **unverified**: `make lint` and `make test` weren't run on it by the architect. Treat it as a draft.
+- **A snapshot of the WIP** (in case the worktree changes or is lost):
+  `/home/akalexsey/AI_Projects/swarm-coord/handover/D3_wip_20261205_1001/`
+  - `base_sha.txt`, `status.txt`;
+  - `tracked.diff` (159 lines);
+  - `untracked.tgz` + `untracked_files.txt` (20 new files, about 3,200 lines).
+
+  To restore on a clean `track/D`: `git apply tracked.diff && tar -xzf untracked.tgz`.
+
+### 12.2 What the WIP contains (as listed at 10:01)
+| Kind | Files |
+|---|---|
+| New package (replaces `app/swarm/fc.py`, deleted) | `app/swarm/fc/{__init__,__main__,link,service,settings,telemetry}.py` |
+| New script | `app/scripts/fc_bus_rates.py` (rates per topic on the bus, D3 §5.4) |
+| New role | `roles/fc_control/{defaults,handlers,meta}/main.yml`, `tasks/{main,verify}.yml`, `templates/fc.env.j2` |
+| Shared files (`# track D: N3` blocks, reviewed briefly by the architect: consistent with D3 §3) | `inventory/group_vars/drones/main.yml` (`features.fc_control`, `env_files` on the `swarm-fc` entry, `fc_control_mode`, `fc_max_climb_mps`, `fc_max_yaw_rate_dps`, `fc_control_env_path`, `fc_telemetry_rates_hz`); `site.yml`; `playbooks/services.yml`; `roles/verify/defaults/main.yml`; `roles/app_deploy/defaults/main.yml` (the expected-file list: `swarm/fc.py` → `swarm/fc/__init__.py`, `swarm/fc/service.py`) |
+| Track D roles changed | `roles/services/templates/swarm-service.j2` (`EnvironmentFile=-<path>` per `env_files`), `roles/services/tasks/main.yml` |
+| Tests | `tests/fake_fc_stream.py`, `tests/test_fc_{telemetry,service,bus,bus_rates,never_send,control_role}.py` |
+
+### 12.3 How to resume D3 (for the next agent)
+1. **Make sure the previous developer is stopped:** no new file changes in `swarm-wt-D` for a few minutes, and no
+   process with that working directory.
+2. In `swarm-wt-D`, run `git status`. It should match `status.txt` in the snapshot. If the worktree is gone or
+   different, restore from the snapshot (§12.1).
+3. Run `git rebase automate-setup` (commit or set the WIP aside first with a WIP commit; **never `git stash`**). Then
+   read the WIP **critically** against D3 §2–§4 and the bus contract §4.1:
+   - the topic payloads and units;
+   - the `connected` and reconnect logic (the intervals must be requested again);
+   - the never-send list;
+   - lazy pymavlink;
+   - settings defaults equal to the role defaults.
+4. Finish the laptop phase: tests green, `make lint` 0, commits in logical pieces (D3 §7).
+5. **Drone phase (D3 §5):** in one `flock`, with the evidence in `swarm-coord/handover/D3_<date>/`:
+   - check;
+   - the setup pair (second run `changed=0`);
+   - verify with 0 FAIL;
+   - 60 s of rates on the bus;
+   - the payload samples;
+   - a kill -9 restart;
+   - CPU, RSS and journal volume;
+   - the other MAVLink clients still OK.
+
+   Keep the drone's **ESP32 connected**: verify and setup query it (§12.5).
+6. Post READY on the board. The architect reviews, and merges only with the user's OK. **Don't start D4.**
+
+### 12.4 The developer prompt used for D3 (reuse it)
+The essentials:
+- the read-first list: `CLAUDE.md`, `Track_D_FC.md`, `D3_N3_fc_telemetry.md`, the bus contract §1–§4.1/§6/§7, this
+  handover §2.2/§4.3/§6, and `00_COORDINATION.md`;
+- the code to build on: `swarm.bus` (E0: `Publisher`, `CommandServer`, `now_ms`), `swarm.runtime`, `mavlink_link`
+  (`connect(component=, source_system=)`), the `fcparams` patterns, and the `services`/`fc_params`/`wifi_guard` roles;
+- **Hard limits:**
+  - `swarm-fc` sends only HEARTBEAT, `SET_MESSAGE_INTERVAL` and `REQUEST_MESSAGE` (a test proves it);
+  - the user does the FC replug;
+  - re-read the board before each drone stage;
+  - don't edit `docs/**` or Track E/F files (`swarm.bus` is Track E's: a `Q:` on the board instead);
+  - `# track D: N3` blocks in shared files;
+  - no stash, push or merge; no vault;
+  - don't start D4.
+- **The final report covers:**
+  - the commits and files;
+  - test counts;
+  - §5 evidence verbatim (RECAPs, verify rows, rates table, samples, CPU/RSS, kill -9 lines);
+  - the never-send test names;
+  - deviations;
+  - D4 questions (how 4.7.3 takes GUIDED velocity setpoints: message, frame, type mask).
+
+### 12.5 Facts and notes for D3
+- **Keep the drone's ESP32 connected.** `make verify` has esp32 rows ("esp32ctl info answers", "firmware matches the
+  recorded hash"), and the esp32 role queries it during setup. Without it, D3's "0 FAIL" and "`changed=0`" evidence
+  would be polluted.
+- **Expected indoors:**
+  - `fc.local_position.valid=false` (no GPS, no flow);
+  - no `fc.lidar_altitude` and no `fc.flow` (no Matek);
+  - `fc.gps` may be absent.
+- **The FC sends almost nothing by default** (72 messages in 60 s). Without working `SET_MESSAGE_INTERVAL` requests,
+  every topic stays empty.
+- **`SET_MESSAGE_INTERVAL` is per link** on ArduPilot. All Pi clients share the USB link through mavlink-router, so they
+  all see the higher rates. That's expected.
+- **The laptop venv has no pymavlink.** Tests use fakes; pymavlink is imported lazily, only on the drone.
+- `fc_control_env_path` lives in `group_vars`, not in the role defaults, because the services entry references it.
+  `EnvironmentFile=-…` keeps a missing `fc.env` non-fatal.
