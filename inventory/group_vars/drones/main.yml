@@ -23,7 +23,7 @@ features:
   servo_bench_pwm: false
   # track D: N2
   fc_params: true                   # ArduPilot parameters from the inventory (fc-params)
-  tof: false                        # track E: N4 - switched to true once the role is verified on drone1
+  tof: true                         # track E: N4 - verified on drone1 2026-12-05
 
 # ---- Hardware ----
 esp32_uart_device: /dev/serial0
