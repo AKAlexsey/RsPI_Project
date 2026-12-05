@@ -83,3 +83,12 @@ def test_role_rejects_invalid_numeric_configuration(tmp_path, variables):
     from test_fc_control_role import _checks
     result = _checks(tmp_path, variables, expect_ok=False)
     assert result.returncode != 0
+
+
+def test_restart_handler_is_safe_when_check_mode_skips_the_probe(tmp_path):
+    tasks = copy.deepcopy(yaml.safe_load((ROLE / "handlers/main.yml").read_text()))
+    for task in tasks:
+        task.pop("listen", None)
+        task["check_mode"] = True
+    result = _ansible(tmp_path, tasks, files=DEFAULT_FILES)
+    assert _recap(result)["changed"] == 0
