@@ -174,6 +174,17 @@ def test_a_bad_value_fails_the_checks_with_a_message(tmp_path, variables, messag
     assert result.returncode != 0 and message in result.stdout.replace("\n", " ")
 
 
+@pytest.mark.parametrize("topic", ["status", "attitude"])
+@pytest.mark.parametrize("value", [True, False], ids=["true", "false"])
+def test_boolean_telemetry_rates_fail_the_checks(tmp_path, topic, value):
+    rates = {**_load(GROUP_VARS)["fc_telemetry_rates_hz"], topic: value}
+    result = _checks(tmp_path, {"fc_telemetry_rates_hz": rates}, expect_ok=False)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "needs exactly the topics" in result.stdout.replace("\n", " ")
+    recap = _recap(result)
+    assert recap["failed"] == 1 and recap["changed"] == 0
+
+
 def test_a_rate_of_0_is_allowed_for_every_topic_but_status(tmp_path):
     rates = {"status": 2, "attitude": 0, "local_position": 0, "lidar_altitude": 0, "flow": 0, "battery": 0, "gps": 0}
     assert _recap(_checks(tmp_path, {"fc_telemetry_rates_hz": rates}))["failed"] == 0

@@ -44,6 +44,7 @@
       - fc_control_rate_topics | difference(fc_telemetry_rates_hz.keys() | list) | length == 0
       - fc_telemetry_rates_hz.keys() | list | difference(fc_control_rate_topics) | length == 0
       - fc_telemetry_rates_hz.values() | select('number') | list | length == fc_telemetry_rates_hz | length
+      - fc_telemetry_rates_hz.values() | select('boolean') | list | length == 0
       - fc_telemetry_rates_hz.values() | select('ge', 0) | select('le', fc_control_rate_max_hz) | list | length == fc_telemetry_rates_hz | length
       - fc_telemetry_rates_hz.status | default(0) > 0
     fail_msg: >-
