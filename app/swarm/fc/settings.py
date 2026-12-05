@@ -9,6 +9,7 @@ built-in defaults below equal to them.
 from __future__ import annotations
 
 import os
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -121,11 +122,11 @@ def resolve(environ: Mapping[str, str] | None = None) -> Settings:
     if values["control_mode"] not in CONTROL_MODES:
         raise SettingsError(f"FC_CONTROL_MODE: {values['control_mode']!r} is not one of {', '.join(CONTROL_MODES)}")
     for attr in ("max_speed_mps", "max_climb_mps", "max_alt_m", "max_yaw_rate_dps", "heartbeat_timeout_s"):
-        if float(values[attr]) <= 0:  # type: ignore[arg-type]
+        if not math.isfinite(float(values[attr])) or float(values[attr]) <= 0:  # type: ignore[arg-type]
             raise SettingsError(f"{attr} must be > 0")
-    if float(values["ekf_rate_hz"]) <= 0:  # type: ignore[arg-type]
-        raise SettingsError("FC_EKF_RATE_HZ must be > 0")
-    if int(values["flow_min_quality"]) < 0:  # type: ignore[call-overload]
-        raise SettingsError("FC_FLOW_MIN_QUALITY must be >= 0")
+    if not math.isfinite(float(values["ekf_rate_hz"])) or not 0 < float(values["ekf_rate_hz"]) <= RATE_MAX_HZ:  # type: ignore[arg-type]
+        raise SettingsError(f"FC_EKF_RATE_HZ must be in (0, {RATE_MAX_HZ:g}]")
+    if not 0 <= int(values["flow_min_quality"]) <= 255:  # type: ignore[call-overload]
+        raise SettingsError("FC_FLOW_MIN_QUALITY must be in 0..255")
 
     return Settings(sysid=sysid, rates_hz=MappingProxyType(rates), **values)  # type: ignore[arg-type]

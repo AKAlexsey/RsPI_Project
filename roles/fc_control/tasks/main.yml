@@ -13,7 +13,9 @@
   ansible.builtin.assert:
     that:
       - lookup('vars', item) is number
+      - lookup('vars', item) is not boolean
       - lookup('vars', item) > 0
+      - lookup('vars', item) | float < 'inf' | float
     fail_msg: "{{ item }} must be a number > 0, got {{ lookup('vars', item, default='undefined') | to_json }}."
     quiet: true
   loop:
@@ -23,6 +25,17 @@
     - fc_max_yaw_rate_dps
     - fc_control_heartbeat_timeout_s
     - fc_control_ekf_rate_hz
+
+- name: Check the EKF rate and flow quality
+  ansible.builtin.assert:
+    that:
+      - fc_control_ekf_rate_hz <= fc_control_rate_max_hz
+      - fc_control_flow_min_quality is integer
+      - fc_control_flow_min_quality is not boolean
+      - fc_control_flow_min_quality >= 0
+      - fc_control_flow_min_quality <= 255
+    fail_msg: "EKF rate must be at most {{ fc_control_rate_max_hz }} Hz; flow quality must be an integer in 0..255."
+    quiet: true
 
 - name: Check the telemetry rates
   ansible.builtin.assert:

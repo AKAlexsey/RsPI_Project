@@ -120,7 +120,8 @@ class FcService:
         while message is not None and handled < MAX_BATCH:
             handled += 1
             self._handle(message)
-            message = self._recv(0.0)
+            if handled < MAX_BATCH:
+                message = self._recv(0.0)
         now = self.clock()
         self._check_connection(now)
         self._publish_due(now)
@@ -285,7 +286,7 @@ class FcService:
     # ---- connection ------------------------------------------------------------------------------------------------
 
     def _check_connection(self, now: float) -> None:
-        if self.connected and now - self._last_hb > self.st.heartbeat_timeout_s:
+        if self.connected and now - self._last_hb >= self.st.heartbeat_timeout_s:
             self._set_disconnected(now, f"FC heartbeat lost (none for {self.st.heartbeat_timeout_s:g} s, last mode {self.mode})")
 
     def _set_disconnected(self, now: float, why: str) -> None:

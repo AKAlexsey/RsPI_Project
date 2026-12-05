@@ -141,7 +141,8 @@ def local_position_payload(msg: Any, valid: bool) -> dict[str, Any]:
         "x": round(_num(msg.x), 3), "y": round(_num(msg.y), 3), "z": round(z, 3),
         "vx": round(_num(msg.vx), 3), "vy": round(_num(msg.vy), 3), "vz": round(_num(msg.vz), 3),
         "alt_m": round(-z, 3) + 0.0,        # + 0.0: no "-0.0" for z = 0
-        "valid": bool(valid),
+        "valid": bool(valid) and all(math.isfinite(_num(getattr(msg, field), math.nan))
+                                    for field in ("x", "y", "z", "vx", "vy", "vz")),
     }
 
 

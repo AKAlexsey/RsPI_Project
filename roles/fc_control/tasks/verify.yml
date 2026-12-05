@@ -60,12 +60,38 @@
   ansible.builtin.set_fact:
     fc_control_verify_props: "{{ dict(fc_control_verify_unit.stdout_lines | default([]) | select('match', '^[A-Za-z]+=') | map('split', '=', 1) | list) }}"
     fc_control_verify_ping_ok: "{{ fc_control_verify_ping.rc | default(1) == 0 }}"
-    fc_control_verify_topics: >-
-      {{ ((fc_control_verify_snapshot.stdout | from_json).topics | default({}))
-         if (fc_control_verify_snapshot.rc | default(1) == 0 and fc_control_verify_snapshot.stdout | default('') | trim is match('^[{]'))
-         else {} }}
+    fc_control_verify_topics: {}
+    fc_control_verify_snapshot_ok: false
+    fc_control_verify_snapshot_error: >-
+      {{ (fc_control_verify_snapshot.stderr | default('') | trim) or
+         (fc_control_verify_snapshot.stdout | default('') | trim) or 'no snapshot output' }}
     fc_control_verify_bus_error: >-
       {{ (fc_control_verify_ping.stderr | default('') | trim) or (fc_control_verify_ping.stdout | default('') | trim) or 'no output' }}
+
+# A failed or malformed snapshot must be reported by the summary, never abort the verify play.
+- name: Decode the swarm-fc snapshot safely
+  when: fc_control_verify_snapshot.rc | default(1) == 0
+  block:
+    - name: Parse the snapshot JSON
+      ansible.builtin.set_fact:
+        fc_control_verify_decoded: "{{ fc_control_verify_snapshot.stdout | from_json }}"
+
+    - name: Validate the snapshot structure
+      ansible.builtin.set_fact:
+        fc_control_verify_snapshot_ok: >-
+          {{ fc_control_verify_decoded is mapping and fc_control_verify_decoded.topics is defined and
+             fc_control_verify_decoded.topics is mapping and
+             fc_control_verify_decoded.topics.values() | select('mapping') | list | length ==
+             fc_control_verify_decoded.topics | length }}
+
+    - name: Keep the valid snapshot topics
+      ansible.builtin.set_fact:
+        fc_control_verify_topics: "{{ fc_control_verify_decoded.topics if fc_control_verify_snapshot_ok else {} }}"
+  rescue:
+    - name: Record an invalid snapshot
+      ansible.builtin.set_fact:
+        fc_control_verify_snapshot_ok: false
+        fc_control_verify_topics: {}
 
 - name: Record the settings file check
   ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
@@ -104,10 +130,12 @@
       {{ verify_results | default([]) + [{
         'role': 'fc_control',
         'check': 'snapshot has fc.status with connected=true',
-        'status': 'FAIL' if not fc_control_verify_ping_ok else ('PASS' if status_ok else 'WARN'),
-        'detail': ('mode=' ~ status.mode ~ ' armed=' ~ (status.armed | string | lower) ~ ' control_mode=' ~ status.control_mode) if status_ok else
-                  ('no snapshot: ' ~ fc_control_verify_bus_error if not fc_control_verify_ping_ok else
-                   ('fc.status says connected=false (the FC is not answering)' if status != {} else 'no fc.status published yet'))
+        'status': 'FAIL' if not (fc_control_verify_ping_ok and fc_control_verify_snapshot_ok) else ('PASS' if status_ok else 'WARN'),
+        'detail': ('mode=' ~ status.mode | default('UNKNOWN') ~ ' armed=' ~ (status.armed | default(false) | string | lower) ~
+                   ' control_mode=' ~ status.control_mode | default('unknown')) if status_ok else
+                  ('invalid snapshot: ' ~ fc_control_verify_snapshot_error if not fc_control_verify_snapshot_ok else
+                   ('no snapshot: ' ~ fc_control_verify_bus_error if not fc_control_verify_ping_ok else
+                   ('fc.status says connected=false (the FC is not answering)' if status != {} else 'no fc.status published yet')))
       }] }}
   vars:
     status: "{{ fc_control_verify_topics['fc.status'] | default({}) }}"
@@ -119,7 +147,7 @@
       {{ verify_results | default([]) + [{
         'role': 'fc_control',
         'check': 'fc.service state is ok',
-        'status': 'FAIL' if not fc_control_verify_ping_ok else
+        'status': 'FAIL' if not (fc_control_verify_ping_ok and fc_control_verify_snapshot_ok) else
                   ('PASS' if health.state | default('') == 'ok' else
                    ('WARN' if (health == {} or health.state | default('') in ['degraded', 'starting']) else 'FAIL')),
         'detail': ('state=' ~ health.state | default('none') ~ ': ' ~ health.detail | default('no fc.service published yet')) if health != {} else

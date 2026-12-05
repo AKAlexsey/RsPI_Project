@@ -138,7 +138,7 @@ def test_the_built_in_defaults_equal_the_inventory_and_the_role_defaults():
 # ---- the checks --------------------------------------------------------------------------------------------------------------------------
 
 
-CHECKS = ["Check the control mode", "Check the flight limits and timeouts", "Check the telemetry rates"]
+CHECKS = ["Check the control mode", "Check the flight limits and timeouts", "Check the EKF rate and flow quality", "Check the telemetry rates"]
 
 
 def _checks(tmp_path, variables, expect_ok=True):
@@ -209,7 +209,7 @@ def test_the_role_is_idempotent_and_restarts_swarm_fc_only_when_the_file_changed
 
 
 def test_the_handler_is_a_try_restart_of_the_unit():
-    handler = _load(ROLE / "handlers/main.yml")[0]
+    handler = _load(ROLE / "handlers/main.yml")[-1]
     assert handler["name"] == "Restart swarm-fc if it is active"
     assert handler["ansible.builtin.command"]["argv"] == ["systemctl", "try-restart", "{{ fc_control_service }}"]
     assert _load(ROLE / "defaults/main.yml")["fc_control_service"] == "swarm-fc.service"

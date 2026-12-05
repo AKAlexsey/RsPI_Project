@@ -1,6 +1,15 @@
 ---
-# try-restart restarts a running unit only: a stopped swarm-fc (services_autostart false, or not installed yet) stays as it is.
+# On a first installation the unit may not exist yet. Probe before try-restart; never start an inactive unit.
+- name: Read the swarm-fc active state before restarting
+  ansible.builtin.command:
+    argv: [systemctl, is-active, --quiet, "{{ fc_control_service }}"]
+  register: fc_control_restart_active
+  changed_when: false
+  failed_when: false
+  listen: Restart swarm-fc if it is active
+
 - name: Restart swarm-fc if it is active
   ansible.builtin.command:
     argv: [systemctl, try-restart, "{{ fc_control_service }}"]
+  when: fc_control_restart_active.rc == 0
   changed_when: true

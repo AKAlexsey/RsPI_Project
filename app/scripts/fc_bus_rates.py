@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import pathlib
 import sys
 import time
@@ -65,7 +66,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--sample", action="store_true", help="print the first payload of every topic after the table")
     p.add_argument("--json", action="store_true", help="print one JSON object instead of the table")
     ns = p.parse_args(argv)
-    if ns.seconds <= 0:
+    if not math.isfinite(ns.seconds) or ns.seconds <= 0:
         p.error("--seconds must be > 0")
     return ns
 
