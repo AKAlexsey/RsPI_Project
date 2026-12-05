@@ -33,6 +33,9 @@ Apply the project developer role, firmware adaptation and verification rules in
 - Both boards are now available, so §1 (single board) and the two-board mesh acceptance can both run after the F2
   review.
 
+**Re-check 2026-12-05 at 16:45 (architect, `flash_id`):** same MACs, same sockets, ports free. The `ttyUSB` numbers
+**swapped**: A is now `ttyUSB1` and B is `ttyUSB0`. Always use the by-path names.
+
 ## 1. Single spare: UART and OTA acceptance
 
 This work is useful with one board; it does not complete the two-board requirement.
