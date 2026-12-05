@@ -1,5 +1,24 @@
 # Handover: Track F (ESP32 ESP-NOW mesh firmware, milestone N6)
 
+**N6 DONE, 2026-12-05 at about 19:30 CET: `FW READY edad59c (N6, proto 2)`.**
+- **The release:** `swarm-coord/firmware/esp32/` holds `firmware.bin` (sha256 `6f4e0b7107751ea10e1962493c978d3931867e6522f87ad8a5b55950353c1b56`,
+  byte-identical to the image tested on the boards), `firmware-merged.bin`, `VERSION` and `SHA256SUMS`. The old
+  `a92b660` drop is in `archive/a92b660/`.
+- **History after F2b:**
+  - F3b hardware acceptance: PASS with findings;
+  - F3c (`be9c195` `set_id` mailbox, `e955558` `ota_send.py` waits for `hello`, `f50af18` measured TX-power table,
+    `edad59c` meshtest waits for `dbg_status`): approved;
+  - the clean-clone gate passed: `make test` 2,816,145/0, `make fuzz` 9,234,786/0, sim-check 3/3, 0 warnings.
+- **Boards:** A runs `edad59c` and is handed to Track E for N7. B is free and also runs `edad59c`.
+- **For Track E:** `make flash` reads `Swarm_Intelligence/firmware/esp32/` (gitignored, inventory
+  `esp32_ota_firmware_local`). Copy the four files there from the drop first.
+- **Open, decided by the user, not blocking:**
+  - (1) a contract note on TX-power quantisation (driver: 2–3 dBm → 0, 19–20 → 18; the architect recommends documenting
+    the effective value rather than narrowing the range);
+  - (2) the RSSI/TX-power measurement with the boards ≥ 1 m apart (`meshtest.py --only power`, about 3 min).
+- **Track F has no further milestone in iteration 2.** UWB ranging is a later stage (D9; pins reserved, the `ranging`
+  module and the time base are ready).
+
 **State as of 2026-12-05 evening:** F2b approved, hardware next (§5.1). Earlier note — **state as of 2026-12-05 at about 10:30 CET.** The user asked to stop Track F after F2b items 1–2 and to update this
 handover. A new LLM session, as architect or developer, can continue Track F from this file alone.
 
