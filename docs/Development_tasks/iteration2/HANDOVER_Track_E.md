@@ -1,4 +1,16 @@
-# Track E handover (ToF, ESP32 link, API): paused 2026-12-04 21:35 CET, resumed 2026-12-05
+# Track E handover (ToF, ESP32 link, API)
+
+**Update 2026-12-05 12:25: N4 DONE and merged (`9bed170`).** E0 and N4 are complete. Track E is **stopped** (user). The next
+milestone is N8 (API), only on the user's go-ahead. §3 below is history.
+
+Rates measured 2026-12-05, per sensor, with 5 sensors: 400 kHz: 4×4@15 9.9 Hz, 8×8 4.2 Hz, 4×4@60 9.6 Hz; 1 MHz: 4×4@15
+15.1 Hz, 8×8 8.5 Hz, 4×4@60 20.6 Hz. One init stalls the loop about 2.5 s at 400 kHz (1.3 s at 1 MHz); look at it again in N5.
+Deferred until the sensors are mounted: the hand test, the flat-wall test (radial or perpendicular) and the zone order.
+`geometry.py` marks them as UNVERIFIED assumptions. Evidence: `swarm-coord/handover/N4_20261205_1008/`.
+
+---
+
+History: paused 2026-12-04 21:35 CET, resumed 2026-12-05.
 
 Paused by the user during N4. Resume from this file. Read it from top to bottom before starting anything.
 **Don't start N8 or N7 without the user's go-ahead.**
