@@ -12,6 +12,10 @@ StartLimitIntervalSec={{ services_start_limit_interval_sec }}
 Type=simple
 User={{ swarm_user }}
 EnvironmentFile={{ services_env_file }}
+{# track D: N3 - optional per-service files, loaded after drone.env; the `-` makes a missing file non-fatal #}
+{% for env_file in item.env_files | default([]) %}
+EnvironmentFile=-{{ env_file }}
+{% endfor %}
 Environment=PYTHONUNBUFFERED=1
 WorkingDirectory={{ swarm_app_dir }}
 ExecStart={{ item.exec }}

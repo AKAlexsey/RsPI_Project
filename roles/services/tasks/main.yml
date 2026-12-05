@@ -12,6 +12,7 @@
     quiet: true
 
 # One list of problems per item: it is both the condition (empty = valid) and the text of the failure message.
+# track D: N3 added the `env_files` check (an optional list of absolute paths, rendered as EnvironmentFile=-<path>).
 - name: Check the swarm_services items
   ansible.builtin.assert:
     that:
@@ -31,6 +32,10 @@
            + (['`devices` must be a list']
               if not (item.devices is not defined
                       or (item.devices is sequence and item.devices is not string and item.devices is not mapping)) else [])
+           + (['`env_files` must be a list of absolute paths without spaces']
+              if not (item.env_files is not defined
+                      or (item.env_files is sequence and item.env_files is not string and item.env_files is not mapping
+                          and item.env_files | select('string') | select('match', '^/[!-~]+$') | list | length == item.env_files | length)) else [])
            + (['`enabled` must be a boolean (true/false, yes/no, on/off, 1/0)']
               if not (item.enabled is not defined or (item.enabled | string | lower in services_bool_values)) else [])
          ) }}
