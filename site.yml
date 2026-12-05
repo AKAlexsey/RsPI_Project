@@ -92,6 +92,12 @@
         name: fc_params
       when: features.fc_params | default(false)
       tags: [fc_params]
+    # track E: N4 (swarm-tof runtime configuration /etc/swarm/tof.yaml; restarts swarm-tof on change)
+    - name: Apply role tof
+      ansible.builtin.import_role:
+        name: tof
+      when: features.tof | default(false)
+      tags: [tof]
     # track B: M4 (esp32ctl wrapper, UART OTA flash, MAC/fw collection)
     - name: Apply role esp32
       ansible.builtin.import_role:

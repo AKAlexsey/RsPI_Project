@@ -1,0 +1,46 @@
+---
+# Shared with other roles and defined in inventory/group_vars/drones/main.yml (not repeated here): tof_config_path,
+# tof_defaults, tof_obstacle_band_m, tof_obstacles_hz, tof_retry_s, tof_sensors, swarm_* paths, i2c_expected_addresses.
+# Per-drone overrides go in inventory/host_vars/<drone>.yml (for example a different tof_sensors list).
+
+# ---- the I2C side written into tof.yaml (the same bus and mux the i2c role enables) ----
+tof_i2c_bus: "{{ i2c_bus | default(1) }}"
+tof_mux_addr: "{{ i2c_expected_addresses | first }}"    # the TCA9548A is the first expected address
+
+# ---- sensor bring-up limits (service safety nets; see swarm.tof.sensors) ----
+tof_init_timeout_s: 30        # one sensor's firmware upload must finish within this
+tof_init_attempts: 2          # tries per init before the sensor is marked `error` (retried after tof_retry_s)
+tof_max_i2c_errors: 5         # consecutive failed I2C transfers before an init or a read is given up
+
+# ---- rendered file ----
+tof_config_mode: "0644"       # the service runs as the swarm user and only reads it
+tof_service_name: swarm-tof
+
+# Key order of one sensor in tof.yaml. Keys that are not listed are still written (after these), so the service's
+# validator rejects a typo in the inventory instead of the template dropping it silently.
+tof_sensor_key_order:
+  - name
+  - channel
+  - enabled
+  - pos_m
+  - yaw_deg
+  - pitch_deg
+  - roll_deg
+  - res
+  - hz
+  - fov_deg
+  - max_range_m
+  - min_range_m
+
+# Validator run on the rendered file before it is installed (the same code as the service; read-only, no hardware).
+# PYTHONDONTWRITEBYTECODE: this runs as root and must not leave root-owned __pycache__ in the deployed app.
+tof_validate_python: "{{ swarm_venv }}/bin/python"
+tof_validate_script: "{{ swarm_app_dir }}/scripts/tof_config.py"
+tof_bus_cmd_script: "{{ swarm_app_dir }}/scripts/bus_cmd.py"
+
+# ---- verify ----
+# false: a degraded tof.service (a sensor missing or in error, e.g. an unplugged harness on the bench) is a WARN.
+# true: it is a FAIL.
+tof_require_sensors: false
+tof_verify_wait_retries: 12   # tof.service is `starting` while the sensors initialise (about 3 s each)
+tof_verify_wait_delay_s: 2

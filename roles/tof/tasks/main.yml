@@ -1,0 +1,12 @@
+---
+# Renders /etc/swarm/tof.yaml from the inventory. The service reads it at start, so a change restarts swarm-tof (handler).
+# The app (tof_config.py and the swarm package) is deployed by app_deploy, which runs before this role.
+- name: Install the swarm-tof configuration
+  ansible.builtin.template:
+    src: tof.yaml.j2
+    dest: "{{ tof_config_path }}"
+    owner: root
+    group: root
+    mode: "{{ tof_config_mode }}"
+    validate: "env PYTHONDONTWRITEBYTECODE=1 {{ tof_validate_python }} {{ tof_validate_script }} --quiet --file %s"
+  notify: Restart swarm-tof

@@ -1,0 +1,89 @@
+---
+# Read-only checks. Records results in verify_results (convention C4); never fails, also when the app is not deployed or
+# the service is down (those become FAIL rows). The service state is read from the bus (`tof snapshot`), not from hardware.
+- name: Stat the swarm-tof configuration
+  ansible.builtin.stat:
+    path: "{{ tof_config_path }}"
+  register: tof_verify_file
+  check_mode: false
+
+- name: Validate the swarm-tof configuration with the service's own validator
+  ansible.builtin.command:
+    argv: [env, PYTHONDONTWRITEBYTECODE=1, "{{ tof_validate_python }}", "{{ tof_validate_script }}", --file, "{{ tof_config_path }}"]
+  register: tof_verify_valid
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: tof_verify_file.stat.exists
+
+- name: Read the state of the swarm-tof unit
+  ansible.builtin.command:
+    argv: [systemctl, show, "{{ tof_service_name }}.service", -p, ActiveState, -p, NRestarts]
+  register: tof_verify_unit
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# `tof.service` is `starting` until every enabled sensor was tried once, so wait for it (a missing sensor ends that quickly).
+- name: Read tof.service from the bus
+  ansible.builtin.command:
+    argv: [env, PYTHONDONTWRITEBYTECODE=1, "{{ tof_validate_python }}", "{{ tof_bus_cmd_script }}", tof, snapshot]
+  register: tof_verify_snapshot
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  retries: "{{ tof_verify_wait_retries }}"
+  delay: "{{ tof_verify_wait_delay_s }}"
+  until: >-
+    tof_verify_snapshot.rc | default(1) != 0 and tof_verify_unit.stdout | default('') is not search('ActiveState=active')
+    or tof_verify_snapshot.rc | default(1) == 0 and
+    (((tof_verify_snapshot.stdout | from_json).topics | default({}))['tof.service'] | default({})).state | default('starting') != 'starting'
+  when: tof_verify_file.stat.exists
+
+- name: Parse the verify inputs
+  ansible.builtin.set_fact:
+    tof_verify_state: >-
+      {{ (((tof_verify_snapshot.stdout | from_json).topics | default({}))['tof.service'] | default({}))
+         if (tof_verify_snapshot.rc | default(1) == 0 and tof_verify_snapshot.stdout | default('') | length > 0) else {} }}
+    tof_verify_unit_state: "{{ dict(tof_verify_unit.stdout_lines | default([]) | map('split', '=', 1) | list) }}"
+
+- name: Record the configuration file check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'tof',
+        'check': tof_config_path ~ ' present and valid',
+        'status': 'PASS' if config_ok else 'FAIL',
+        'detail': config_detail
+      }] }}
+  vars:
+    config_ok: "{{ tof_verify_file.stat.exists and tof_verify_valid.rc | default(1) == 0 }}"
+    config_summary: "{{ (tof_verify_valid.stdout_lines | default([])) | first | default('valid') }}"
+    config_problems: "{{ tof_verify_valid.stderr | default('') | replace('\n', ' ') | truncate(300) }}"
+    config_detail: >-
+      {{ 'missing: run make setup' if not tof_verify_file.stat.exists else
+         (config_summary if config_ok else 'invalid: ' ~ config_problems) }}
+
+- name: Record the service check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'tof',
+        'check': tof_service_name ~ ' active',
+        'status': 'PASS' if tof_verify_unit_state.ActiveState | default('') == 'active' else 'FAIL',
+        'detail': 'state=' ~ tof_verify_unit_state.ActiveState | default('unknown') ~ ' NRestarts=' ~ tof_verify_unit_state.NRestarts | default('?')
+      }] }}
+
+# ok = PASS; degraded or starting = WARN (FAIL with tof_require_sensors); error or no answer = FAIL.
+- name: Record the tof.service state check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'tof',
+        'check': 'tof.service state',
+        'status': ('PASS' if tof_verify_state.state | default('') == 'ok' else
+                   ('FAIL' if (tof_verify_state.state | default('') in ['error', ''] or tof_require_sensors | bool) else 'WARN')),
+        'detail': (tof_verify_state.state ~ ': ' ~ tof_verify_state.detail | default('')) if tof_verify_state.state is defined else
+                  'no answer on the bus (is swarm-tof running?)'
+      }] }}
+  when: tof_verify_file.stat.exists

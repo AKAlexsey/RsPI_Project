@@ -1,0 +1,25 @@
+# {{ ansible_managed }}
+# swarm-tof runtime configuration (docs/Development_tasks/iteration2/N4_tof_service.md section 2).
+# The service reads this file at start: edit it, then `sudo systemctl restart swarm-tof`.
+# The next Ansible run (`make setup`) restores the inventory values, so put permanent changes in
+# inventory/host_vars/<drone>.yml (tof_sensors, tof_defaults, ...). Check a file with `swarm-run tof_config.py`.
+# pos_m is [forward, right, up] in metres from the drone's reference point; yaw 0 = forward, positive clockwise;
+# pitch +90 = up; fov_deg is [horizontal, vertical].
+version: 1
+i2c_bus: {{ tof_i2c_bus | int }}
+mux_addr: {{ tof_mux_addr | string | to_json }}
+obstacle_band_m: {{ tof_obstacle_band_m | to_json }}
+obstacles_hz: {{ tof_obstacles_hz | to_json }}
+retry_s: {{ tof_retry_s | to_json }}
+init_timeout_s: {{ tof_init_timeout_s | to_json }}
+init_attempts: {{ tof_init_attempts | to_json }}
+max_i2c_errors: {{ tof_max_i2c_errors | to_json }}
+sensors:
+{% for sensor in tof_sensors %}
+{% set merged = tof_defaults | combine(sensor) %}
+{% for key in tof_sensor_key_order + (merged.keys() | reject('in', tof_sensor_key_order) | list) %}
+{% if key in merged %}
+  {{ '- ' if loop.first else '  ' }}{{ key }}: {{ merged[key] | to_json }}
+{% endif %}
+{% endfor %}
+{% endfor %}

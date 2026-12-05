@@ -1,0 +1,13 @@
+---
+galaxy_info:
+  author: swarm-pi
+  description: Runtime configuration of the swarm-tof service (/etc/swarm/tof.yaml rendered from the inventory)
+  license: proprietary
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Debian
+      versions:
+        - bookworm
+        - trixie
+  galaxy_tags: []
+dependencies: []

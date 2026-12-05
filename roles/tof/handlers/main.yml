@@ -1,0 +1,19 @@
+---
+# Two handlers on one topic run in order: first ask systemd whether the service is running, then restart it only if it
+# is. A stack that is stopped (swarm-stop, services_autostart false) or not installed yet (the first run: the services
+# role comes later and starts the unit with this file already in place) stays as it is.
+- name: Check whether swarm-tof is running
+  ansible.builtin.command:
+    argv: [systemctl, is-active, --quiet, "{{ tof_service_name }}"]
+  register: tof_service_probe
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  listen: Restart swarm-tof
+
+- name: Restart swarm-tof to read the new configuration
+  ansible.builtin.systemd_service:
+    name: "{{ tof_service_name }}"
+    state: restarted
+  when: tof_service_probe.rc | default(1) == 0
+  listen: Restart swarm-tof

@@ -13,6 +13,7 @@ verify_roles:
   - { name: mavlink_router, feature: mavlink_router }
   - { name: app_deploy, feature: app_deploy }
   - { name: fc_params, feature: fc_params }   # track D: N2
+  - { name: tof, feature: tof }       # track E: N4 (site.yml order: after app_deploy, before esp32)
   - { name: esp32, feature: esp32 }
   - { name: services, feature: services }
   - { name: wifi_guard, feature: wifi_guard }

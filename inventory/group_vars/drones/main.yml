@@ -23,6 +23,7 @@ features:
   servo_bench_pwm: false
   # track D: N2
   fc_params: true                   # ArduPilot parameters from the inventory (fc-params)
+  tof: false                        # track E: N4 - switched to true once the role is verified on drone1
 
 # ---- Hardware ----
 esp32_uart_device: /dev/serial0
@@ -44,6 +45,31 @@ esp32_merged_firmware_local: "{{ inventory_dir }}/../firmware/esp32/firmware-mer
 i2c_baudrate: 400000                # may try 1000000 for faster VL53L5CX firmware upload
 i2c_expected_addresses: ["0x70"]
 i2c_require_devices: false          # warn (not fail) if the sensor harness is unplugged
+
+# ---- ToF sensors: swarm-tof runtime configuration, rendered to /etc/swarm/tof.yaml by the tof role ----
+# track E: N4
+# The file is read when swarm-tof starts (edit it on the Pi, then `sudo systemctl restart swarm-tof`); the next
+# `make setup` restores these values, so permanent changes go here or in inventory/host_vars/<drone>.yml.
+tof_config_path: "{{ swarm_etc }}/tof.yaml"
+tof_defaults:                       # applied to every sensor unless the sensor sets its own value
+  res: 4                            # 4 (4x4) or 8 (8x8)
+  hz: 15                            # ranging frequency; the driver limits are 60 Hz at 4x4 and 15 Hz at 8x8
+  fov_deg: [60, 60]                 # [horizontal, vertical]; VL53L7CX datasheet: 60 x 60 per side (90 diagonal)
+  max_range_m: 4.0                  # user value; the VL53L7CX datasheet says 3.5 m
+  min_range_m: 0.02                 # readings below this are not usable (below the part's specification)
+tof_obstacle_band_m: 0.5            # height band around the reference point for the horizontal sectors (contract 5.1)
+tof_obstacles_hz: 10
+tof_retry_s: 30                     # probe interval for a missing sensor
+# PLACEHOLDER poses: the sensors are loose on wires, not yet mounted (user 2026-12-04).
+# pos_m = [forward, right, up] in metres; yaw 0 = forward, clockwise positive; pitch +90 = up.
+tof_sensors:
+  - { name: front, channel: 0, enabled: true, pos_m: [0.05, 0.0, 0.0], yaw_deg: 0, pitch_deg: 0, roll_deg: 0 }
+  - { name: right, channel: 1, enabled: true, pos_m: [0.0, 0.05, 0.0], yaw_deg: 90, pitch_deg: 0, roll_deg: 0 }
+  - { name: rear, channel: 2, enabled: true, pos_m: [-0.05, 0.0, 0.0], yaw_deg: 180, pitch_deg: 0, roll_deg: 0 }
+  - { name: left, channel: 3, enabled: true, pos_m: [0.0, -0.05, 0.0], yaw_deg: -90, pitch_deg: 0, roll_deg: 0 }
+  - { name: top, channel: 4, enabled: true, pos_m: [0.0, 0.0, 0.03], yaw_deg: 0, pitch_deg: 90, roll_deg: 0 }
+  # channel 5 does not work (hardware fault, out of scope): kept in the list so the sensor indices never shift
+  - { name: bottom, channel: 5, enabled: false, pos_m: [0.0, 0.0, -0.03], yaw_deg: 0, pitch_deg: -90, roll_deg: 0 }
 
 fc_device_symlink: /dev/fc
 fc_usb_vendor_id: "1209"            # ArduPilot default - VERIFY with lsusb on target
