@@ -15,6 +15,23 @@ Architect task plan, 2026-12-04. Binding: [02_Iteration2_plan.md](../02_Iteratio
 - One reboot of drone1 for the I2C speed test is allowed, under the coordination rules
   ([00_COORDINATION.md](../parallel/00_COORDINATION.md) §3: the lock, the board, and no power-cycles).
 
+## 0. Scope change (user, 2026-12-05)
+**N4 = a configurable `swarm-tof` service with green tests.** The sensors are loose on wires, with no fixed direction,
+so the physical calibration waits until they are mounted on the drone:
+- **Deferred:**
+  - the hand test (§5.8);
+  - the flat-wall test;
+  - the zone order and the distance meaning (§3.2).
+  `geometry.py` keeps its current assumptions, marked **unverified**. They are calibrated later through the
+  configuration, without code changes where possible.
+- **Kept:**
+  - the configuration (§2);
+  - the service behaviour (§3);
+  - the unit tests (§4);
+  - the setup pair `changed=0`, the runtime reconfiguration, `kill -9`, and `make verify` 0 FAIL (CLAUDE.md rules).
+- **The rates table** (§5.4) was already measured on 2026-12-05 and is kept as information. `i2c_baudrate` stays at
+  400 kHz; there's no decision now.
+
 ## 1. Scope and ownership
 
 | File | Change |
@@ -145,7 +162,7 @@ the existing `i2c_*` vars.
    - `swarm-tof` active;
    - `tof.service` state `ok` or `degraded` → PASS or WARN;
    - `error` → FAIL.
-8. **Hand test (needs the user; prepare it, then ask through the architect):** with `tof_watch.py` running, a hand in
+8. **DEFERRED until the sensors are mounted (§0).** Hand test: with `tof_watch.py` running, a hand in
    front of each enabled sensor changes that sector's `min_m`, or `up_min_m` for `top`. The developer can't do it alone.
    Post `Q: hand test` on the board when everything else is green.
 9. `make lint` and `make test` clean, commit, rebase, then lint and test again, then `READY`.
