@@ -1,0 +1,129 @@
+---
+# Read-only checks (convention C4): records rows in verify_results and never fails, whatever the probes return. Uses only this
+# role's defaults and the shared group_vars. The bus probes only read: `ping` and `snapshot` are the built-in commands every
+# service answers, and they run as the login user (become: false) like fc-params, so no root-owned files appear in the app tree.
+- name: Stat the swarm-fc settings file
+  ansible.builtin.stat:
+    path: "{{ fc_control_env_path }}"
+  register: fc_control_verify_env
+  check_mode: false
+
+- name: Read the state of the swarm-fc unit
+  ansible.builtin.command:
+    argv: [systemctl, show, "{{ fc_control_service }}", -p, LoadState, -p, ActiveState, -p, NRestarts]
+  register: fc_control_verify_unit
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Ping swarm-fc over the bus
+  ansible.builtin.command:
+    argv:
+      - "{{ fc_control_verify_python }}"
+      - -B
+      - "{{ fc_control_verify_bus_cmd }}"
+      - "{{ fc_control_verify_bus_namespace }}"
+      - ping
+      - --timeout
+      - "{{ fc_control_verify_timeout_s }}"
+      - --client
+      - "{{ fc_control_verify_client }}"
+  environment:
+    PYTHONDONTWRITEBYTECODE: "1"
+  become: false
+  register: fc_control_verify_ping
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Ask swarm-fc for its latest topics
+  ansible.builtin.command:
+    argv:
+      - "{{ fc_control_verify_python }}"
+      - -B
+      - "{{ fc_control_verify_bus_cmd }}"
+      - "{{ fc_control_verify_bus_namespace }}"
+      - snapshot
+      - --timeout
+      - "{{ fc_control_verify_timeout_s }}"
+      - --client
+      - "{{ fc_control_verify_client }}"
+  environment:
+    PYTHONDONTWRITEBYTECODE: "1"
+  become: false
+  register: fc_control_verify_snapshot
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Derive the swarm-fc facts
+  ansible.builtin.set_fact:
+    fc_control_verify_props: "{{ dict(fc_control_verify_unit.stdout_lines | default([]) | select('match', '^[A-Za-z]+=') | map('split', '=', 1) | list) }}"
+    fc_control_verify_ping_ok: "{{ fc_control_verify_ping.rc | default(1) == 0 }}"
+    fc_control_verify_topics: >-
+      {{ ((fc_control_verify_snapshot.stdout | from_json).topics | default({}))
+         if (fc_control_verify_snapshot.rc | default(1) == 0 and fc_control_verify_snapshot.stdout | default('') | trim is match('^[{]'))
+         else {} }}
+    fc_control_verify_bus_error: >-
+      {{ (fc_control_verify_ping.stderr | default('') | trim) or (fc_control_verify_ping.stdout | default('') | trim) or 'no output' }}
+
+- name: Record the settings file check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'fc_control',
+        'check': fc_control_env_path ~ ' present',
+        'status': 'PASS' if fc_control_verify_env.stat.exists else 'FAIL',
+        'detail': (fc_control_verify_env.stat.size | string ~ ' bytes') if fc_control_verify_env.stat.exists else 'missing - run make setup'
+      }] }}
+
+- name: Record the service check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'fc_control',
+        'check': fc_control_service ~ ' active',
+        'status': 'PASS' if fc_control_verify_props.ActiveState | default('') == 'active' else 'FAIL',
+        'detail': 'state=' ~ fc_control_verify_props.ActiveState | default('unknown') ~ ' NRestarts=' ~ fc_control_verify_props.NRestarts | default('?')
+      }] }}
+
+- name: Record the bus ping check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'fc_control',
+        'check': 'ping answers on the ' ~ fc_control_verify_bus_namespace ~ ' command channel',
+        'status': 'PASS' if fc_control_verify_ping_ok else 'FAIL',
+        'detail': (fc_control_verify_ping.stdout | trim) if fc_control_verify_ping_ok else fc_control_verify_bus_error
+      }] }}
+
+# No FC (bench drone, USB unplugged) is a WARN: the service itself is fine and says degraded.
+- name: Record the FC connection check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'fc_control',
+        'check': 'snapshot has fc.status with connected=true',
+        'status': 'FAIL' if not fc_control_verify_ping_ok else ('PASS' if status_ok else 'WARN'),
+        'detail': ('mode=' ~ status.mode ~ ' armed=' ~ (status.armed | string | lower) ~ ' control_mode=' ~ status.control_mode) if status_ok else
+                  ('no snapshot: ' ~ fc_control_verify_bus_error if not fc_control_verify_ping_ok else
+                   ('fc.status says connected=false (the FC is not answering)' if status != {} else 'no fc.status published yet'))
+      }] }}
+  vars:
+    status: "{{ fc_control_verify_topics['fc.status'] | default({}) }}"
+    status_ok: "{{ status.connected | default(false) | bool }}"
+
+- name: Record the service health check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'fc_control',
+        'check': 'fc.service state is ok',
+        'status': 'FAIL' if not fc_control_verify_ping_ok else
+                  ('PASS' if health.state | default('') == 'ok' else
+                   ('WARN' if (health == {} or health.state | default('') in ['degraded', 'starting']) else 'FAIL')),
+        'detail': ('state=' ~ health.state | default('none') ~ ': ' ~ health.detail | default('no fc.service published yet')) if health != {} else
+                  'no fc.service published yet'
+      }] }}
+  vars:
+    health: "{{ fc_control_verify_topics['fc.service'] | default({}) }}"

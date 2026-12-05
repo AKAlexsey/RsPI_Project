@@ -1,0 +1,28 @@
+---
+# Iteration 2, N3 (D3). Shared variables (not repeated here), from inventory/group_vars/drones/main.yml: swarm_user, swarm_etc,
+# swarm_venv, swarm_app_dir, fc_control_env_path (the file this role renders; the swarm-fc entry of swarm_services loads it),
+# fc_control_mode (pilot | follower), the flight limits fc_max_speed_mps, fc_max_climb_mps, fc_max_alt_m, fc_max_yaw_rate_dps,
+# and fc_telemetry_rates_hz (Hz per topic). The values below are this role's own knobs; swarm.fc.settings has the same defaults
+# (a test keeps them equal).
+
+# ---- the service this role configures ----
+fc_control_service: swarm-fc.service       # restarted (only when active) when fc.env changes
+
+# ---- checked values ----
+fc_control_modes: [pilot, follower]
+# The topics with a rate. Order = the order of the lines in fc.env (byte-stable output). fc.event is on event and fc.service is
+# 1 Hz by contract (docs/contracts/swarm_bus.md §7), so neither has a rate.
+fc_control_rate_topics: [status, attitude, local_position, lidar_altitude, flow, battery, gps]
+fc_control_rate_max_hz: 50                 # a rate is 0 (topic off) .. this; status must be > 0
+
+# ---- written to fc.env, not shared ----
+fc_control_heartbeat_timeout_s: 3          # no FC heartbeat for this long -> fc.status connected = false
+fc_control_ekf_rate_hz: 2                  # EKF_STATUS_REPORT: only feeds fc.local_position.valid
+fc_control_flow_min_quality: 1              # fc.flow valid = quality >= this (0-255)
+
+# ---- verify ----
+fc_control_verify_bus_namespace: fc
+fc_control_verify_python: "{{ swarm_venv }}/bin/python"
+fc_control_verify_bus_cmd: "{{ swarm_app_dir }}/scripts/bus_cmd.py"
+fc_control_verify_timeout_s: 2             # the reply time allowed to the bus commands
+fc_control_verify_client: verify

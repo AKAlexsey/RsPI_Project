@@ -24,6 +24,8 @@ features:
   # track D: N2
   fc_params: true                   # ArduPilot parameters from the inventory (fc-params)
   tof: true                         # track E: N4 - verified on drone1 2026-12-05
+  # track D: N3
+  fc_control: true                  # swarm-fc settings: /etc/swarm/fc.env (rates, control mode, limits)
 
 # ---- Hardware ----
 esp32_uart_device: /dev/serial0
@@ -118,6 +120,7 @@ swarm_services:
     description: Flight controller client
     exec: "{{ swarm_venv }}/bin/python -m swarm.fc"
     after: [mavlink-router]
+    env_files: ["{{ fc_control_env_path }}"]   # track D: N3 - EnvironmentFile=-<path> after drone.env (rendered by role fc_control)
     enabled: true
   - name: swarm-logic
     description: Swarm behaviour
@@ -129,3 +132,21 @@ swarm_services:
 # The FC parameter sets in fc_params.yml and the swarm-fc clamps (N3) are derived from these two values.
 fc_max_speed_mps: 0.5               # m/s
 fc_max_alt_m: 1.5                   # m
+
+# ---- track D: N3 - swarm-fc settings (role fc_control renders them into /etc/swarm/fc.env) ----
+# fc_max_speed_mps and fc_max_alt_m are above (N2). The same limits are reported in fc.status (contract §4.1) and enforced by the
+# clamps of swarm-fc (D4).
+fc_control_mode: pilot              # pilot | follower. Reported in fc.status; follower drones act on it from D4 on
+fc_max_climb_mps: 0.3               # m/s
+fc_max_yaw_rate_dps: 45             # deg/s
+fc_control_env_path: "{{ swarm_etc }}/fc.env"   # rendered by fc_control; loaded by the swarm-fc unit (env_files above)
+# Publish rate of each fc.* topic in Hz (contract §4.1 defaults). 0 = off (the topic and its FC stream). fc.event is on event and
+# fc.service is 1 Hz by contract. The FC streams are requested at these rates.
+fc_telemetry_rates_hz:
+  status: 2                         # plus on every change of connected / armed / mode
+  attitude: 10
+  local_position: 10
+  lidar_altitude: 10
+  flow: 5
+  battery: 1
+  gps: 1

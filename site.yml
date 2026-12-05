@@ -98,6 +98,12 @@
         name: tof
       when: features.tof | default(false)
       tags: [tof]
+    # track D: N3 (swarm-fc settings: /etc/swarm/fc.env, loaded by the swarm-fc unit; before services so the unit and file are in step)
+    - name: Apply role fc_control
+      ansible.builtin.import_role:
+        name: fc_control
+      when: features.fc_control | default(false)
+      tags: [fc_control]
     # track B: M4 (esp32ctl wrapper, UART OTA flash, MAC/fw collection)
     - name: Apply role esp32
       ansible.builtin.import_role:

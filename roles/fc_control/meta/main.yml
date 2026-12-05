@@ -1,0 +1,16 @@
+---
+galaxy_info:
+  author: swarm-pi
+  description: >-
+    Settings of the swarm-fc service (N3, D3): renders /etc/swarm/fc.env (telemetry rates, heartbeat timeout, control mode and
+    flight limits) from the inventory and restarts swarm-fc when it changes. The unit loads the file through the services role
+    (`env_files`). site.yml runs it after app_deploy and before services.
+  license: proprietary
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Debian
+      versions:
+        - bookworm
+        - trixie
+  galaxy_tags: []
+dependencies: []

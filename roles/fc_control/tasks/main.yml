@@ -1,0 +1,48 @@
+---
+# Iteration 2, N3 (D3): the settings of swarm-fc. Check the inventory values, render /etc/swarm/fc.env, restart swarm-fc when it changed.
+# The unit loads the file (EnvironmentFile=-, services role `env_files`); this role does not touch the unit.
+- name: Check the control mode
+  ansible.builtin.assert:
+    that:
+      - fc_control_mode | string in fc_control_modes
+    fail_msg: "fc_control_mode must be one of {{ fc_control_modes | join(', ') }}, got {{ fc_control_mode | default('undefined') | to_json }}."
+    quiet: true
+
+# A limit that is zero, negative or not a number would let the clamps of swarm-fc (D4) pass everything or nothing.
+- name: Check the flight limits and timeouts
+  ansible.builtin.assert:
+    that:
+      - lookup('vars', item) is number
+      - lookup('vars', item) > 0
+    fail_msg: "{{ item }} must be a number > 0, got {{ lookup('vars', item, default='undefined') | to_json }}."
+    quiet: true
+  loop:
+    - fc_max_speed_mps
+    - fc_max_climb_mps
+    - fc_max_alt_m
+    - fc_max_yaw_rate_dps
+    - fc_control_heartbeat_timeout_s
+    - fc_control_ekf_rate_hz
+
+- name: Check the telemetry rates
+  ansible.builtin.assert:
+    that:
+      - fc_telemetry_rates_hz is mapping
+      - fc_control_rate_topics | difference(fc_telemetry_rates_hz.keys() | list) | length == 0
+      - fc_telemetry_rates_hz.keys() | list | difference(fc_control_rate_topics) | length == 0
+      - fc_telemetry_rates_hz.values() | select('number') | list | length == fc_telemetry_rates_hz | length
+      - fc_telemetry_rates_hz.values() | select('ge', 0) | select('le', fc_control_rate_max_hz) | list | length == fc_telemetry_rates_hz | length
+      - fc_telemetry_rates_hz.status | default(0) > 0
+    fail_msg: >-
+      fc_telemetry_rates_hz needs exactly the topics {{ fc_control_rate_topics | join(', ') }}, each a number from 0 (off) to
+      {{ fc_control_rate_max_hz }} Hz, and status above 0; got {{ fc_telemetry_rates_hz | default('undefined') | to_json }}.
+    quiet: true
+
+- name: Render the swarm-fc settings
+  ansible.builtin.template:
+    src: fc.env.j2
+    dest: "{{ fc_control_env_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart swarm-fc if it is active

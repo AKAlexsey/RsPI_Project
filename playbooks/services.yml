@@ -5,6 +5,13 @@
   become: true
   gather_facts: false
   tasks:
+    # track D: N3 (renders /etc/swarm/fc.env, which the swarm-fc unit loads; before services)
+    - name: Apply role fc_control
+      ansible.builtin.import_role:
+        name: fc_control
+      when: features.fc_control | default(false)
+      tags: [fc_control]
+
     - name: Apply role services
       ansible.builtin.import_role:
         name: services
@@ -26,6 +33,16 @@
           tags: [services]
       when: features.services | default(false)
       tags: [services]
+
+    # track D: N3
+    - name: Run the fc_control checks
+      ansible.builtin.include_role:
+        name: fc_control
+        tasks_from: verify
+        apply:
+          tags: [fc_control]
+      when: features.fc_control | default(false)
+      tags: [fc_control]
 
     # track B: M7
     - name: Run the wifi_guard checks
