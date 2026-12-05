@@ -1,16 +1,15 @@
 # Handover: Track F (ESP32 ESP-NOW mesh firmware, milestone N6)
 
-**State as of 2026-12-04 at 21:33 CET.** Written by the Claude architect when the user asked to back everything up and
-stop. A new LLM session, as architect or developer, can continue Track F from this file alone.
+**State as of 2026-12-05 at about 10:30 CET.** The user asked to stop Track F after F2b items 1–2 and to update this
+handover. A new LLM session, as architect or developer, can continue Track F from this file alone.
 
-> **Check first.** The F2b developer was running when this file was written, and the user stops it after the backup.
-> It may have changed files or committed after 21:33. Run:
+> **Check first.** The F2b developer was stopped by the user at about 10:16. Expected state:
 > ```bash
-> git -C /home/akalexsey/AI_Projects/swarm-esp32-fw log --oneline ee11aac..HEAD   # expected: empty
-> git -C /home/akalexsey/AI_Projects/swarm-esp32-fw status --short                 # expected: " M test/hostsim.c" (debug WIP)
-> pgrep -af "sim_check|hostsim"                                                    # expected: nothing running
+> git -C /home/akalexsey/AI_Projects/swarm-esp32-fw log --oneline -1   # 4c03767 fix(mesh): a lost radio send status ...
+> git -C /home/akalexsey/AI_Projects/swarm-esp32-fw status --short     # 7 modified files = the unreviewed F2b item-3 WIP (§4.1)
+> pgrep -af "sim_check|hostsim"                                       # nothing running
 > ```
-> If any of that differs, read the new commits and the diff before you do anything else (§5.1).
+> If any of that differs, read the new commits and the diff before you do anything else.
 
 ---
 
@@ -78,16 +77,19 @@ the afternoon. Their board lines are signed. Commit trailers:
 8. Live status: `Swarm_Intelligence/docs/STATUS_iteration2.md` (the N6 row), and the `## Track F` and `## Architect`
    sections of `swarm-coord/BOARD.md`.
 
-### 2.4 The backup (`swarm-coord/handover/F_20261204_2133_suspend/`)
+### 2.4 Backups (`swarm-coord/handover/`)
+**Latest: `F_20261205_suspend_after_F2b_1b/`**
 | File | What it is | Restore |
 |---|---|---|
-| `swarm-esp32-fw_all.bundle` | the whole firmware repo, all refs; `main` = `ee11aac`. Verified | `git clone swarm-esp32-fw_all.bundle swarm-esp32-fw` |
-| `Swarm_Intelligence_all.bundle` | the whole main project, all refs (HEAD `dfd7329` at backup time). Verified | `git clone …` |
-| `F2b_wip_on_ee11aac.patch` | the uncommitted F2b work: **temporary debug counters in `test/hostsim.c` only** | Don't apply it. It's diagnostics, not a fix (§5.1) |
+| `swarm-esp32-fw_all.bundle` | the whole firmware repo, all refs; `main` = `4c03767`. Verified | `git clone swarm-esp32-fw_all.bundle swarm-esp32-fw` |
+| `Swarm_Intelligence_all.bundle` | the whole main project, all refs. Verified | `git clone …` |
+| `F2b_item3_peers_WIP_on_4c03767.patch` | the **unreviewed, unfinished** F2b item 3 (`peers` parts) work that is still in the working tree (7 files, about 290 lines) | `git apply` on `4c03767` only if the working tree was lost; review it as a draft |
 | `swarm-esp32-fw_commits.txt`, `_status.txt` | `a92b660..HEAD` and `git status` at backup time | – |
-| `F2a_review_simcheck/run1..4.log` | the architect's 4 `make sim-check` runs on `ee11aac`: **all 4 fail the same step** | evidence for the F2b blocker |
-| `BOARD_copy.md` | a copy of the board at backup time | – |
-| `SHA256SUMS` | hashes of the bundles and the patch | `sha256sum -c` |
+| `sim-check/` | the architect's 3 × `make sim-check` runs on a clean clone of `4c03767` | evidence for items 1–2 |
+| `BOARD_copy.md`, `HANDOVER_Track_F_copy.md` | copies at backup time | – |
+| `SHA256SUMS` | hashes | `sha256sum -c` |
+
+Older: `F_20261204_2133_suspend/` (the state at `ee11aac`, the 4 failing F2a sim-check logs, the hostsim debug WIP).
 
 ## 3. Decisions and standing instructions from the user (2026-12-04)
 1. **N6 is split** into tasks: F1 → F3a → F1b → F2 → F2a → F2b → F3b. Each task is one developer run.
@@ -122,59 +124,54 @@ the afternoon. Their board lines are signed. Commit trailers:
 | `c3e5b1d` `c5c544d` `a6d7faf` | F3a | F1 review fixes; `components/mesh_esp/` ESP-IDF radio glue; test-only `esp32dev_meshtest` env and `tools/meshtest.py`; `package.py` refuses meshtest | code approved; **hardware pending** |
 | `148a650` `b31a2b6` `866b3fa` `b251ef5` `724bbd1` `f9e85d8` | F1b | contract defaults/ranges (dBm), air v2 (sender id in every frame), empty id = silence, lost peers stay and board swap, `dup_id`, the `peer_state` gate, `sent` correlation | approved (Codex architect, independent review) |
 | `530c063` `4ca5636` `ee63509` `61157f6` `827f92a` | F2 | UART v2: commands, writers, the `sw_mesh_uart` adapter, one UART writer, v2 fuzz, hostsim with 2 peers, `smoke_v2.py`, `esp32ctl` against hostsim, README | reviewed: OK, 2 should-fix → F2a |
-| `075f977` `ee11aac` | F2a | `sent` ≤ 100 ms when queued (80 ms timeout + 2 ticks); `caps` from the real mesh state (a capped 1.5 s `hello` wait) | **NOT approved: blocker → F2b §1** |
+| `075f977` `ee11aac` | F2a | `sent` ≤ 100 ms when queued (80 ms timeout + 2 ticks); `caps` from the real mesh state (a capped 1.5 s `hello` wait) | fixes OK; its sim-check failure was fixed in F2b item 1 |
+| `b1a213e` | F2b item 1 | **§1:** hostsim keeps the simulated peers' frames in flight across a device reboot. Root cause of the red sim-check: a fixture bug that threw away the peers' frames and send statuses, so a peer waited forever | **approved** (laptop step, see §4.2) |
+| `4c03767` | F2b item 2 | **§1b blocker:** send statuses get their own queue (`MESH_ESP_TXS_Q_DEPTH` = 2 × `SW_CFG_PENDING_MAX`, static-asserted), and the mesh task wakes on a notification; the engine reclaims a status still missing after `SW_CFG_STATUS_LOST_MS` = 1000 ms (`tx_status_lost`; a late one counts as `tx_status_nomatch`); engine, simulator and tool tests | **approved** (laptop step, see §4.2) |
 
-**Uncommitted (F2b WIP):** `test/hostsim.c`, about 15 lines of temporary `SIMDBG` debug counters added by the F2b
-developer while it looked for the §1 root cause. The root cause was **not found yet**.
+**Uncommitted, unreviewed (F2b item 3 WIP):** the developer had started item 3 (`peers` in numbered parts) when the
+user stopped it. 7 files are modified: `components/link/{sw_fmt.c,sw_mesh_uart.c}`, `include/{sw_fmt.h,sw_mesh_uart.h}`,
+`test/test_uart_v2.c`, `test/test_smoke_v2.py`, `tools/smoke_v2.py`. About 290 lines, **not tested by the architect.**
+A copy is in the backup.
 
-### 4.2 Verified numbers (architect re-runs on `ee11aac`)
-- `make test`: 2,370,552 checks, 0 failures.
-- `make fuzz` at `827f92a`: 9,120,143 checks, 0 failures.
-- **`make sim-check`: exit 2 in 4 of 4 runs.** The step that fails is "ota_send then smoke + smoke_v2 on the same
-  device (mesh resumes after a full OTA reboot)", where `smoke_v2 --sim-peers2` gives 363 checks and **3 failures**.
-  Every other step passes, including the 14 v1 steps, the `--no-mesh` steps and `esp32ctl`. The F2a developer had
-  reported it green.
+### 4.2 Verified numbers (architect re-runs on a clean clone of `4c03767`, 2026-12-05)
+- `make test`: 2,404,444 checks, 0 failures.
+- `make fuzz`: 9,234,759 checks, 0 failures.
+- `make tools-test`: exit 0.
+- `make sim-check` 3 runs in a row: **exit 0 in 3 of 3**, 22 PASS steps and 0 FAIL steps each (the 14 v1 steps, the v2 steps, the OTA-reboot step, `--no-mesh`, `esp32ctl`).
+- Builds: `esp32dev` RAM 80,708 B (24.6 %), flash 642,359 B (31.6 %); `esp32dev_meshtest` RAM 75,844 B, flash 642,459 B. Both have 0 warnings.
 - `components/ota` and `components/identity` are unchanged since `a92b660`. `tools/smoke.py` keeps its v1
-  strictness: v2 lines are still checked as JSON of 512 bytes or less.
-- Builds (F2a report): `esp32dev` RAM 80,572 B and flash 642,111 B; `esp32dev_meshtest` RAM 75,708 B and flash
-  642,155 B. Both have 0 warnings.
+  strictness.
 - Worst-case lines (F2): the longest is 475 B (the v1 error echo); `rx` 277 B before `to` is added; `peer_state`
   288 B; `peers` ≤ 447 B per part.
+- Earlier, on `ee11aac`: `make sim-check` exit 2 in 4 of 4 runs (the OTA-reboot step). That's fixed by `b1a213e`.
 
 ### 4.3 Milestone view (N6)
 | Task | State | Needs |
 |---|---|---|
-| F1, F3a code, F1b, F2 | done | – |
-| F2a | done, but sim-check is red | F2b §1 |
-| **F2b** | **in progress, item 1 of 4 (debugging); nothing committed** | – |
+| F1, F3a code, F1b, F2, F2a | done | – |
+| F2b items 1–2 (§1 fixture, §1b lost-status blocker) | **done, approved** | – |
+| **F2b items 3–6** (§2 `peers` parts, §3 `rx.to`, §4 `sent` at the wire, README) | **next; item 3 has an unreviewed WIP** | – |
 | F3a §4.2 + F3b hardware | not started | F2b approved + **the user's go** + boards A/B |
 | Release, `FW READY` | not started | F3b passed |
 
 ## 5. Next step (as soon as the user says to continue)
 
-### 5.1 Finish F2b (`F2b_review_fixes_and_user_decisions.md`)
-1. **Clean start:** `git -C swarm-esp32-fw checkout -- test/hostsim.c` drops the debug WIP. It's saved in the backup if
-   you want the counters back. Do this in the developer run, not as the architect.
-2. **§1 blocker:** reproduce the failing step alone (`test/sim_check.sh` lines 55–56):
-   - start hostsim with `--id DRONE_1` and 120 s;
-   - run `ota_send.py --baud 921600 --chunk 4096`;
-   - run `smoke.py --reset none`;
-   - run `smoke_v2.py --reset none --sim-peers2`.
+### 5.1 Finish F2b items 3–6 (`F2b_review_fixes_and_user_decisions.md` §2, §3, §4)
+1. **Item 3, §2, `peers` in numbered parts** (contract §8.1/§8.1a, `2c422da`):
+   - `"part":P,"parts":N` on every line, including `1/1`;
+   - one snapshot, the same `rid` on every part, `"more"` removed;
+   - order: active first, then lost, most recently seen first;
+   - every line ≤ 512 B, tested with 0/1/5/16 peers;
+   - `smoke_v2.py` reassembles the parts and detects a missing or duplicated part.
 
-   Name the 3 failing checks and find the root cause. Fix the cause, not the test. Then `make sim-check` must pass
-   **3× in a row with exit 0**, with nothing heavy running in parallel. The suspects:
-   - the F2a 1500 ms `hello` wait for the mesh bring-up after the OTA reboot;
-   - the simulated peers or the mesh not resuming after the reboot (hostsim's `mesh_up`, the adapter `paused` flag,
-     `frames_refused`);
-   - a timing assumption in `smoke_v2.py`.
-
-   The F2a commits (`075f977`, `ee11aac`) are the prime suspects, because the step passed at `827f92a` in the F2
-   developer's runs. Bisect without touching the working tree: `git worktree add <scratch dir> 827f92a`, build hostsim there and run
-   the step.
-3. **§2:** `peers` parts with integers (§3.3 above).
-4. **§3:** `rx.to`.
-5. **§4:** `sent` ≤ 100 ms **at the wire**: wake the link task when a reply is queued, and budget the write time.
-6. README, then post `STATUS … F2b done (laptop)` on the board.
+   **Start from the WIP in the working tree:** review it as a colleague's draft, finish it, test it, commit it.
+2. **Item 4, §3, `rx.to`:** `"*"` for a broadcast, or our own id for a unicast. Field order `evt, from, to, mac, rssi,
+   seq, data`. Size test.
+3. **Item 5, §4, `sent` ≤ 100 ms at the wire:** wake the link task when a reply is queued (today it waits up to 20 ms
+   on its UART read), and budget the write time (about 7 ms at 115200). Test at the bound.
+4. **Item 6:** the README for §1b–§4, then post `STATUS … F2b done (laptop)` on the board.
+5. **Green before every commit:** `make test`, `make fuzz`, `make sim-check` (**3× in a row** before the final report),
+   `make tools-test`, both coverage targets, and both pio builds with 0 warnings. **Commit after each item.**
 
 ### 5.2 Architect review of F2b (§8 checklist), then ask the user for the hardware go
 
@@ -268,8 +265,9 @@ You can also open a plain `claude` in `swarm-esp32-fw` and paste the same prompt
    architecture docs, and the spec cross-references.
 
 ## 10. Open questions and known risks
-1. **F2b §1 root cause found (2026-12-05):** a hostsim fixture bug (WIP fix `air_device_reboot()`). The same mechanism
-   is a real firmware blocker: a dropped send status silences a destination until a reboot. That's F2b §1b.
+1. **Fixed (2026-12-05):** the red sim-check was a hostsim fixture bug (`b1a213e`). The same mechanism was a real
+   firmware blocker, a dropped send status silencing a destination until a reboot, fixed in `4c03767` (§1b). On
+   hardware, check that `txs_q_drops` and `tx_status_lost` stay 0 during the soak.
 2. **Link budget:** at `state_hz` 10 with 180 B `data` and 4 peers, about 12.6 KB/s exceeds 115200 baud, so
    `uart_drops` is expected. The Pi should use `state_hz` ≤ 5 or smaller data until `link_baud` exists. That's a later
    contract item.
