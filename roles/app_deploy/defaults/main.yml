@@ -31,7 +31,8 @@ app_deploy_expected_files:
   - swarm/devices.py
   - swarm/comm.py
   - swarm/tof/__init__.py        # track E: N4 - swarm.tof is a package now
-  - swarm/fc.py
+  - swarm/fc/__init__.py          # track D: N3 (swarm.fc is a package now)
+  - swarm/fc/service.py
   - swarm/logic.py
   - scripts/esp32_echo_test.py
   - scripts/esp32_monitor.py

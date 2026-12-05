@@ -1,0 +1,131 @@
+"""swarm-fc settings: process environment > /etc/swarm/fc.env > /etc/swarm/drone.env > the built-in default.
+
+The systemd unit loads `drone.env` and `fc.env` (EnvironmentFile), so the process environment normally has everything. The two
+files are read as a fallback for a manual run with the venv Python. `fc.env` is rendered by the `fc_control` role from the
+inventory; its defaults are the inventory defaults (`fc_telemetry_rates_hz`, `fc_control_mode`, the limits), and a test keeps the
+built-in defaults below equal to them.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+
+from swarm import config, mavlink_link
+
+DEFAULT_ENV_FILE = "/etc/swarm/fc.env"
+ENV_FILE_VAR = "FC_ENV_FILE"
+
+CONTROL_MODES = ("pilot", "follower")
+RATE_MAX_HZ = 50.0
+
+# The topics that have a configurable rate (contract §4.1). `fc.event` is on event and `fc.service` is 1 Hz by contract (§7).
+RATE_TOPICS = ("status", "attitude", "local_position", "lidar_altitude", "flow", "battery", "gps")
+DEFAULT_RATES_HZ = MappingProxyType({
+    "status": 2.0, "attitude": 10.0, "local_position": 10.0, "lidar_altitude": 10.0, "flow": 5.0, "battery": 1.0, "gps": 1.0,
+})
+
+
+def rate_env_name(topic: str) -> str:
+    return f"FC_RATE_{topic.upper()}_HZ"
+
+
+class SettingsError(ValueError):
+    """An invalid value in the environment or an env file."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    host: str
+    port: int
+    sysid: int
+    rates_hz: Mapping[str, float]       # topic -> Hz (0 = the topic is off and its FC stream is not requested)
+    ekf_rate_hz: float                  # EKF_STATUS_REPORT, only used for `fc.local_position.valid`
+    heartbeat_timeout_s: float          # no autopilot heartbeat for this long -> connected = false
+    flow_min_quality: int               # `fc.flow.valid` = quality >= this
+    control_mode: str                   # pilot | follower (reported in fc.status; D4 acts on it)
+    max_speed_mps: float
+    max_climb_mps: float
+    max_alt_m: float
+    max_yaw_rate_dps: float
+
+    def limits(self) -> dict[str, float]:
+        """The `limits` object of `fc.status` (contract §4.1)."""
+        return {
+            "max_speed_mps": self.max_speed_mps,
+            "max_climb_mps": self.max_climb_mps,
+            "max_alt_m": self.max_alt_m,
+            "max_yaw_rate_dps": self.max_yaw_rate_dps,
+        }
+
+
+# attribute, environment variable, built-in default (its type converts the text)
+SCALARS: tuple[tuple[str, str, object], ...] = (
+    ("host", "FC_UDP_HOST", "127.0.0.1"),
+    ("port", "FC_UDP_PORT", 14551),                # the mavlink-router endpoint `swarm`; drone.env has it as FC_UDP_PORT
+    ("ekf_rate_hz", "FC_EKF_RATE_HZ", 2.0),
+    ("heartbeat_timeout_s", "FC_HEARTBEAT_TIMEOUT_S", 3.0),
+    ("flow_min_quality", "FC_FLOW_MIN_QUALITY", 1),
+    ("control_mode", "FC_CONTROL_MODE", "pilot"),
+    ("max_speed_mps", "FC_MAX_SPEED_MPS", 0.5),
+    ("max_climb_mps", "FC_MAX_CLIMB_MPS", 0.3),
+    ("max_alt_m", "FC_MAX_ALT_M", 1.5),
+    ("max_yaw_rate_dps", "FC_MAX_YAW_RATE_DPS", 45.0),
+)
+
+
+def resolve(environ: Mapping[str, str] | None = None) -> Settings:
+    """Settings from `environ` (default: the process environment) and the two env files. Raises SettingsError."""
+    environ = os.environ if environ is None else environ
+    drone_env = config.parse_env_file(environ.get("SWARM_ENV_FILE", config.DEFAULT_ENV_FILE))
+    fc_env = config.parse_env_file(environ.get(ENV_FILE_VAR, DEFAULT_ENV_FILE))
+
+    def lookup(name: str, default: object) -> object:
+        for source in (environ, fc_env, drone_env):
+            raw = source.get(name)
+            if raw is not None and raw.strip() != "":
+                return raw.strip()
+        return default
+
+    values: dict[str, object] = {}
+    for attr, name, default in SCALARS:
+        raw = lookup(name, default)
+        try:
+            values[attr] = type(default)(raw)
+        except (TypeError, ValueError):
+            raise SettingsError(f"{name}: {raw!r} is not a valid {type(default).__name__}") from None
+
+    rates: dict[str, float] = {}
+    for topic in RATE_TOPICS:
+        name = rate_env_name(topic)
+        raw = lookup(name, DEFAULT_RATES_HZ[topic])
+        try:
+            rates[topic] = float(raw)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            raise SettingsError(f"{name}: {raw!r} is not a number") from None
+        if not 0 <= rates[topic] <= RATE_MAX_HZ:
+            raise SettingsError(f"{name}: {rates[topic]} is outside 0..{RATE_MAX_HZ:g} Hz")
+    if rates["status"] <= 0:
+        raise SettingsError(f"{rate_env_name('status')} must be > 0 (fc.status is also the periodic state report)")
+
+    try:
+        sysid = mavlink_link.vehicle_sysid({mavlink_link.SYSID_ENV: str(lookup(mavlink_link.SYSID_ENV, ""))})
+    except ValueError as exc:
+        raise SettingsError(str(exc)) from None
+
+    port = int(values["port"])  # type: ignore[call-overload]
+    if not 1 <= port <= 65535:
+        raise SettingsError(f"FC_UDP_PORT: {port} is outside 1..65535")
+    if values["control_mode"] not in CONTROL_MODES:
+        raise SettingsError(f"FC_CONTROL_MODE: {values['control_mode']!r} is not one of {', '.join(CONTROL_MODES)}")
+    for attr in ("max_speed_mps", "max_climb_mps", "max_alt_m", "max_yaw_rate_dps", "heartbeat_timeout_s"):
+        if float(values[attr]) <= 0:  # type: ignore[arg-type]
+            raise SettingsError(f"{attr} must be > 0")
+    if float(values["ekf_rate_hz"]) <= 0:  # type: ignore[arg-type]
+        raise SettingsError("FC_EKF_RATE_HZ must be > 0")
+    if int(values["flow_min_quality"]) < 0:  # type: ignore[call-overload]
+        raise SettingsError("FC_FLOW_MIN_QUALITY must be >= 0")
+
+    return Settings(sysid=sysid, rates_hz=MappingProxyType(rates), **values)  # type: ignore[arg-type]
