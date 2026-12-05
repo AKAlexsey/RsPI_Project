@@ -1,9 +1,9 @@
 # Track E handover (ToF, ESP32 link, API)
 
-**Update 2026-12-05 13:15: N8a DONE and merged (`f01f323`).** E0, N4 and N8a (API core, `fc`, `tof`) are complete. Track E is
-**stopped**. Next, only on the user's go-ahead:
-- **N8b:** `drone.esp32`, with N7. Carry in the N8a should-fix: `FcStatus` must accept null `armed`/`mode`/`guided`
-  when `connected=false`.
+**Update 2026-12-05: N8b DONE and merged (`066c92e`, laptop only).** E0, N4, N8a and N8b are complete. Track E is **stopped**.
+Next, only on the user's go-ahead:
+- **N7** (`swarm-comm` real, UART v2) after Track F `FW READY`. It includes the hardware check of `drone.esp32`. Serialize
+  the `send` data for UART as compact UTF-8 JSON (`ensure_ascii=False`), the same way the API measures the 180 B limit.
 - **N7:** waits for Track F `FW READY`.
 - **Pending Track D:** the fc reads against the real `swarm-fc` (D3) and the fc writes on drone1 (D4).
 
