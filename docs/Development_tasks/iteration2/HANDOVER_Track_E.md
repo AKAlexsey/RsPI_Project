@@ -1,7 +1,14 @@
 # Track E handover (ToF, ESP32 link, API)
 
-**Update 2026-12-05 12:25: N4 DONE and merged (`9bed170`).** E0 and N4 are complete. Track E is **stopped** (user). The next
-milestone is N8 (API), only on the user's go-ahead. §3 below is history.
+**Update 2026-12-05 13:15: N8a DONE and merged (`f01f323`).** E0, N4 and N8a (API core, `fc`, `tof`) are complete. Track E is
+**stopped**. Next, only on the user's go-ahead:
+- **N8b:** `drone.esp32`, with N7. Carry in the N8a should-fix: `FcStatus` must accept null `armed`/`mode`/`guided`
+  when `connected=false`.
+- **N7:** waits for Track F `FW READY`.
+- **Pending Track D:** the fc reads against the real `swarm-fc` (D3) and the fc writes on drone1 (D4).
+
+Plan: [N8a_api_core_fc_tof.md](N8a_api_core_fc_tof.md). Evidence: `swarm-coord/handover/N8a_20261205_1240/`.
+N4 merged earlier (`9bed170`). §3 below is history.
 
 Rates measured 2026-12-05, per sensor, with 5 sensors: 400 kHz: 4×4@15 9.9 Hz, 8×8 4.2 Hz, 4×4@60 9.6 Hz; 1 MHz: 4×4@15
 15.1 Hz, 8×8 8.5 Hz, 4×4@60 20.6 Hz. One init stalls the loop about 2.5 s at 400 kHz (1.3 s at 1 MHz); look at it again in N5.
