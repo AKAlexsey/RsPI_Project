@@ -24,6 +24,37 @@ mentioned one unexplained failure. That failure is real.
 - **Fix the cause, not the test**, unless the test's expectation is wrong against the contract. If so, explain it.
 - Then run `make sim-check` **3 times in a row, all with exit 0**, and paste the result line of each.
 
+## 1b. Blocker found while resuming (architect, 2026-12-05): a lost send status silences a destination forever
+**Root cause of the §1 failure (found by the F2b developer, not committed):** a fixture bug. hostsim's `boot()` set
+`nair = 0`, which threw away the *peers'* frames in flight and their send statuses as well. The engine allows one
+outstanding frame per destination and never ages a marker out (`pend_expire` in `sw_mesh.c`: "A permanently missing
+callback needs a radio/engine reset"), so that peer went silent for good. The WIP fix, `air_device_reboot()`, keeps the
+frames that don't involve the device. **Keep it:** it models reality, because peers don't reboot with the device.
+
+**The same mechanism exists on the real ESP32.** In `mesh_esp.c`, `on_sent` puts send statuses into the **same 16-slot
+queue** (`s_rxq`) as received frames. When that queue is full, the status is dropped (`txs_q_drops++`), and from then
+on the engine refuses every frame to that destination until a reboot. For the broadcast destination, that means the
+drone stops announcing and broadcasting its state and is lost to every peer, permanently. A receive burst while the
+mesh task is busy is enough. This blocks N6.
+
+**Do both:**
+1. **A lossless status path, by construction.** Send statuses get their own static queue, separate from received
+   frames, with a depth of at least `SW_CFG_PENDING_MAX` (add a `_Static_assert`). The engine never has more than
+   `SW_CFG_PENDING_MAX` frames outstanding, so a status can never be dropped. Keep the `txs_q_drops` counter, which
+   must stay 0, and report it in the meshtest telemetry.
+2. **Recovery in the engine (defence in depth).** A marker that expired and still has no status after
+   `SW_CFG_STATUS_LOST_MS` (proposal: 1000 ms; ESP-NOW reports within milliseconds) is removed and counted as a new
+   counter, `tx_status_lost`. Because the engine sent nothing to that destination while it was blocked, no later
+   status can be attributed to the wrong frame. A status that arrives after the removal is counted
+   (`tx_status_unknown`) and attributed to nothing. Put the constant in `sw_mesh_cfg.h` and justify it in the README.
+3. **Tests:**
+   - an engine test: drop one broadcast status, then announces and state resume after `SW_CFG_STATUS_LOST_MS`, the
+     counter is 1, and a late status is not mis-attributed;
+   - the same for a unicast destination, where the API `send` gets `sent` `ok:false` as today;
+   - a hostsim or simulator test that injects a lost status and shows that the peer recovers.
+
+Commit 1b separately from the §1 fixture fix.
+
 ## 2. User decision: `peers` is split into numbered parts (replaces `"more":true`)
 The user wants every line of the split to carry its position, so a lost line can be detected. `"more":true` can't
 show that. The shape (the architect turned the user's `"1/4"` idea into integers, which are easier to parse):

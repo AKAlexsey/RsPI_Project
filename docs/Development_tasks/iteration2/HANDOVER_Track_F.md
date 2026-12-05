@@ -268,7 +268,8 @@ You can also open a plain `claude` in `swarm-esp32-fw` and paste the same prompt
    architecture docs, and the spec cross-references.
 
 ## 10. Open questions and known risks
-1. **The F2b §1 root cause is unknown** (§5.1).
+1. **F2b §1 root cause found (2026-12-05):** a hostsim fixture bug (WIP fix `air_device_reboot()`). The same mechanism
+   is a real firmware blocker: a dropped send status silences a destination until a reboot. That's F2b §1b.
 2. **Link budget:** at `state_hz` 10 with 180 B `data` and 4 peers, about 12.6 KB/s exceeds 115200 baud, so
    `uart_drops` is expected. The Pi should use `state_hz` ≤ 5 or smaller data until `link_baud` exists. That's a later
    contract item.
