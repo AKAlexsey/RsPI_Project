@@ -30,7 +30,7 @@ app_deploy_expected_files:
   - swarm/bus.py
   - swarm/devices.py
   - swarm/comm.py
-  - swarm/tof.py
+  - swarm/tof/__init__.py        # track E: N4 - swarm.tof is a package now
   - swarm/fc.py
   - swarm/logic.py
   - scripts/esp32_echo_test.py

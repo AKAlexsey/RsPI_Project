@@ -547,7 +547,8 @@ def test_every_stub_module_uses_the_runtime():
     import importlib
 
     for name in ("fc", "tof", "comm", "logic"):
-        module = importlib.import_module(f"swarm.{name}")
+        # swarm.tof is a package since N4: its `__init__` imports nothing, the service entry point is swarm.tof.service
+        module = importlib.import_module("swarm.tof.service" if name == "tof" else f"swarm.{name}")
         assert module.NAME == name and callable(module.main)
 
 
