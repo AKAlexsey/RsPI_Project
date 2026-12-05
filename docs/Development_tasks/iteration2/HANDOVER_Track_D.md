@@ -366,6 +366,18 @@ fix and commit, then continue."
 Ansible, the tests, the drone acceptance, the hard limits and the finish. The developer prompt used is in §12.4.
 
 ### 12.1 State at the stop
+> **Correction at 10:12 on 2026-12-05.** The stopped Claude developer hadn't seen the STOP. Before it did, it **committed the laptop phase on `track/D`** (10:07–10:08, no drone contact):
+> - `da01e66` swarm.fc package + tests;
+> - `f7c3d91` services `env_files`;
+> - `14dd422` the fc_control role + wiring;
+> - `2dd2ec0` fc_bus_rates.py.
+>
+> Its last full `make test` gave 1083 passed and 1 failed (the registry test, fixed in `14dd422`); `make lint` 0.
+> **The D3 owner is now the Codex agent** (board LOG "Codex, Track D, user: resume"). Its uncommitted review edits
+> in `swarm-wt-D` started at 10:09.
+> - The snapshot below is **older** than these commits. Use it only if the branch is lost.
+> - The drone acceptance (D3 §5) is **not done**.
+
 - The user said "resume" at 09:43. The task file was committed as `658f52b`, and the developer started at 09:50. The
   user stopped it at 10:01 to delegate the track to another agent. A STOP is on the board.
 - **Only the laptop phase was reached.** No drone contact, no lock, no Ansible run, no FC traffic. drone1 is unchanged
