@@ -153,6 +153,22 @@ class Subscriber:
         self.close()
 
 
+def poll_subscribers(subscribers: Iterable[Subscriber], timeout_ms: int) -> list[Subscriber]:
+    """Wait up to `timeout_ms` until one of the `subscribers` has a message; return those that do (empty on timeout).
+
+    One thread can serve several namespaces this way (`swarm.api`). Call it from the thread that owns the sockets.
+    """
+    subs = list(subscribers)
+    if not subs:
+        time.sleep(max(0, timeout_ms) / 1000.0)
+        return []
+    poller = zmq.Poller()
+    for sub in subs:
+        poller.register(sub._socket, zmq.POLLIN)
+    ready = {sock for sock, _ in poller.poll(timeout_ms)}
+    return [sub for sub in subs if sub._socket in ready]
+
+
 # --------------------------------------------------------------------------------------------------------------------
 # Command channel (contract §6): ROUTER on the service, DEALER in the program. One request frame, one reply frame.
 # --------------------------------------------------------------------------------------------------------------------
