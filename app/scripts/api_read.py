@@ -27,7 +27,6 @@ from swarm.api import Drone, Value  # noqa: E402
 EXIT_OK = 0
 EXIT_NO_DATA = 2
 CLIENT = "api_read"
-MAX_AGE_WIDTH = 6
 
 
 def _m(value: float | None) -> str:
@@ -41,7 +40,7 @@ def _num(value: float | None, digits: int = 2) -> str:
 def _prefix(label: str, value: Value | None) -> str:
     if value is None:
         return f"{label:<18} None (never received)"
-    return f"{label:<18} age {value.age_s:{MAX_AGE_WIDTH}.2f} s  {'STALE' if value.stale else 'ok   '}"
+    return f"{label:<18} age {value.age_s:6.2f} s  {'STALE' if value.stale else 'ok   '}"
 
 
 def _status(v) -> str:
@@ -118,6 +117,11 @@ def has_data(drone: Drone) -> bool:
     return any(drone.value(topic) is not None for _, topic, _ in SIMPLE) or any(drone.value(t) is not None for t in ("tof.obstacles", "tof.health", "tof.service"))
 
 
+def settled(drone: Drone) -> bool:
+    """Some value is there, and (when swarm-tof answered) its first frames too: frames are not in the snapshot."""
+    return has_data(drone) and (drone.service("tof") is None or bool(drone.tof.frames))
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--watch", action="store_true", help="print a block every --interval seconds (default: one block, then exit)")
@@ -136,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with Drone(client=CLIENT) as drone:
             deadline = time.monotonic() + ns.wait_s
-            while not has_data(drone) and time.monotonic() < deadline:
+            while not settled(drone) and time.monotonic() < deadline:
                 time.sleep(0.05)
             seen = has_data(drone)
             if not ns.watch:
