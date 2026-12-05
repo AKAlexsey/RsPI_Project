@@ -83,3 +83,14 @@ def test_tof_watch_exits_2_when_nothing_is_published(tmp_path, monkeypatch, caps
     monkeypatch.setattr(watch, "FIRST_DATA_WAIT_S", 0.3)
     assert watch.main(["--once", "--interval", "0.1"]) == 2
     assert "is swarm-tof running" in capsys.readouterr().err
+
+
+def test_tof_watch_grid_shows_raw_and_scene_order():
+    watch = load("tof_watch")
+    frame = {"name": "front", "res": 4, "distance_mm": list(range(100, 116)), "status": [5] * 15 + [255]}
+    text = watch.render_grid(frame)
+    lines = text.splitlines()
+    assert lines[0].startswith("grid of front") and "raw buffer order" in text and "scene order" in text
+    assert "  115x" in text or " 115x" in text  # the invalid zone is marked
+    assert lines[2].split()[:4] == ["100", "101", "102", "103"]  # raw row 0 as delivered
+    assert watch.render_grid(None).startswith("grid: no tof.frame")
