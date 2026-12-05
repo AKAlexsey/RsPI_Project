@@ -1,6 +1,6 @@
 # Handover: Track F (ESP32 ESP-NOW mesh firmware, milestone N6)
 
-**State as of 2026-12-05 at about 10:30 CET.** The user asked to stop Track F after F2b items 1–2 and to update this
+**State as of 2026-12-05 evening:** F2b approved, hardware next (§5.1). Earlier note — **state as of 2026-12-05 at about 10:30 CET.** The user asked to stop Track F after F2b items 1–2 and to update this
 handover. A new LLM session, as architect or developer, can continue Track F from this file alone.
 
 > **Check first.** The F2b developer was stopped by the user at about 10:16. Expected state:
@@ -127,53 +127,38 @@ Older: `F_20261204_2133_suspend/` (the state at `ee11aac`, the 4 failing F2a sim
 | `075f977` `ee11aac` | F2a | `sent` ≤ 100 ms when queued (80 ms timeout + 2 ticks); `caps` from the real mesh state (a capped 1.5 s `hello` wait) | fixes OK; its sim-check failure was fixed in F2b item 1 |
 | `b1a213e` | F2b item 1 | **§1:** hostsim keeps the simulated peers' frames in flight across a device reboot. Root cause of the red sim-check: a fixture bug that threw away the peers' frames and send statuses, so a peer waited forever | **approved** (laptop step, see §4.2) |
 | `4c03767` | F2b item 2 | **§1b blocker:** send statuses get their own queue (`MESH_ESP_TXS_Q_DEPTH` = 2 × `SW_CFG_PENDING_MAX`, static-asserted), and the mesh task wakes on a notification; the engine reclaims a status still missing after `SW_CFG_STATUS_LOST_MS` = 1000 ms (`tx_status_lost`; a late one counts as `tx_status_nomatch`); engine, simulator and tool tests | **approved** (laptop step, see §4.2) |
+| `8fc9255` `3d3f0c4` `3875c86` `255b210` | F2b items 3–6 | `peers` in numbered parts (`part`/`parts` on every line, one snapshot); `rx.to`; `sent` ≤ 100 ms **at the wire** (engine deadline 39 ms, 2 ms UART read slice while the mesh runs, events held back while a `send` is pending); README | **approved** (laptop step, 2026-12-05) |
 
-**Uncommitted, unreviewed (F2b item 3 WIP):** the developer had started item 3 (`peers` in numbered parts) when the
-user stopped it. 7 files are modified: `components/link/{sw_fmt.c,sw_mesh_uart.c}`, `include/{sw_fmt.h,sw_mesh_uart.h}`,
-`test/test_uart_v2.c`, `test/test_smoke_v2.py`, `tools/smoke_v2.py`. About 290 lines, **not tested by the architect.**
-A copy is in the backup.
+**Working tree:** clean at `255b210` (F2b complete).
 
-### 4.2 Verified numbers (architect re-runs on a clean clone of `4c03767`, 2026-12-05)
-- `make test`: 2,404,444 checks, 0 failures.
-- `make fuzz`: 9,234,759 checks, 0 failures.
-- `make tools-test`: exit 0.
-- `make sim-check` 3 runs in a row: **exit 0 in 3 of 3**, 22 PASS steps and 0 FAIL steps each (the 14 v1 steps, the v2 steps, the OTA-reboot step, `--no-mesh`, `esp32ctl`).
-- Builds: `esp32dev` RAM 80,708 B (24.6 %), flash 642,359 B (31.6 %); `esp32dev_meshtest` RAM 75,844 B, flash 642,459 B. Both have 0 warnings.
-- `components/ota` and `components/identity` are unchanged since `a92b660`. `tools/smoke.py` keeps its v1
-  strictness.
-- Worst-case lines (F2): the longest is 475 B (the v1 error echo); `rx` 277 B before `to` is added; `peer_state`
-  288 B; `peers` ≤ 447 B per part.
-- Earlier, on `ee11aac`: `make sim-check` exit 2 in 4 of 4 runs (the OTA-reboot step). That's fixed by `b1a213e`.
+### 4.2 Verified numbers (architect, clean clone of `255b210`, 2026-12-05)
+- `make test`: 2,816,107 checks, 0 failures. `make fuzz`: 9,234,786 checks, 0 failures. `make tools-test`: exit 0.
+- `make sim-check`, 3 runs in a row: **exit 0, 22 PASS and 0 FAIL steps** each.
+- `esp32dev`: 0 warnings, RAM 80,708 B (24.6 %), flash 642,811 B (31.6 %). `esp32dev_meshtest`: 0 warnings, RAM
+  75,844 B, flash 642,459 B.
+- `components/ota` and `components/identity` are unchanged since `a92b660`.
+- Worst-case lines: `peers` 454 B per part (4 parts for 16 peers); `rx` 301 B; `peer_state` 288 B; the v1 error echo
+  475 B. All within the 512 B limit.
+- The `sent` wire bound by model (developer): worst 95 ms over 38,640 trials, 0 above 100 ms.
 
 ### 4.3 Milestone view (N6)
 | Task | State | Needs |
 |---|---|---|
-| F1, F3a code, F1b, F2, F2a | done | – |
-| F2b items 1–2 (§1 fixture, §1b lost-status blocker) | **done, approved** | – |
-| **F2b items 3–6** (§2 `peers` parts, §3 `rx.to`, §4 `sent` at the wire, README) | **next; item 3 has an unreviewed WIP** | – |
-| F3a §4.2 + F3b hardware | not started | F2b approved + **the user's go** + boards A/B |
+| F1, F3a code, F1b, F2, F2a, F2b | **done, approved (laptop)** | – |
+| **F3a §4.2 + F3b hardware** | **next** | **the user's go** + boards A/B connected |
 | Release, `FW READY` | not started | F3b passed |
 
 ## 5. Next step (as soon as the user says to continue)
 
-### 5.1 Finish F2b items 3–6 (`F2b_review_fixes_and_user_decisions.md` §2, §3, §4)
-1. **Item 3, §2, `peers` in numbered parts** (contract §8.1/§8.1a, `2c422da`):
-   - `"part":P,"parts":N` on every line, including `1/1`;
-   - one snapshot, the same `rid` on every part, `"more"` removed;
-   - order: active first, then lost, most recently seen first;
-   - every line ≤ 512 B, tested with 0/1/5/16 peers;
-   - `smoke_v2.py` reassembles the parts and detects a missing or duplicated part.
-
-   **Start from the WIP in the working tree:** review it as a colleague's draft, finish it, test it, commit it.
-2. **Item 4, §3, `rx.to`:** `"*"` for a broadcast, or our own id for a unicast. Field order `evt, from, to, mac, rssi,
-   seq, data`. Size test.
-3. **Item 5, §4, `sent` ≤ 100 ms at the wire:** wake the link task when a reply is queued (today it waits up to 20 ms
-   on its UART read), and budget the write time (about 7 ms at 115200). Test at the bound.
-4. **Item 6:** the README for §1b–§4, then post `STATUS … F2b done (laptop)` on the board.
-5. **Green before every commit:** `make test`, `make fuzz`, `make sim-check` (**3× in a row** before the final report),
-   `make tools-test`, both coverage targets, and both pio builds with 0 warnings. **Commit after each item.**
-
-### 5.2 Architect review of F2b (§8 checklist), then ask the user for the hardware go
+### 5.1 Hardware acceptance (F3a §4.2 + F3b), only after the user's go
+- **Boards:** A and B, connected to the laptop and identified by MAC (F3b §0).
+- **Order:** single board (F3b §1), then two boards (F3a §4.2 + the F3b two-board part), then the release image back
+  on both boards.
+- **Watch on hardware:**
+  - `tx_fail` against reachable peers, and `tx_status_nomatch`. The `sent` deadline is 39 ms, so a MAC ACK slower
+    than that is reported as a failure; see §10;
+  - `txs_q_drops` and `tx_status_lost`, which must stay 0;
+  - `loop_gap_ms_max`, the time to `hello`, UART0 silence, and the OTA speed with the radio on.
 
 ## 6. How to start the agents
 
@@ -265,6 +250,9 @@ You can also open a plain `claude` in `swarm-esp32-fw` and paste the same prompt
    architecture docs, and the spec cross-references.
 
 ## 10. Open questions and known risks
+0. **The `sent` deadline is 39 ms (F2b item 5).** That's needed for `sent` ≤ 100 ms at the wire (contract §6). A unicast MAC
+   ACK later than 39 ms is reported `tx_fail` (the late status is counted in `tx_status_nomatch`, never mis-attributed).
+   The user decides after the hardware numbers. If late ACKs show up, the option is to raise the contract's 100 ms.
 1. **Fixed (2026-12-05):** the red sim-check was a hostsim fixture bug (`b1a213e`). The same mechanism was a real
    firmware blocker, a dropped send status silencing a destination until a reboot, fixed in `4c03767` (§1b). On
    hardware, check that `txs_q_drops` and `tx_status_lost` stay 0 during the soak.
