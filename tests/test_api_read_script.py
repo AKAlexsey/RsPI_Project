@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from fake_services import FakeFc, FakeTof, run_dir, tof_frame_payload  # noqa: F401
+from fake_services import FakeEsp32, FakeFc, FakeTof, run_dir, tof_frame_payload  # noqa: F401
 
 SCRIPTS = pathlib.Path(__file__).resolve().parent.parent / "app" / "scripts"
 
@@ -49,9 +49,25 @@ def test_prints_every_value_with_age_and_staleness_and_exits_0(run_dir, capsys):
     assert "None (never received)" not in out.split("tof.frames")[0]  # every fc and tof topic had a value
 
 
+def test_prints_the_esp32_values_and_sends_nothing(run_dir, capsys):
+    with FakeEsp32() as esp32:
+        esp32.publish_all()
+        assert load().main(["--wait-s", "1"]) == 0
+        assert esp32.received == [] and esp32.sent == []  # read-only: no send, no mesh message (the snapshot is built in)
+    out = capsys.readouterr().out
+    for label in ("esp32.service", "esp32.link", "esp32.peers", "esp32.status"):
+        assert re.search(rf"^{re.escape(label)} +age +\d+\.\d+ s +ok", out, re.M)
+    assert "connected=True proto=2 fw=0.2.0 id=DRONE_1" in out and "caps=mesh,ota" in out
+    assert "2 peers" in out and "peer DRONE_2" in out and "active" in out and "peer DRONE_3" in out and "lost" in out
+    assert re.search(r"state_v1 age +0\.\d+ s +ok +armed=False mode=STABILIZE guided=False alt_m=0.52 bat_pct=77 fc=True", out)
+    assert "state_v1 None (no esp32.peer_state yet)" in out  # DRONE_3 never sent a state
+    assert "tx_ok=10 tx_fail=1 rx=25" in out
+    assert re.search(r"^fc\.status +None \(never received\)$", out, re.M)
+
+
 def test_nothing_running_exits_2_with_a_hint(run_dir, capsys):
     assert load().main(["--wait-s", "0.1"]) == 2
-    assert "are swarm-fc and swarm-tof running" in capsys.readouterr().out
+    assert "are swarm-fc, swarm-tof and swarm-comm running" in capsys.readouterr().out
 
 
 def test_one_service_only_shows_none_for_the_other(run_dir, capsys):

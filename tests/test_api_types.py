@@ -2,7 +2,7 @@
 
 import pytest
 
-from fake_services import ClockMs, fc_payloads, tof_payloads
+from fake_services import ClockMs, esp32_payloads, fc_payloads, status_payload, tof_payloads
 from swarm import bus
 from swarm.api import types
 
@@ -15,10 +15,10 @@ def clock(monkeypatch):
 
 
 def payloads():
-    return {**fc_payloads(), **tof_payloads()}
+    return {**fc_payloads(), **tof_payloads(), **esp32_payloads()}
 
 
-def test_every_fc_and_tof_topic_parses_into_its_type(clock):
+def test_every_fc_tof_and_esp32_topic_parses_into_its_type(clock):
     for topic, payload in payloads().items():
         value = types.parse(topic, payload)
         assert type(value) is types.TYPES[topic]
@@ -105,6 +105,7 @@ def test_optional_fields_may_be_missing_or_null(clock):
 STALE_TABLE = {
     "fc.status": 1.5, "fc.attitude": 1.0, "fc.local_position": 1.0, "fc.lidar_altitude": 1.0, "fc.flow": 1.0, "fc.battery": 3.0,
     "fc.gps": 3.0, "fc.event": None, "fc.service": 3.0, "tof.frame": 1.0, "tof.obstacles": 0.5, "tof.health": 3.0, "tof.service": 3.0,
+    "esp32.link": 15.0, "esp32.peers": 3.0, "esp32.peer_state": 1.0, "esp32.status": 15.0, "esp32.service": 3.0, "esp32.rx": None, "esp32.tx": None,
 }  # fmt: skip
 
 
@@ -124,8 +125,9 @@ def test_age_and_stale_follow_the_clock(clock, topic):
     assert value.age_s == pytest.approx(limit + 0.1) and value.stale
 
 
-def test_events_never_go_stale(clock):
-    event = types.parse("fc.event", payloads()["fc.event"])
+@pytest.mark.parametrize("topic", ["fc.event", "esp32.rx", "esp32.tx"])
+def test_events_never_go_stale(clock, topic):
+    event = types.parse(topic, payloads()[topic])
     clock.advance(3600)
     assert event.age_s == 3600.0 and not event.stale
 
@@ -134,3 +136,113 @@ def test_age_is_never_negative(clock):
     value = types.parse("fc.status", payloads()["fc.status"])
     clock.now -= 5000  # a ts_ms from the future
     assert value.age_s == 0.0 and not value.stale
+
+
+# fc.status when the FC is disconnected (N8a review, should-fix) -------------------------------------------------------
+
+
+@pytest.mark.parametrize("nulls", [{"armed": None, "mode": None, "guided": None}, {"armed": None, "mode": None}, {}])
+def test_a_disconnected_status_with_null_fields_is_kept(clock, nulls):
+    payload = status_payload(connected=False, **nulls)
+    for key in ("armed", "mode", "guided"):
+        if key not in nulls:
+            payload.pop(key)  # also: the fields missing altogether
+    status = types.parse("fc.status", payload)
+    assert status.connected is False and status.armed is None and status.mode is None and status.guided is False
+
+
+def test_a_disconnected_status_never_reports_guided_and_ignores_malformed_fields(clock):
+    payload = status_payload(connected=False, guided=True, armed="maybe", mode=7)  # nothing from a dead FC can be trusted
+    status = types.parse("fc.status", payload)
+    assert (status.connected, status.armed, status.mode, status.guided) == (False, None, None, False)
+
+
+@pytest.mark.parametrize("key", ["armed", "mode", "guided"])
+def test_a_connected_status_with_a_null_or_missing_field_is_dropped(clock, key):
+    for mutate in (lambda p: p.update({key: None}), lambda p: p.pop(key)):
+        payload = status_payload(connected=True)
+        mutate(payload)
+        with pytest.raises(types.ParseError):
+            types.parse("fc.status", payload)
+
+
+# esp32 types ------------------------------------------------------------------------------------------------------
+
+
+def test_esp32_typed_fields(clock):
+    link = types.parse("esp32.link", payloads()["esp32.link"])
+    assert (link.connected, link.proto, link.fw, link.id, link.caps, link.uptime_s) == (True, 2, "0.2.0", "DRONE_1", ("mesh", "ota"), 42.0)
+    peers = types.parse("esp32.peers", payloads()["esp32.peers"])
+    assert [(p.id, p.state, p.rssi_dbm, p.last_seen_s) for p in peers.peers] == [("DRONE_2", "active", -52.0, 0.2), ("DRONE_3", "lost", -80.0, 12.0)]
+    assert all(p.state_v1 is None for p in peers.peers)
+    message = types.parse("esp32.rx", payloads()["esp32.rx"])
+    assert (message.from_id, message.seq, message.data, message.rssi_dbm) == ("DRONE_2", 1, {"hello": 1}, -52.0)
+    tx = types.parse("esp32.tx", payloads()["esp32.tx"])
+    assert (tx.seq, tx.to, tx.ok, tx.reason) == (1, "DRONE_2", True, None)
+    status = types.parse("esp32.status", payloads()["esp32.status"])
+    assert (status.tx_ok, status.tx_fail, status.rx, status.channel, status.tx_power_dbm) == (10, 1, 25, 1, 19.5)
+
+
+def test_esp32_link_when_the_esp32_is_not_connected_keeps_the_message(clock):
+    from fake_services import esp32_link_payload
+
+    link = types.parse("esp32.link", esp32_link_payload(connected=False))
+    assert link.connected is False and link.fw is None and link.caps == () and link.uptime_s is None
+
+
+def test_peer_state_v1_fields_may_be_null_and_unknown_ones_are_ignored(clock):
+    from fake_services import drone_state_v1, esp32_peer_state_payload
+
+    data = drone_state_v1(armed=None, mode=None, guided=None, alt_m=None, bat_pct=None, future_field=[1], sv=2)
+    state = types.parse("esp32.peer_state", esp32_peer_state_payload(data=data))
+    assert (state.armed, state.mode, state.guided, state.alt_m, state.bat_pct) == (None, None, None, None, None)
+    assert state.fc is True and state.sv == 2 and state.drone_id == "DRONE_2"
+    assert state.data["future_field"] == [1] and state.raw["data"]["sv"] == 2  # a newer sv stays reachable
+    assert not hasattr(state, "future_field")
+
+
+def test_peer_state_with_wrong_typed_state_fields_is_kept_with_none(clock):
+    from fake_services import drone_state_v1, esp32_peer_state_payload
+
+    state = types.parse("esp32.peer_state", esp32_peer_state_payload(data=drone_state_v1(armed="yes", alt_m="high", bat_pct=True)))
+    assert (state.armed, state.alt_m, state.bat_pct) == (None, None, None) and state.mode == "STABILIZE"
+    empty = types.parse("esp32.peer_state", esp32_peer_state_payload(data={}))
+    assert empty.sv is None and empty.armed is None
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [lambda p: p.pop("from"), lambda p: p.pop("age_ms"), lambda p: p.update(data=[1]), lambda p: p.pop("data"), lambda p: p.update(age_ms="x")],
+)
+def test_bad_peer_state_payloads_raise_parse_error(clock, mutate):
+    payload = payloads()["esp32.peer_state"]
+    mutate(payload)
+    with pytest.raises(types.ParseError):
+        types.parse("esp32.peer_state", payload)
+
+
+@pytest.mark.parametrize(
+    ("topic", "mutate"),
+    [
+        ("esp32.rx", lambda p: p.pop("seq")), ("esp32.rx", lambda p: p.update(data="text")), ("esp32.tx", lambda p: p.pop("ok")),
+        ("esp32.tx", lambda p: p.update(seq=True)), ("esp32.link", lambda p: p.pop("connected")), ("esp32.peers", lambda p: p.update(peers=[1])),
+        ("esp32.peers", lambda p: p["peers"][0].pop("state")), ("esp32.peers", lambda p: p.pop("peers")),
+    ],
+)  # fmt: skip
+def test_bad_esp32_payloads_raise_parse_error(clock, topic, mutate):
+    payload = payloads()[topic]
+    mutate(payload)
+    with pytest.raises(types.ParseError):
+        types.parse(topic, payload)
+
+
+def test_peer_state_staleness_is_age_ms_plus_the_local_age_with_a_1_s_limit(clock):
+    from fake_services import esp32_peer_state_payload
+
+    state = types.parse("esp32.peer_state", esp32_peer_state_payload(age_ms=400))
+    assert state.age_s == pytest.approx(0.4) and not state.stale  # old already when it was received
+    clock.advance(0.5)
+    assert state.age_s == pytest.approx(0.9) and not state.stale
+    clock.advance(0.2)
+    assert state.age_s == pytest.approx(1.1) and state.stale
+    assert types.parse("esp32.peer_state", esp32_peer_state_payload(age_ms=1500)).stale  # stale on arrival

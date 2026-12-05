@@ -8,12 +8,18 @@ command. `FakeFc.received` records every command (`cmd`, `args`, `lease`, `clien
 
 `FakeTof` publishes `tof.*` payloads built like `swarm.tof.service` builds them (§5, §5.1).
 
+`FakeEsp32` is a `swarm-comm` with the commands of contract §8: `send` (`to` a non-empty string, `data` an object of at most
+180 bytes of compact JSON, `device_unavailable` while the ESP32 is "disconnected") answers `{"seq": n}` and then publishes
+`esp32.tx` (after `tx_delay_s`, never when it is None; `ok` False with reason `no_peer` for an unknown unicast target), and
+`peers` answers the peer table. `FakeEsp32.received` shows what reached the service, so a test can prove that nothing was sent.
+
 The command server is polled by its own thread (the thread that owns the socket); `publish` is meant to be called from the
 test's thread (a ZeroMQ PUB socket belongs to one thread at a time).
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -119,6 +125,53 @@ def tof_payloads() -> dict[str, dict[str, Any]]:
     return {"tof.obstacles": obstacles_payload(), "tof.health": health_payload(), "tof.service": service_payload(), "tof.frame": tof_frame_payload()}
 
 
+def esp32_link_payload(connected: bool = True, **over: Any) -> dict[str, Any]:
+    body: dict[str, Any] = {"connected": connected, "proto": 2, "fw": "0.2.0", "id": "DRONE_1", "mac": "8C:94:DF:8F:36:08", "caps": ["mesh", "ota"], "uptime_s": 42.0}
+    if not connected:
+        body = {"connected": False, "proto": None, "fw": None, "id": None, "mac": None, "caps": [], "uptime_s": None}
+    return with_header({**body, **over})
+
+
+def esp32_peer(peer_id: str = "DRONE_2", state: str = "active", rssi_dbm: int | None = -52, last_seen_s: float = 0.2) -> dict[str, Any]:
+    n = peer_id.rsplit("_", 1)[-1]
+    return {"id": peer_id, "mac": f"8C:94:DF:8F:48:{int(n):02X}" if n.isdigit() else "8C:94:DF:8F:48:00", "rssi_dbm": rssi_dbm, "last_seen_s": last_seen_s, "state": state}
+
+
+def esp32_peers_payload(*peers: dict[str, Any]) -> dict[str, Any]:
+    return with_header({"peers": list(peers) if peers else [esp32_peer("DRONE_2"), esp32_peer("DRONE_3", "lost", -80, 12.0)]})
+
+
+def drone_state_v1(drone_id: str = "DRONE_2", **over: Any) -> dict[str, Any]:
+    """The `data` of an `esp32.peer_state` (contract §8.1, state v1)."""
+    return {"sv": 1, "id": drone_id, "fc": True, "armed": False, "mode": "STABILIZE", "guided": False, "alt_m": 0.52, "bat_pct": 77, **over}
+
+
+def esp32_peer_state_payload(from_id: str = "DRONE_2", age_ms: int = 100, data: dict[str, Any] | None = None, **over: Any) -> dict[str, Any]:
+    mac = esp32_peer(from_id)["mac"]
+    return with_header({"from": from_id, "mac": mac, "rssi_dbm": -52, "age_ms": age_ms, "data": drone_state_v1(from_id) if data is None else data, **over})
+
+
+def esp32_rx_payload(from_id: str = "DRONE_2", seq: int = 1, data: dict[str, Any] | None = None, **over: Any) -> dict[str, Any]:
+    return with_header({"from": from_id, "mac": esp32_peer(from_id)["mac"], "rssi_dbm": -52, "seq": seq, "data": {"hello": 1} if data is None else data, **over})
+
+
+def esp32_tx_payload(seq: int = 1, to: str = "DRONE_2", ok: bool = True, reason: str | None = None) -> dict[str, Any]:
+    return with_header({"seq": seq, "to": to, "ok": ok, "reason": reason})
+
+
+def esp32_status_payload(**over: Any) -> dict[str, Any]:
+    return with_header({"tx_ok": 10, "tx_fail": 1, "rx": 25, "uart_drops": 0, "state_stale": 0, "channel": 1, "tx_power_dbm": 19.5, **over})
+
+
+def esp32_payloads() -> dict[str, dict[str, Any]]:
+    """One valid payload for every `esp32` topic."""
+    return {
+        "esp32.link": esp32_link_payload(), "esp32.peers": esp32_peers_payload(), "esp32.rx": esp32_rx_payload(),
+        "esp32.peer_state": esp32_peer_state_payload(age_ms=0), "esp32.tx": esp32_tx_payload(), "esp32.status": esp32_status_payload(),
+        "esp32.service": service_payload(),
+    }  # fmt: skip
+
+
 # ---- the services --------------------------------------------------------------------------------------------------
 
 
@@ -133,6 +186,7 @@ class FakeService:
         self.server: bus.CommandServer | None = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
+        self._publish_lock = threading.Lock()
 
     def start(self) -> FakeService:
         self.publisher = bus.Publisher(self.namespace)
@@ -175,7 +229,8 @@ class FakeService:
 
     def publish(self, topic: str, payload: dict[str, Any]) -> None:
         assert self.publisher is not None
-        self.publisher.publish(topic, payload)
+        with self._publish_lock:  # a fake may publish from a timer thread too (FakeEsp32's `esp32.tx`)
+            self.publisher.publish(topic, payload)
 
     def commands(self, cmd: str) -> list[dict[str, Any]]:
         return [r for r in list(self.received) if r["cmd"] == cmd]
@@ -363,3 +418,55 @@ class FakeFc(FakeService):
         for topic, payload in fc_payloads().items():
             self.publish(topic, payload)
         self.publish_status()
+
+
+class FakeEsp32(FakeService):
+    """A fake `swarm-comm` with the commands of contract §8 (see the module docstring)."""
+
+    MAX_DATA_BYTES = 180
+
+    def __init__(self, connected: bool = True, peers: tuple[str, ...] = ("DRONE_2", "DRONE_3"), tx_delay_s: float | None = 0.01) -> None:
+        super().__init__("esp32")
+        self.connected = connected
+        self.peer_ids = list(peers)
+        self.tx_delay_s = tx_delay_s  # None: no `esp32.tx` follows a send (a wait_tx timeout)
+        self.tx_extra: dict[str, Any] = {}  # e.g. {"ok": False, "reason": "queue_full"} forces a failed delivery
+        self.seq = 0
+        self.sent: list[dict[str, Any]] = []  # the sends that were queued: seq, to, data
+        self.handlers = {"send": self._send, "peers": self._peers}
+        self._timers: list[threading.Timer] = []
+
+    def stop(self) -> None:
+        super().stop()
+        for timer in self._timers:
+            timer.cancel()
+            timer.join(2)
+
+    def _peers(self, req: bus.Request) -> dict[str, Any]:
+        return {"peers": esp32_peers_payload(*(esp32_peer(p) for p in self.peer_ids))["peers"]}
+
+    def _send(self, req: bus.Request) -> dict[str, Any]:
+        to, data = req.args.get("to"), req.args.get("data")
+        if not isinstance(to, str) or not to:
+            raise bus.BadArg("bad_arg", "to must be a non-empty string")
+        if not isinstance(data, dict):
+            raise bus.BadArg("bad_arg", "data must be an object")
+        if len(json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")) > self.MAX_DATA_BYTES:
+            raise bus.BadArg("bad_arg", f"data is over {self.MAX_DATA_BYTES} bytes")
+        if not self.connected:
+            raise bus.DeviceUnavailable("device_unavailable", "the ESP32 is not connected")
+        self.seq += 1
+        seq = self.seq
+        self.sent.append({"seq": seq, "to": to, "data": data})
+        known = to == "*" or to in self.peer_ids
+        result = {"seq": seq, "to": to, "ok": known, "reason": None if known else "no_peer", **self.tx_extra}
+        if self.tx_delay_s is not None:  # published after the reply, like the real service
+            timer = threading.Timer(self.tx_delay_s, lambda: self.publish("esp32.tx", with_header(result)))
+            timer.daemon = True
+            self._timers.append(timer)
+            timer.start()
+        return {"seq": seq}
+
+    def publish_all(self) -> None:
+        for topic, payload in esp32_payloads().items():
+            self.publish(topic, payload)

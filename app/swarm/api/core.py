@@ -1,10 +1,10 @@
-"""`Drone`: the program's view of its own drone over the bus (contract docs/contracts/swarm_bus.md §2, §4, §5, §6, §10).
+"""`Drone`: the program's view of its own drone over the bus (contract docs/contracts/swarm_bus.md §2, §4, §5, §6, §8, §10).
 
 Thread model
     * The program's thread(s) call the properties (`drone.fc.status`, `drone.tof.obstacles`, ...) and the commands.
-    * **One subscriber thread per `Drone`** (`swarm-api-sub`) polls the SUB sockets of `fc` and `tof` together, parses every
+    * **One subscriber thread per `Drone`** (`swarm-api-sub`) polls the SUB sockets of `fc`, `tof` and `esp32` together, parses every
       message into its typed value (`swarm.api.types`) and stores the latest one per topic. Values are immutable, so a
-      reader never sees a half-updated value. `on_frame(cb)` callbacks run on this thread: keep them short.
+      reader never sees a half-updated value. `on_frame(cb)`, `on_message(cb)` and `on_peer_state(cb)` callbacks run on this thread: keep them short.
     * `fc.control()` adds one more short-lived thread per active lease (the renew thread, see `swarm.api.fc`).
     * Commands use one `swarm.bus.CommandClient` per namespace (thread-safe, calls are serialized). The default timeout is
       1 s (contract §6); `gripper` uses 3 s.
@@ -12,7 +12,7 @@ Thread model
 Start-up
     The constructor connects the SUB sockets first, then asks every namespace for its `snapshot` (contract §6) so the first
     values are there before the first PUB. A namespace whose service isn't running gives `None` values and one log line,
-    not an error; its topics are picked up as soon as the service publishes (the SUB socket reconnects by itself, also
+    not an error (for `esp32` that is `swarm-comm`); its topics are picked up as soon as the service publishes (the SUB socket reconnects by itself, also
     after a service restart). Values then go stale (`.stale`) while a service is down and recover when it is back.
 
 No hardware access: this module needs only `swarm.bus` (and `swarm.tof.geometry` through `swarm.api.tof`).
@@ -31,15 +31,19 @@ import zmq
 
 from swarm import bus
 from swarm.api import types
+from swarm.api.esp32 import Esp32Namespace
 from swarm.api.fc import FcNamespace
 from swarm.api.tof import TofNamespace
 
 log = logging.getLogger("swarm.api")
 
-NAMESPACES = ("fc", "tof")
+NAMESPACES = ("fc", "tof", "esp32")
+SERVICE_UNITS = {"fc": "swarm-fc", "tof": "swarm-tof", "esp32": "swarm-comm"}  # the systemd unit behind each bus namespace
 POLL_MS = 50  # the subscriber thread's poll: also the latency of close()
 MAX_MESSAGES_PER_WAKEUP = 200  # per socket, so one busy namespace can't starve the other
 EVENTS_KEPT = 50  # the bounded `fc.events` deque
+TX_KEPT = 64  # the bounded record of `esp32.tx` results
+PEER_STATES_KEPT = 64  # the bounded per-peer record of `esp32.peer_state`
 CALLBACK_LOG_INTERVAL_S = 10.0  # one log line per failing callback per interval
 
 
@@ -65,6 +69,8 @@ class Drone:
         self._latest: dict[str, types.Value] = {}
         self._frames: dict[int, types.TofFrame] = {}
         self._events: deque[types.FcEvent] = deque(maxlen=EVENTS_KEPT)
+        self._peer_states: dict[str, types.PeerState] = {}  # peer id -> its latest state v1
+        self._tx: dict[int, tuple[types.TxResult, float]] = {}  # seq -> (result, time.monotonic() when it arrived)
         self._callbacks: dict[str, list[Callable[[Any], None]]] = {}
         self._callbacks_lock = threading.Lock()
         self._callback_errors: dict[int, tuple[float, int]] = {}  # id(callback) -> (last logged, suppressed since)
@@ -83,6 +89,7 @@ class Drone:
                 self._load_snapshot(ns, snapshot_timeout_s)
             self.fc = FcNamespace(self)
             self.tof = TofNamespace(self)
+            self.esp32 = Esp32Namespace(self)
             self._thread = threading.Thread(target=self._run, name="swarm-api-sub", daemon=True)
             self._thread.start()
         except BaseException:
@@ -97,7 +104,7 @@ class Drone:
             return self._latest.get(topic)
 
     def service(self, namespace: str) -> types.ServiceHealth | None:
-        """The `<namespace>.service` health ("fc", "tof"), or None if never received."""
+        """The `<namespace>.service` health ("fc", "tof", "esp32"), or None if never received."""
         if namespace not in NAMESPACES:
             raise ValueError(f"unknown namespace {namespace!r} (known: {', '.join(NAMESPACES)})")
         value = self.value(f"{namespace}.service")
@@ -182,6 +189,23 @@ class Drone:
         with self._cond:
             return dict(self._frames)
 
+    def _peer_states_snapshot(self) -> dict[str, types.PeerState]:
+        with self._cond:
+            return dict(self._peer_states)
+
+    def _wait_tx(self, seq: int, since: float, timeout_s: float) -> types.TxResult:
+        """The `esp32.tx` of `seq` that arrived at `since` (a `time.monotonic()` reading) or later; `CommandTimeout` after `timeout_s`."""
+        deadline = time.monotonic() + timeout_s
+        with self._cond:
+            while True:
+                entry = self._tx.get(seq)
+                if entry is not None and entry[1] >= since:
+                    return entry[0]
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise bus.CommandTimeout("timeout", f"no esp32.tx for seq {seq} after {timeout_s:g} s")
+                self._cond.wait(left)
+
     def _new_command_client(self, namespace: str) -> bus.CommandClient:
         """A separate DEALER (its own socket) for the lease renew thread, so a slow `gripper` can't block a renew."""
         return bus.CommandClient(namespace, self.client, timeout_s=self.command_timeout_s, context=self._ctx)
@@ -201,8 +225,8 @@ class Drone:
             result = self._cmds[namespace].call("snapshot", timeout_s=timeout_s)
         except bus.CommandError as exc:
             log.warning(
-                "%s: no answer to `snapshot` (%s); its values stay None until the service publishes (is swarm-%s running?)",
-                namespace, exc, namespace,
+                "%s: no answer to `snapshot` (%s); its values stay None until the service publishes (is %s running?)",
+                namespace, exc, SERVICE_UNITS[namespace],
             )  # fmt: skip
             return
         topics = result.get("topics")
@@ -227,10 +251,16 @@ class Drone:
             if isinstance(value, types.FcEvent):
                 if live:
                     self._events.append(value)
+            elif isinstance(value, types.Message):
+                pass  # a received message is delivered to the callbacks only: it is not a state to keep
+            elif isinstance(value, types.TxResult):
+                self._store_tx(value)
             else:
                 old = self._latest.get(topic)
                 if old is None or value.ts_ms >= old.ts_ms:  # a snapshot can be newer than a message queued before it
                     self._latest[topic] = value
+                if isinstance(value, types.PeerState):
+                    self._store_peer_state(value)
                 if isinstance(value, types.TofFrame):
                     old_frame = self._frames.get(value.sensor)
                     if old_frame is None or value.ts_ms >= old_frame.ts_ms:
@@ -238,6 +268,22 @@ class Drone:
             self._cond.notify_all()
         if live:
             self._dispatch(topic, value)
+
+    def _store_tx(self, result: types.TxResult) -> None:
+        """Called with `_cond` held. Kept so `wait_tx` also finds a result that arrived before it was called."""
+        self._tx.pop(result.seq, None)  # re-insert at the end: the oldest entry is the first to go
+        self._tx[result.seq] = (result, time.monotonic())
+        while len(self._tx) > TX_KEPT:
+            self._tx.pop(next(iter(self._tx)))
+
+    def _store_peer_state(self, state: types.PeerState) -> None:
+        """Called with `_cond` held: the latest state per peer (by the sender's id)."""
+        old = self._peer_states.get(state.from_id)
+        if old is None or state.ts_ms >= old.ts_ms:
+            self._peer_states[state.from_id] = state
+        while len(self._peer_states) > PEER_STATES_KEPT:  # a bounded record, whatever ids arrive
+            oldest = min(self._peer_states.values(), key=lambda s: s.ts_ms)
+            del self._peer_states[oldest.from_id]
 
     def _dispatch(self, topic: str, value: types.Value) -> None:
         with self._callbacks_lock:

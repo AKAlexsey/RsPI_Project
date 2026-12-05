@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Read example for swarm.api: print every `fc` and `tof` value with its age and staleness.
+"""Read example for swarm.api: print every `fc`, `tof` and `esp32` value with its age and staleness.
 
     swarm-run api_read.py                 # one block (waits up to --wait-s for the first values), then exit
     swarm-run api_read.py --watch         # a block per second until Ctrl-C
     swarm-run api_read.py --watch --seconds 20
 
 This is what a program sees through `swarm.api.Drone`: typed values, `.age_s`, `.stale` (a value is stale when it is older
-than 3 x its topic period, at least 1 s; `tof.obstacles` 0.5 s), `None` for a topic that never arrived. It only reads: no
-command is sent and no lease is taken, so it is safe while the services run. A service that is down gives `None` (or
+than 3 x its topic period, at least 1 s; `tof.obstacles` 0.5 s; a peer's state 1 s), `None` for a topic that never arrived.
+It only reads: no command is sent (so no mesh message either) and no lease is taken, so it is safe while the services run. A service that is down gives `None` (or
 `STALE` values after it stopped); starting it again brings the values back without restarting this script.
-Exit codes: 0 some value was seen, 2 nothing at all (are swarm-fc / swarm-tof running?).
+Exit codes: 0 some value was seen, 2 nothing at all (are swarm-fc / swarm-tof / swarm-comm running?).
 """
 
 from __future__ import annotations
@@ -76,6 +76,18 @@ def _service(v) -> str:
     return f"state={v.state} uptime={v.uptime_s:.0f} s  {v.detail}".rstrip()
 
 
+def _link(v) -> str:
+    return f"connected={v.connected} proto={v.proto} fw={v.fw} id={v.id} mac={v.mac} caps={','.join(v.caps) or '--'} uptime={_num(v.uptime_s, 0)} s"
+
+
+def _esp32_status(v) -> str:
+    return " ".join(f"{k}={getattr(v, k)}" for k in ("tx_ok", "tx_fail", "rx", "uart_drops", "state_stale", "channel", "tx_power_dbm"))
+
+
+def _peer_state(v) -> str:
+    return f"armed={v.armed} mode={v.mode} guided={v.guided} alt_m={_num(v.alt_m)} bat_pct={v.bat_pct} fc={v.fc}"
+
+
 SIMPLE: list[tuple[str, str, Callable]] = [
     ("fc.service", "fc.service", _service), ("fc.status", "fc.status", _status), ("fc.attitude", "fc.attitude", _attitude),
     ("fc.position", "fc.local_position", _position), ("fc.lidar_altitude", "fc.lidar_altitude", _lidar), ("fc.flow", "fc.flow", _flow),
@@ -84,7 +96,7 @@ SIMPLE: list[tuple[str, str, Callable]] = [
 
 
 def render(drone: Drone) -> str:
-    """One text block with the current value of every `fc` and `tof` topic (pure reads of `drone`)."""
+    """One text block with the current value of every `fc`, `tof` and `esp32` topic (pure reads of `drone`)."""
     lines: list[str] = []
     for label, topic, fmt in SIMPLE:
         value = drone.value(topic)
@@ -110,11 +122,33 @@ def render(drone: Drone) -> str:
         nearest = min(pts, key=lambda p: p[0] ** 2 + p[1] ** 2 + p[2] ** 2) if pts else None
         where = "" if nearest is None else f"  nearest ({nearest[0]:.2f}, {nearest[1]:.2f}, {nearest[2]:.2f}) m"
         lines.append(f"  sensor {sensor}: {len(pts)} valid points{where}")
+    lines.extend(_render_esp32(drone))
     return "\n".join(lines)
 
 
+def _render_esp32(drone: Drone) -> list[str]:
+    lines: list[str] = []
+    service = drone.service("esp32")
+    lines.append(_prefix("esp32.service", service) + (f"  {_service(service)}" if service else ""))
+    link = drone.esp32.link
+    lines.append(_prefix("esp32.link", link) + (f"  {_link(link)}" if link else ""))
+    peers_value = drone.value("esp32.peers")
+    peers = drone.esp32.peers
+    lines.append(_prefix("esp32.peers", peers_value) + (f"  {len(peers)} peers" if peers_value else ""))
+    for peer in peers:
+        lines.append(f"  peer {peer.id:<10} {peer.state:<6} rssi {_num(peer.rssi_dbm, 0)} dBm  last_seen {_num(peer.last_seen_s, 1)} s  mac {peer.mac}")
+        st = peer.state_v1
+        if st is None:
+            lines.append("    state_v1 None (no esp32.peer_state yet)")
+        else:
+            lines.append(f"    state_v1 age {st.age_s:5.2f} s  {'STALE' if st.stale else 'ok   '}  {_peer_state(st)}")
+    status = drone.esp32.status
+    lines.append(_prefix("esp32.status", status) + (f"  {_esp32_status(status)}" if status else ""))
+    return lines
+
+
 def has_data(drone: Drone) -> bool:
-    return any(drone.value(topic) is not None for _, topic, _ in SIMPLE) or any(drone.value(t) is not None for t in ("tof.obstacles", "tof.health", "tof.service"))
+    return any(drone.value(topic) is not None for _, topic, _ in SIMPLE) or any(drone.value(t) is not None for t in ("tof.obstacles", "tof.health", "tof.service", "esp32.service", "esp32.link", "esp32.peers", "esp32.status"))
 
 
 def settled(drone: Drone) -> bool:
@@ -144,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
                 time.sleep(0.05)
             seen = has_data(drone)
             if not ns.watch:
-                print(render(drone) if seen else "no fc.* or tof.* value: are swarm-fc and swarm-tof running? (systemctl status swarm-fc swarm-tof)")
+                print(render(drone) if seen else "no fc.*, tof.* or esp32.* value: are swarm-fc, swarm-tof and swarm-comm running? (systemctl status swarm-fc swarm-tof swarm-comm)")
                 return EXIT_OK if seen else EXIT_NO_DATA
             end = None if ns.seconds is None else time.monotonic() + ns.seconds
             while end is None or time.monotonic() < end:

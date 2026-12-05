@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from fake_services import ClockMs, FakeFc, FakeTof, fc_payloads, run_dir, tof_frame_payload, tof_payloads  # noqa: F401
+from fake_services import ClockMs, FakeEsp32, FakeFc, FakeTof, fc_payloads, run_dir, tof_frame_payload, tof_payloads  # noqa: F401
 from swarm import api, bus
 from swarm.api import Drone, types
 from swarm.tof import geometry
@@ -163,10 +163,11 @@ def test_the_snapshot_fills_values_before_the_first_publish(run_dir, make_drone)
 
 def test_a_namespace_that_is_down_gives_none_and_one_log_line(run_dir, make_drone, caplog):
     caplog.set_level(logging.INFO, logger="swarm.api")
-    with FakeFc() as fc:
+    with FakeFc() as fc, FakeEsp32() as esp32:
         fc.publish_all()
+        esp32.publish_all()
         drone = make_drone(snapshot_timeout_s=0.1)
-        assert drone.fc.status is not None  # fc is up
+        assert drone.fc.status is not None and drone.esp32.link is not None  # fc and esp32 are up
         assert drone.tof.obstacles is None and drone.tof.health is None and drone.tof.points == {} and drone.tof.frames == {}
         assert drone.service("tof") is None
         lines = [r.getMessage() for r in caplog.records if "snapshot" in r.getMessage()]
@@ -178,6 +179,7 @@ def test_a_namespace_that_is_down_gives_none_and_one_log_line(run_dir, make_dron
 def test_with_nothing_running_everything_is_none_and_nothing_raises(run_dir, make_drone):
     drone = make_drone(snapshot_timeout_s=0.1)
     assert drone.fc.status is None and drone.fc.attitude is None and drone.fc.events == () and drone.tof.obstacles is None
+    assert drone.esp32.link is None and drone.esp32.peers == [] and drone.esp32.peer("DRONE_2") is None and drone.esp32.status is None
     with pytest.raises(bus.CommandTimeout):
         drone.wait_ready(["fc.status"], timeout_s=0.2)
 
@@ -339,9 +341,9 @@ def test_the_public_names_are_exported():
 def test_unknown_namespaces_and_topics_are_refused(run_dir, make_drone):
     drone = make_drone(snapshot_timeout_s=0.1)
     with pytest.raises(ValueError):
-        drone.service("esp32")
+        drone.service("comm")
     with pytest.raises(ValueError):
-        drone.command("esp32", "ping")
+        drone.command("comm", "ping")
     with pytest.raises(ValueError):
         drone.on("fc.nonsense", print)
 

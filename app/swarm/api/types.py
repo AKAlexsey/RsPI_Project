@@ -1,4 +1,4 @@
-"""Typed values of the `fc` and `tof` topics (contract docs/contracts/swarm_bus.md §4, §5, §7) and their staleness.
+"""Typed values of the `fc`, `tof` and `esp32` topics (contract docs/contracts/swarm_bus.md §4, §5, §7, §8) and their staleness.
 
 Every value is a frozen dataclass with:
     ts_ms   when the service produced the message (monotonic ms, contract §2)
@@ -25,6 +25,12 @@ Staleness table: contract §2 says 3 x the topic period, at least 1 s; `tof.obst
     tof.obstacles       10 Hz      0.5 s
     tof.health          1 Hz       3.0 s
     tof.service         1 Hz       3.0 s
+    esp32.link          5 s        15.0 s
+    esp32.peers         1 Hz       3.0 s
+    esp32.peer_state    5 Hz       1.0 s  (age_ms of the state + the local age of the message)
+    esp32.status        5 s        15.0 s
+    esp32.service       1 Hz       3.0 s
+    esp32.rx, esp32.tx  per event  never (a received message and a send result are facts, not state)
 """
 
 from __future__ import annotations
@@ -86,6 +92,14 @@ def _str(p: dict[str, Any], key: str) -> str:
 def _opt(fn: Callable[[dict[str, Any], str], Any], p: dict[str, Any], key: str) -> Any:
     """`fn(p, key)` when the field is present and not null, else None."""
     return None if p.get(key) is None else fn(p, key)
+
+
+def _lenient(fn: Callable[[dict[str, Any], str], Any], p: dict[str, Any], key: str) -> Any:
+    """`fn(p, key)`, or None when the field is missing, null or of the wrong type (for data that must never drop a message)."""
+    try:
+        return _opt(fn, p, key)
+    except ParseError:
+        return None
 
 
 def _dict(p: dict[str, Any], key: str) -> dict[str, Any]:
@@ -182,14 +196,19 @@ class TofService(ServiceHealth):
 
 @dataclass(frozen=True, kw_only=True)
 class FcStatus(Value):
-    """`fc.status`. `guided` is True while the pilot has handed the drone over (mode GUIDED)."""
+    """`fc.status`. `guided` is True while the pilot has handed the drone over (mode GUIDED).
+
+    When `connected` is False (no FC heartbeat) the service may send `armed` / `mode` / `guided` as null: then `armed` and
+    `mode` are None and `guided` is False. A "disconnected" status is never dropped. When `connected` is True the three
+    fields are required and a null is a bad message (dropped).
+    """
 
     TOPIC: ClassVar[str] = "fc.status"
     STALE_AFTER_S: ClassVar[float | None] = 1.5
 
     connected: bool
-    armed: bool
-    mode: str
+    armed: bool | None
+    mode: str | None
     guided: bool
     system_status: str | None = None
     control_mode: str | None = None  # "pilot" | "follower"
@@ -198,11 +217,16 @@ class FcStatus(Value):
 
     @classmethod
     def _fields(cls, p: dict[str, Any]) -> dict[str, Any]:
+        connected = _bool(p, "connected")
+        if connected:
+            armed, mode, guided = _bool(p, "armed"), _str(p, "mode"), _bool(p, "guided")
+        else:  # nothing the FC reports can be trusted: keep what is well-formed, never drop the "disconnected" message
+            armed, mode, guided = _lenient(_bool, p, "armed"), _lenient(_str, p, "mode"), False
         return {
-            "connected": _bool(p, "connected"),
-            "armed": _bool(p, "armed"),
-            "mode": _str(p, "mode"),
-            "guided": _bool(p, "guided"),
+            "connected": connected,
+            "armed": armed,
+            "mode": mode,
+            "guided": guided,
             "system_status": _opt(_str, p, "system_status"),
             "control_mode": _opt(_str, p, "control_mode"),
             "lease": _opt(_dict, p, "lease"),
@@ -467,6 +491,205 @@ class TofFrame(Value):
         }
 
 
+# ---- esp32 ---------------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, kw_only=True)
+class Esp32Service(ServiceHealth):
+    TOPIC: ClassVar[str] = "esp32.service"
+    STALE_AFTER_S: ClassVar[float | None] = 3.0
+
+
+@dataclass(frozen=True, kw_only=True)
+class Link(Value):
+    """`esp32.link`: the UART link to the ESP32 and what the firmware reported in its hello.
+
+    When `connected` is False the other fields may be None (nothing is known about the firmware).
+    """
+
+    TOPIC: ClassVar[str] = "esp32.link"
+    STALE_AFTER_S: ClassVar[float | None] = 15.0  # every 5 s (and on change)
+    connected: bool
+    proto: int | None = None
+    fw: str | None = None
+    id: str | None = None  # the drone id the ESP32 reports
+    mac: str | None = None
+    caps: tuple[str, ...] = ()
+    uptime_s: float | None = None
+
+    @classmethod
+    def _fields(cls, p: dict[str, Any]) -> dict[str, Any]:
+        caps = _lenient(_list, p, "caps") or []
+        return {
+            "connected": _bool(p, "connected"), "proto": _lenient(_int, p, "proto"), "fw": _lenient(_str, p, "fw"),
+            "id": _lenient(_str, p, "id"), "mac": _lenient(_str, p, "mac"), "caps": tuple(c for c in caps if isinstance(c, str)),
+            "uptime_s": _lenient(_float, p, "uptime_s"),
+        }  # fmt: skip
+
+
+@dataclass(frozen=True, kw_only=True)
+class PeerState(Value):
+    """`esp32.peer_state`: another drone's **drone state v1** (contract §8.1), information only.
+
+    The fields `sv` ... `bat_pct` are read from `data`; each is None when the peer sent null (§8.1: `armed`, `mode`, `guided`,
+    `alt_m`, `bat_pct` can be null), when it is missing, or when it has the wrong type (the data comes from another drone
+    and must never drop the message). Unknown fields are ignored; a newer `sv` is kept in `data` / `raw`.
+
+    Staleness: `age_s` = the `age_ms` the firmware measured when it received the state + the local age of this message;
+    **`stale` = older than 1 s** (5 periods at the 5 Hz `state_hz`).
+    **A peer's state is information. Never turn it into a command for this drone's FC** (contract §8).
+    """
+
+    TOPIC: ClassVar[str] = "esp32.peer_state"
+    STALE_AFTER_S: ClassVar[float | None] = 1.0
+
+    from_id: str  # the sender's drone id (`from` on the wire)
+    age_ms: float
+    data: dict[str, Any] = field(compare=False, hash=False)
+    mac: str | None = None
+    rssi_dbm: float | None = None
+    sv: int | None = None
+    drone_id: str | None = None  # `id` in the state
+    fc: bool | None = None
+    armed: bool | None = None
+    mode: str | None = None
+    guided: bool | None = None
+    alt_m: float | None = None
+    bat_pct: int | None = None
+
+    @property
+    def age_s(self) -> float:
+        return max(0.0, self.age_ms / 1000.0 + (bus.now_ms() - self.ts_ms) / 1000.0)
+
+    @property
+    def stale(self) -> bool:
+        return self.age_s > self.STALE_AFTER_S  # type: ignore[operator]
+
+    @classmethod
+    def _fields(cls, p: dict[str, Any]) -> dict[str, Any]:
+        data = _dict(p, "data")
+        return {
+            "from_id": _str(p, "from"), "age_ms": _float(p, "age_ms"), "data": data, "mac": _lenient(_str, p, "mac"),
+            "rssi_dbm": _lenient(_float, p, "rssi_dbm"), "sv": _lenient(_int, data, "sv"), "drone_id": _lenient(_str, data, "id"),
+            "fc": _lenient(_bool, data, "fc"), "armed": _lenient(_bool, data, "armed"), "mode": _lenient(_str, data, "mode"),
+            "guided": _lenient(_bool, data, "guided"), "alt_m": _lenient(_float, data, "alt_m"), "bat_pct": _lenient(_int, data, "bat_pct"),
+        }  # fmt: skip
+
+
+@dataclass(frozen=True)
+class Peer:
+    """One drone of the mesh, as `esp32.peers` lists it, with its latest state v1 merged in (`state_v1`, may be None).
+
+    `state` is the firmware's "active" or "lost". `age_s` / `stale` are those of the `esp32.peers` message (3 s); the
+    state's own freshness is `state_v1.stale` (1 s). A peer known only from `esp32.peer_state` (before the next `peers`
+    message) has `from_state=True`, `state` "active" while its state is fresh and "lost" once it is stale.
+    """
+
+    id: str
+    mac: str | None
+    rssi_dbm: float | None
+    last_seen_s: float | None
+    state: str
+    state_v1: PeerState | None = None
+    ts_ms: int = 0
+    from_state: bool = False
+
+    @property
+    def age_s(self) -> float:
+        return max(0.0, (bus.now_ms() - self.ts_ms) / 1000.0)
+
+    @property
+    def stale(self) -> bool:
+        return (bus.now_ms() - self.ts_ms) / 1000.0 > Peers.STALE_AFTER_S  # type: ignore[operator]
+
+
+@dataclass(frozen=True, kw_only=True)
+class Peers(Value):
+    """`esp32.peers`: the firmware's peer table (without the states: `drone.esp32.peers` merges those in)."""
+
+    TOPIC: ClassVar[str] = "esp32.peers"
+    STALE_AFTER_S: ClassVar[float | None] = 3.0  # 1 Hz
+    peers: tuple[Peer, ...]
+
+    @classmethod
+    def _fields(cls, p: dict[str, Any]) -> dict[str, Any]:
+        peers = []
+        for item in _list(p, "peers"):
+            if not isinstance(item, dict):
+                raise ParseError("a peer is not an object")
+            peers.append(
+                Peer(
+                    id=_str(item, "id"), mac=_lenient(_str, item, "mac"), rssi_dbm=_lenient(_float, item, "rssi_dbm"),
+                    last_seen_s=_lenient(_float, item, "last_seen_s"), state=_str(item, "state"), ts_ms=_int(p, "ts_ms"),
+                )
+            )  # fmt: skip
+        return {"peers": tuple(peers)}
+
+
+@dataclass(frozen=True, kw_only=True)
+class Message(Value):
+    """`esp32.rx`: a message another drone sent to this one (or broadcast). Never stale: it is a fact, not a state.
+
+    **Information only** (contract §8): never turn `data` into a command for this drone's FC.
+    """
+
+    TOPIC: ClassVar[str] = "esp32.rx"
+    STALE_AFTER_S: ClassVar[float | None] = None
+    from_id: str  # the sender's drone id (`from` on the wire)
+    seq: int
+    data: dict[str, Any] = field(compare=False, hash=False)
+    mac: str | None = None
+    rssi_dbm: float | None = None
+    to: str | None = None  # "*" for a broadcast, else this drone's id (UART v2 §8.2), when the service sends it
+
+    @classmethod
+    def _fields(cls, p: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "from_id": _str(p, "from"), "seq": _int(p, "seq"), "data": _dict(p, "data"), "mac": _lenient(_str, p, "mac"),
+            "rssi_dbm": _lenient(_float, p, "rssi_dbm"), "to": _lenient(_str, p, "to"),
+        }  # fmt: skip
+
+
+@dataclass(frozen=True, kw_only=True)
+class TxResult(Value):
+    """`esp32.tx`: the result of one `send`. A unicast `ok` means MAC-acknowledged; a broadcast `ok` only "transmitted".
+
+    `reason` is None when `ok`, else the firmware's reason (`no_peer`, `tx_fail`, `too_big`, `queue_full`, ...).
+    """
+
+    TOPIC: ClassVar[str] = "esp32.tx"
+    STALE_AFTER_S: ClassVar[float | None] = None
+    seq: int
+    to: str | None
+    ok: bool
+    reason: str | None = None
+
+    @classmethod
+    def _fields(cls, p: dict[str, Any]) -> dict[str, Any]:
+        return {"seq": _int(p, "seq"), "to": _lenient(_str, p, "to"), "ok": _bool(p, "ok"), "reason": _lenient(_str, p, "reason")}
+
+
+@dataclass(frozen=True, kw_only=True)
+class Esp32Status(Value):
+    """`esp32.status`: the firmware counters. A counter the firmware doesn't report is None."""
+
+    TOPIC: ClassVar[str] = "esp32.status"
+    STALE_AFTER_S: ClassVar[float | None] = 15.0  # every 5 s
+    tx_ok: int | None = None
+    tx_fail: int | None = None
+    rx: int | None = None
+    uart_drops: int | None = None
+    state_stale: int | None = None
+    channel: int | None = None
+    tx_power_dbm: float | None = None
+
+    @classmethod
+    def _fields(cls, p: dict[str, Any]) -> dict[str, Any]:
+        out: dict[str, Any] = {k: _lenient(_int, p, k) for k in ("tx_ok", "tx_fail", "rx", "uart_drops", "state_stale", "channel")}
+        out["tx_power_dbm"] = _lenient(_float, p, "tx_power_dbm")
+        return out
+
+
 # ---- registry ------------------------------------------------------------------------------------------------------
 
 TYPES: dict[str, type[Value]] = {
@@ -474,6 +697,7 @@ TYPES: dict[str, type[Value]] = {
     for cls in (
         FcStatus, Attitude, Position, LidarAltitude, Flow, Battery, Gps, FcEvent, FcService,
         TofFrame, Obstacles, TofHealth, TofService,
+        Link, Peers, Message, PeerState, TxResult, Esp32Status, Esp32Service,
     )
 }  # fmt: skip
 
