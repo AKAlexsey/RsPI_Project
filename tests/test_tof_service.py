@@ -445,3 +445,34 @@ def test_python_m_swarm_tof_without_an_i2c_bus_is_state_error(tmp_path, run_dir)
     assert alive, out
     assert payload["state"] == "error" and "no I2C bus" in payload["detail"]
     assert code == 0, out
+
+
+def test_commands_are_served_between_sensor_reads_not_only_at_the_end_of_the_loop():
+    """A pass over 5 sensors takes 100-290 ms of bus time; a command must not wait for all of it (contract §6: 200 ms)."""
+    rig = Rig()
+    rig.run(3)  # everything is up and ranging
+    events = []
+    for handle in rig.backend.handles.values():
+        original = handle.poll
+
+        def slow_poll(original=original, handle=handle):
+            result = original()
+            if result is not None:
+                events.append("read")
+                rig.clock.advance(0.06)  # the I2C transfer of one frame
+            return result
+
+        handle.poll = slow_poll
+    rig.server.polls.clear()
+    real_poll = rig.server.poll
+
+    def spy(wait_ms=0):
+        events.append("serve")
+        return real_poll(wait_ms)
+
+    rig.server.poll = spy
+    rig.run(1)
+    reads = [i for i, e in enumerate(events) if e == "read"]
+    assert len(reads) >= 5
+    for first, second in zip(reads, reads[1:]):
+        assert "serve" in events[first:second], events[first : second + 1]

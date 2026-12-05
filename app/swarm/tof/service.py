@@ -152,6 +152,7 @@ class TofService:
                 for sensor in self.sensors:
                     if sensor.state in ("ok", "stale") and self.clock() >= sensor.next_poll:
                         self._read(sensor)
+                        self.pump()  # one read takes 20-60 ms on the bus: answer commands between reads (contract 6: 200 ms)
                 self._update_states(self.clock())
                 self._attempts()
         now = self.clock()
