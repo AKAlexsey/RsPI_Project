@@ -112,3 +112,57 @@
         'status': 'PASS' if esp32_verify_collected_data.esp32_mac | default('') is match(esp32_mac_pattern) else 'WARN',
         'detail': esp32_verify_collected_data.esp32_mac | default('not collected yet (needs a flash or esp32ctl info with swarm-comm stopped)')
       }] }}
+
+# ---- swarm-comm (track E: N7): the unit and the esp32.service topic on the bus ----
+- name: Read the state of the swarm-comm unit
+  ansible.builtin.command:
+    argv: [systemctl, show, "{{ esp32_comm_service }}.service", -p, ActiveState, -p, NRestarts]
+  register: esp32_verify_unit
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# `esp32.service` is `starting` for a moment after a restart, so wait for it while the unit runs.
+- name: Read esp32.service from the bus
+  ansible.builtin.command:
+    argv: [env, PYTHONDONTWRITEBYTECODE=1, "{{ esp32_verify_python }}", "{{ esp32_verify_bus_cmd_script }}", esp32, snapshot]
+  register: esp32_verify_snapshot
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  retries: "{{ esp32_verify_wait_retries }}"
+  delay: "{{ esp32_verify_wait_delay_s }}"
+  until: >-
+    esp32_verify_snapshot.rc | default(1) != 0 and esp32_verify_unit.stdout | default('') is not search('ActiveState=active')
+    or esp32_verify_snapshot.rc | default(1) == 0 and
+    (((esp32_verify_snapshot.stdout | from_json).topics | default({}))['esp32.service'] | default({})).state | default('starting') != 'starting'
+
+- name: Parse the swarm-comm inputs
+  ansible.builtin.set_fact:
+    esp32_verify_comm_state: >-
+      {{ (((esp32_verify_snapshot.stdout | from_json).topics | default({}))['esp32.service'] | default({}))
+         if (esp32_verify_snapshot.rc | default(1) == 0 and esp32_verify_snapshot.stdout | default('') | length > 0) else {} }}
+    esp32_verify_comm_unit: "{{ dict(esp32_verify_unit.stdout_lines | default([]) | map('split', '=', 1) | list) }}"
+
+- name: Record the swarm-comm unit check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'esp32',
+        'check': esp32_comm_service ~ ' active',
+        'status': 'PASS' if esp32_verify_comm_unit.ActiveState | default('') == 'active' else 'FAIL',
+        'detail': 'state=' ~ esp32_verify_comm_unit.ActiveState | default('unknown') ~ ' NRestarts=' ~ esp32_verify_comm_unit.NRestarts | default('?')
+      }] }}
+
+# ok = PASS; degraded or starting = WARN (no mesh firmware, an id mismatch, the ESP32 not wired); error or no answer = FAIL.
+- name: Record the esp32.service state check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'esp32',
+        'check': 'esp32.service state',
+        'status': ('PASS' if esp32_verify_comm_state.state | default('') == 'ok' else
+                   ('FAIL' if esp32_verify_comm_state.state | default('') in ['error', ''] else 'WARN')),
+        'detail': (esp32_verify_comm_state.state ~ ': ' ~ esp32_verify_comm_state.detail | default('')) if esp32_verify_comm_state.state is defined else
+                  'no answer on the bus (is swarm-comm running?)'
+      }] }}

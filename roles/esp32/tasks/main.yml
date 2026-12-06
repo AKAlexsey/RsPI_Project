@@ -1,6 +1,32 @@
 ---
 # Order (spec 4.8.4): settings and the wrapper are ALWAYS installed; the flash and MAC steps run only when the artifact for
 # the method exists on the control node. Everything here is check-mode safe on a drone where esp32ctl is not installed yet.
+# swarm-comm sends these to the firmware as `mesh_config` (docs/contracts/esp32_uart_protocol.md §8.1); the firmware refuses a value
+# outside its range, so a typo is caught here instead of showing up as a `degraded` swarm-comm.
+- name: Check the mesh settings
+  ansible.builtin.assert:
+    that:
+      - lookup('vars', 'esp32_mesh_' ~ item.key) is integer
+      - lookup('vars', 'esp32_mesh_' ~ item.key) is not boolean
+      - lookup('vars', 'esp32_mesh_' ~ item.key) >= item.value[0]
+      - lookup('vars', 'esp32_mesh_' ~ item.key) <= item.value[1]
+    fail_msg: >-
+      esp32_mesh_{{ item.key }} must be an integer from {{ item.value[0] }} to {{ item.value[1] }},
+      got {{ lookup('vars', 'esp32_mesh_' ~ item.key, default='undefined') | to_json }}.
+    quiet: true
+  loop: "{{ esp32_mesh_ranges | dict2items }}"
+  loop_control:
+    label: "esp32_mesh_{{ item.key }}"
+
+- name: Check that peers are not declared lost between two announcements
+  ansible.builtin.assert:
+    that:
+      - esp32_mesh_peer_timeout_ms >= 2 * esp32_mesh_announce_ms
+    fail_msg: >-
+      esp32_mesh_peer_timeout_ms ({{ esp32_mesh_peer_timeout_ms }}) must be at least 2 x esp32_mesh_announce_ms
+      ({{ esp32_mesh_announce_ms }}), otherwise peers flap between active and lost.
+    quiet: true
+
 - name: Create the esp32 state directory
   ansible.builtin.file:
     path: "{{ esp32_state_dir }}"
@@ -9,13 +35,14 @@
     group: "{{ swarm_user }}"
     mode: "0755"
 
-- name: Render the esp32ctl settings
+- name: Render the esp32ctl and swarm-comm settings
   ansible.builtin.template:
     src: esp32.env.j2
     dest: "{{ esp32_env_path }}"
     owner: root
     group: root
     mode: "0644"
+  notify: Restart swarm-comm
 
 - name: Install the esp32ctl wrapper
   ansible.builtin.template:

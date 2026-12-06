@@ -1,0 +1,19 @@
+---
+# Two handlers on one topic run in order: first ask systemd whether swarm-comm is running, then restart it only if it is. A stack that
+# is stopped (swarm-stop, services_autostart false, esp32ctl flash in progress) or not installed yet (the first run: the services role
+# comes later and starts the unit with this file already in place) stays as it is.
+- name: Check whether swarm-comm is running
+  ansible.builtin.command:
+    argv: [systemctl, is-active, --quiet, "{{ esp32_comm_service }}"]
+  register: esp32_comm_probe
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  listen: Restart swarm-comm
+
+- name: Restart swarm-comm to read the new mesh settings
+  ansible.builtin.systemd_service:
+    name: "{{ esp32_comm_service }}"
+    state: restarted
+  when: esp32_comm_probe.rc | default(1) == 0
+  listen: Restart swarm-comm

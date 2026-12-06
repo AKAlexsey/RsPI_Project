@@ -4,7 +4,7 @@
 # esp32_ota_firmware_local, esp32_ota_baud, esp32_ota_chunk_size, esp32_merged_firmware_local, swarm_* paths.
 
 # ---- installed files ----
-esp32_env_path: "{{ swarm_etc }}/esp32.env"
+esp32_env_path: "{{ swarm_etc }}/esp32.env"    # also read by swarm-comm itself (swarm.comm.settings), no unit EnvironmentFile needed
 esp32_wrapper_path: /usr/local/bin/esp32ctl
 esp32_services_file: "{{ swarm_etc }}/services.yaml"    # rendered by the services role; read by `esp32ctl flash`
 esp32_state_dir: "{{ swarm_state }}/esp32"
@@ -27,7 +27,31 @@ esp32_implemented_methods:
 esp32_collected_dir: "{{ inventory_dir }}/collected"
 esp32_mac_pattern: '^([0-9A-F]{2}:){5}[0-9A-F]{2}$'
 
+# ---- mesh (swarm-comm, track E: N7) ----
+# Rendered into esp32.env as ESP32_MESH_*; swarm-comm sends them as UART `mesh_config` after every ESP32 reset (the firmware does not
+# store them). The values below are the firmware defaults and the ranges of docs/contracts/esp32_uart_protocol.md §8.1. Every drone of
+# a swarm needs the same channel. tx_power_dbm is a request: the radio driver applies a quantised value (8 -> 7), which
+# esp32.status reports.
+esp32_mesh_channel: 1               # 1..13, a band edge keeps clear of the Wi-Fi access point
+esp32_mesh_tx_power_dbm: 8          # 2..20
+esp32_mesh_state_hz: 5              # 1..10: how often the drone state is broadcast
+esp32_mesh_state_max_age_ms: 500    # 100..5000: the firmware stops broadcasting a state older than this (swarm-comm repeats it faster)
+esp32_mesh_peer_timeout_ms: 3000    # 1000..10000, at least 2 x esp32_mesh_announce_ms
+esp32_mesh_announce_ms: 1000        # 200..5000
+esp32_mesh_ranges:                  # name: [min, max]; the assert in tasks/main.yml uses it
+  channel: [1, 13]
+  tx_power_dbm: [2, 20]
+  state_hz: [1, 10]
+  state_max_age_ms: [100, 5000]
+  peer_timeout_ms: [1000, 10000]
+  announce_ms: [200, 5000]
+esp32_comm_service: swarm-comm      # restarted (if running) when esp32.env changes
+
 # ---- verify ----
 esp32_verify_info_args:
   - info
   - --json
+esp32_verify_python: "{{ swarm_venv }}/bin/python"
+esp32_verify_bus_cmd_script: "{{ swarm_app_dir }}/scripts/bus_cmd.py"
+esp32_verify_wait_retries: 5        # esp32.service is `starting` for a moment after a restart
+esp32_verify_wait_delay_s: 2
