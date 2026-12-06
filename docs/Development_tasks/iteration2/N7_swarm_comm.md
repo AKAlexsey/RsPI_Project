@@ -10,8 +10,11 @@ Architect task plan, 2026-12-05 (user go-ahead after Track F `FW READY edad59c`)
 
 **Inputs:**
 - **The firmware release:** `swarm-coord/firmware/esp32/` = `edad59c` (`VERSION`, `SHA256SUMS` OK).
-- **Laptop board A** (by-path `pci-0000:00:14.0-usb-0:5:1.0-port0`, MAC 8C:94:DF:8F:36:08) runs `edad59c` and belongs to
-  Track E. Board B is free; don't use it.
+- **The laptop peer board (user, 2026-12-06): board B** at by-path `pci-0000:00:14.0-usb-0:2:1.0-port0` (`ttyUSB0`),
+  MAC 8C:94:DF:8F:48:24. The architect read it on 2026-12-06: `edad59c`, `proto` 2, `caps` `["ota","mesh"]`, id
+  `SMOKE_TEST`. The laptop board isn't plugged in. Always open the board by its MAC or by-path, and check the MAC first.
+- **UART change since this plan:** `2e3de44` makes `tx_power_dbm` report the effective value, quantised by the driver.
+  Publish it as received.
 - **The bus input for the state broadcast:** `swarm-fc` (D3, merged) publishes `fc.status`, `fc.lidar_altitude` and
   `fc.battery`. No other track blocks N7.
 
@@ -103,15 +106,15 @@ Don't touch Track D files (`app/swarm/fc*`, `roles/services`, `roles/fc_*`). The
    - `esp32ctl` stops the real `swarm-comm`, flashes `edad59c`, and starts it again;
    - `esp32ctl info` shows `edad59c`, `proto` 2, `id` `DRONE_1`;
    - `esp32.service` returns to `ok`.
-3. **Board A on the laptop** (`esp32_mesh_peer.py --port /dev/serial/by-path/...usb-0:5... --set-id LAPTOP_A`, then
+3. **The laptop board B** (`esp32_mesh_peer.py --port /dev/serial/by-path/pci-0000:00:14.0-usb-0:2:1.0-port0 --set-id LAPTOP_A`, then
    `--state '{"sv":1,"id":"LAPTOP_A"}'`):
-   - drone1's `esp32.peers` lists `LAPTOP_A`, `active`. Board A lists `DRONE_1`;
-   - **laptop → drone:** board A sends `{"hello":"from laptop"}` to `DRONE_1`. It appears on drone1's `esp32.rx` with
+   - drone1's `esp32.peers` lists `LAPTOP_A`, `active`. The laptop board lists `DRONE_1`;
+   - **laptop → drone:** the laptop board sends `{"hello":"from laptop"}` to `DRONE_1`. It appears on drone1's `esp32.rx` with
      `to` `DRONE_1` (seen through `swarm-run api_read.py` or a bus subscriber). Then a broadcast, which arrives with
      `to` `*`;
    - **drone → laptop:** `swarm-run bus_cmd.py esp32 send '{"to":"LAPTOP_A","data":{"hello":"from drone1"}}'` → `seq`,
-     `esp32.tx` `ok:true`, and board A prints the `rx`;
-   - **state broadcast:** board A prints `peer_state` from `DRONE_1` at about 5 Hz, with `fc`/`armed`/`mode` from
+     `esp32.tx` `ok:true`, and the laptop board prints the `rx`;
+   - **state broadcast:** the laptop board prints `peer_state` from `DRONE_1` at about 5 Hz, with `fc`/`armed`/`mode` from
      `swarm-fc` (FC disarmed). Drone1 shows the `peer_state` of `LAPTOP_A`;
    - **`drone.esp32` on hardware** (the N8b check): `api_read.py` shows the link, the peers with `state_v1`, and the
      status.
@@ -120,10 +123,10 @@ Don't touch Track D files (`app/swarm/fc*`, `roles/services`, `roles/fc_*`). The
      `-b`. `esp32ctl reset` opens the port, so it is refused while the service runs;
    - the service logs the reset, reconfigures, and `esp32.link`/`peers` come back;
    - no crash: `NRestarts` doesn't change.
-5. `kill -9 swarm-comm` → restarted. On board A, the `peer_state` from `DRONE_1` stops while the service is down, and
+5. `kill -9 swarm-comm` → restarted. On the laptop board, the `peer_state` from `DRONE_1` stops while the service is down, and
    no state older than `state_max_age_ms` is shown as fresh. Then it resumes.
 6. `make verify HOST=drone1` → 0 FAIL.
-7. **Safety:** no FC writes, no arming, no reboot of drone1. Board B isn't touched.
+7. **Safety:** no FC writes, no arming, no reboot of drone1. Only the laptop board identified above is used.
 
 ## 5. Finish
 `make lint` 0 and `make test` green. Commit (conventional, the Sonnet trailer), rebase, lint and test again, then
