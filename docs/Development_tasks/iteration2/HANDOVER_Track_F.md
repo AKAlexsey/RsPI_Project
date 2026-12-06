@@ -17,7 +17,21 @@
   - pushed to GitHub: firmware `main` → `edad59c`, Swarm_Intelligence `automate-setup` → `2e3de44`;
   - the RSSI/TX-power measurement is agreed with the user. Distances: 1 m line of sight, 3–5 m, and through a wall.
     It needs both boards data-connected to the laptop, and board A borrowed from Track E for about 25 min.
-- **Open (historical; (1) is resolved, see above):**
+- **2026-12-06, later:**
+  - the user **dropped the RSSI/TX-power measurement** for now. New **ESP32-WROOM-32U** boards with external 2.4 GHz
+    antennas replace the DOIT PCB-antenna boards in the next iteration, so measure with those;
+  - nothing was flashed, and boards A/B still run release `edad59c`. Board A is back with Track E;
+  - the unfinished `meshtest.py` power-sweep start is saved, unreviewed, in
+    `swarm-coord/handover/RSSI_20261206/` and was reverted from the tree.
+- **Next iteration, new boards (ESP32-WROOM-32U, e.g. DevKitC V4):**
+  - the same firmware should run (same ESP32 chip);
+  - check the flash size (4 MB, the partition table needs it) and the header pins (UWB reservation in
+    `PORTS_AND_IDS.md` §5; GPIO16/17 free on WROOM);
+  - check that the board has IO0 for the bootloader;
+  - **never transmit without the antenna attached**;
+  - then run the RSSI/TX-power characterisation (1 m / 3–5 m / through a wall, sweep 2–18 dBm, 10 s settle) and pick
+    the default `tx_power_dbm` from the data.
+- **Open (historical; (1) is resolved, (2) is deferred to the new boards):**
   - (1) a contract note on TX-power quantisation (driver: 2–3 dBm → 0, 19–20 → 18; the architect recommends documenting
     the effective value rather than narrowing the range);
   - (2) the RSSI/TX-power measurement with the boards ≥ 1 m apart (`meshtest.py --only power`, about 3 min).
