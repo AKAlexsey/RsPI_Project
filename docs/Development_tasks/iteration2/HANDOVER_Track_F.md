@@ -12,7 +12,12 @@
 - **Boards:** A runs `edad59c` and is handed to Track E for N7. B is free and also runs `edad59c`.
 - **For Track E:** `make flash` reads `Swarm_Intelligence/firmware/esp32/` (gitignored, inventory
   `esp32_ota_firmware_local`). Copy the four files there from the drop first.
-- **Open, decided by the user, not blocking:**
+- **2026-12-06:**
+  - the user chose (a): the contract §8.1 now has the TX-power note (`2e3de44`);
+  - pushed to GitHub: firmware `main` → `edad59c`, Swarm_Intelligence `automate-setup` → `2e3de44`;
+  - the RSSI/TX-power measurement is agreed with the user. Distances: 1 m line of sight, 3–5 m, and through a wall.
+    It needs both boards data-connected to the laptop, and board A borrowed from Track E for about 25 min.
+- **Open (historical; (1) is resolved, see above):**
   - (1) a contract note on TX-power quantisation (driver: 2–3 dBm → 0, 19–20 → 18; the architect recommends documenting
     the effective value rather than narrowing the range);
   - (2) the RSSI/TX-power measurement with the boards ≥ 1 m apart (`meshtest.py --only power`, about 3 min).
