@@ -7,7 +7,7 @@
 | Item | State |
 |---|---|
 | `track/E` (worktree `/home/akalexsey/AI_Projects/swarm-wt-E`) | `0612fae` = `4866eed` (`swarm.comm` package on UART v2, namespace `esp32`; `fake_esp32` v2; `esp32_mesh_peer.py`) + `0612fae` (`roles/esp32` mesh knobs, handler, verify rows). Base `24d6fee`. **Not rebased** onto the newest `automate-setup` |
-| Uncommitted in the worktree | `inventory/collected/drone1.yml`: `esp32_fw: a92b660 → edad59c`, written by `make flash`; commit it. Backup: `swarm-coord/handover/N7_20261206_112627/uncommitted_worktree.diff` |
+| Worktree changes | None uncommitted. Before stopping, the developer committed `6da4eba` (`inventory/collected/drone1.yml`: `esp32_fw` → `edad59c`). `track/E` head = `6da4eba` |
 | Laptop tests | `make lint` 0; `make test` 1611 passed / 2 skipped (part 1, 11:19) |
 | drone1 | Real `swarm-comm` deployed and running (`edad59c`, proto 2, id `DRONE_1`, ESP32 MAC 8C:94:DF:60:CD:A4). The FC is connected and disarmed. No FC writes and no reboot happened. `drone1.lock` is free |
 | Laptop board B | by-path `pci-0000:00:14.0-usb-0:2:1.0-port0`, MAC 8C:94:DF:8F:48:24, firmware `edad59c`, **id `LAPTOP_A`** (NVS). The architect stopped the watch process at 12:15; nothing holds the port. Board A isn't plugged in |
@@ -39,7 +39,7 @@
    - **Re-run a full `make setup HOST=drone1` pair inside ONE lock call and get `changed=0`.** If it's still non-zero,
      find the root cause with rsync `--itemize-changes` (`-vv`) before changing anything.
 2. Analyse the 2 verify WARNs.
-3. Commit `inventory/collected/drone1.yml`. Plain `git rebase automate-setup` (`git fetch .` is refused while
+3. Plain `git rebase automate-setup` (`git fetch .` is refused while
    `automate-setup` is checked out in the main tree). Then lint and test again, and post `READY: track/E <sha> (N7)`.
 4. Architect review (plan §6 checklist), then the ff-merge with the user's OK.
 5. Doc suggestions from part 1, for the architect:
