@@ -3,7 +3,7 @@
 **Status:** v1 (§1–§7) is implemented and verified (firmware `a92b660`). **v2 (§8–§11) was approved by the user on
 2026-12-04** (N1). v2 = v1 + mesh; every v1 message stays as it is.
 **Amended 2026-12-04 (user decisions, before any `proto` 2 firmware was released, so `proto` stays 2):** `peers` is
-split into numbered parts (§8.1, §8.1a), and `rx` has `to` (§8.2).
+split into numbered parts (§8.1, §8.1a), and `rx` has `to` (§8.2). 2026-12-06: the TX power note (§8.1), wording only.
 **Binding for:** iteration 2 Track E (Pi side: `esp32ctl`, `swarm-comm`) and Track F (ESP32 firmware). In iteration 1
 these were Tracks B and C.
 **Owner:** architect. Tracks don't edit this file. To change it, post a proposal in the coordination
@@ -194,6 +194,17 @@ frame seq=1 ...
 
 **Firmware defaults** (used until `mesh_config`, and when no Pi is attached):
 `channel` 1, `tx_power_dbm` 8, `state_hz` 5, `state_max_age_ms` 500, `peer_timeout_ms` 3000, `announce_ms` 1000.
+
+**TX power is quantised by the radio driver (user decision, 2026-12-06).**
+- `tx_power_dbm` 2–20 is the accepted *request*. The `mesh_config` reply and `status.tx_power_dbm` report the
+  **effective** value, read back from the driver as whole dBm.
+- On ESP32 with ESP-IDF 5.5.3 the measured mapping is:
+  - 2–3 → 0;
+  - 8 → 7;
+  - 16 → 15;
+  - 19–20 → 18.
+  The firmware README has the full table.
+- The Pi uses the reported value, never the requested one.
 
 ### 8.1a `peers` in several lines (user decision, 2026-12-04)
 The peer table holds up to 16 entries of about 100 bytes each, so one line of 512 bytes or less (§2) holds only about 4 of
