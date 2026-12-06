@@ -1,6 +1,7 @@
 ---
 # Read-only checks. Records results in verify_results (convention C4); never fails. A silent ESP32 or a port owned by
-# swarm-comm is a WARN (the ESP32 may be unplugged on a bench drone), not a FAIL.
+# swarm-comm is a WARN (the ESP32 may be unplugged on a bench drone), not a FAIL. While swarm-comm owns the port, the identity
+# rows are answered from the esp32.link bus topic.
 - name: Stat the esp32ctl wrapper
   ansible.builtin.stat:
     path: "{{ esp32_wrapper_path }}"
@@ -71,38 +72,6 @@
         'detail': 'present' if esp32_verify_cli.stat.exists else 'missing: run make deploy'
       }] }}
 
-# rc 0 = answered; rc 3 = swarm-comm owns the port (normal in the steady state); anything else = silent / not wired.
-- name: Record the ESP32 identity check
-  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
-    verify_results: >-
-      {{ verify_results | default([]) + [{
-        'role': 'esp32',
-        'check': 'esp32ctl info answers',
-        'status': 'PASS' if esp32_verify_device | length > 0 else 'WARN',
-        'detail': ('fw=' ~ esp32_verify_device.fw | default('?') ~ ' mac=' ~ esp32_verify_device.mac | default('?') ~
-                   ' partition=' ~ esp32_verify_device.partition | default('?'))
-                  if esp32_verify_device | length > 0
-                  else ('esp32ctl not runnable' if esp32_verify_info.rc is not defined else
-                        ('port owned by a service (swarm-stop to check)' if esp32_verify_info.rc == 3 else
-                         'no answer (ESP32 not wired or not running OTA firmware)'))
-      }] }}
-
-- name: Record the flashed hash check
-  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
-    verify_results: >-
-      {{ verify_results | default([]) + [{
-        'role': 'esp32',
-        'check': 'running firmware matches the hash recorded by the flash',
-        'status': 'PASS' if (esp32_verify_flashed_sha | length > 0 and esp32_verify_device.sha256 | default('') == esp32_verify_flashed_sha
-                             and not (esp32_verify_device.ota_pending | default(false) | bool)) else 'WARN',
-        'detail': ('no ' ~ esp32_flashed_hash_path ~ ' (nothing flashed by Ansible yet)') if esp32_verify_flashed_sha | length == 0 else
-                  ('running sha unknown' if esp32_verify_device | length == 0 else
-                   ('the running image is unconfirmed (ota_pending): it rolls back to the previous firmware within 30 s of boot; run make flash'
-                    if (esp32_verify_device.ota_pending | default(false) | bool) else
-                    ('match' if esp32_verify_device.sha256 | default('') == esp32_verify_flashed_sha else
-                     'ESP32 runs ' ~ esp32_verify_device.sha256 | default('') ~ ', recorded ' ~ esp32_verify_flashed_sha)))
-      }] }}
-
 - name: Record the collected MAC check
   ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
     verify_results: >-
@@ -143,6 +112,60 @@
       {{ (((esp32_verify_snapshot.stdout | from_json).topics | default({}))['esp32.service'] | default({}))
          if (esp32_verify_snapshot.rc | default(1) == 0 and esp32_verify_snapshot.stdout | default('') | length > 0) else {} }}
     esp32_verify_comm_unit: "{{ dict(esp32_verify_unit.stdout_lines | default([]) | map('split', '=', 1) | list) }}"
+    esp32_verify_link: >-
+      {{ (((esp32_verify_snapshot.stdout | from_json).topics | default({}))['esp32.link'] | default({}))
+         if (esp32_verify_snapshot.rc | default(1) == 0 and esp32_verify_snapshot.stdout | default('') | length > 0) else {} }}
+
+- name: Decide whether the bus reports the ESP32 link as up
+  ansible.builtin.set_fact:
+    esp32_verify_link_up: "{{ esp32_verify_link.connected | default(false) | bool }}"
+
+# rc 0 = answered; rc 3 = swarm-comm owns the port (the steady state): then the identity comes from the `esp32.link` bus topic
+# (track E: N7), so a healthy running drone is a PASS and not a standing WARN. Anything else = silent / not wired.
+- name: Record the ESP32 identity check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'esp32',
+        'check': 'esp32ctl info answers',
+        'status': 'PASS' if (esp32_verify_device | length > 0 or esp32_verify_link_up) else 'WARN',
+        'detail': ('fw=' ~ esp32_verify_device.fw | default('?') ~ ' mac=' ~ esp32_verify_device.mac | default('?') ~
+                   ' partition=' ~ esp32_verify_device.partition | default('?'))
+                  if esp32_verify_device | length > 0
+                  else (('port owned by ' ~ esp32_comm_service ~ ': fw=' ~ esp32_verify_link.fw | default('?') ~ ' mac=' ~
+                         esp32_verify_link.mac | default('?') ~ ' (esp32.link on the bus)') if esp32_verify_link_up else
+                        ('esp32ctl not runnable' if esp32_verify_info.rc is not defined else
+                         ('port owned by a service and the bus has no link (swarm-stop to check)' if esp32_verify_info.rc == 3 else
+                          'no answer (ESP32 not wired or not running OTA firmware)')))
+      }] }}
+
+# esp32ctl info gives the image sha256. With swarm-comm owning the port only the short `fw` of esp32.link is known; it is
+# compared with the fw collected from the device after the last flash (inventory/collected/<host>.yml).
+- name: Record the flashed hash check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'esp32',
+        'check': 'running firmware matches the hash recorded by the flash',
+        'status': 'PASS' if (esp32_verify_flashed_sha | length > 0 and esp32_verify_device | length > 0
+                             and esp32_verify_device.sha256 | default('') == esp32_verify_flashed_sha
+                             and not (esp32_verify_device.ota_pending | default(false) | bool))
+                           or (esp32_verify_flashed_sha | length > 0 and esp32_verify_device | length == 0 and esp32_verify_link_up
+                               and esp32_verify_link.fw | default('') | length > 0
+                               and esp32_verify_link.fw | default('') == esp32_verify_collected_data.esp32_fw | default('')) else 'WARN',
+        'detail': ('no ' ~ esp32_flashed_hash_path ~ ' (nothing flashed by Ansible yet)') if esp32_verify_flashed_sha | length == 0 else
+                  (('match (fw ' ~ esp32_verify_link.fw ~ ' via esp32.link, same as collected after the flash)'
+                    if esp32_verify_link.fw | default('') | length > 0
+                    and esp32_verify_link.fw | default('') == esp32_verify_collected_data.esp32_fw | default('')
+                    else 'running fw ' ~ esp32_verify_link.fw | default('?') ~ ' via esp32.link, collected ' ~
+                         esp32_verify_collected_data.esp32_fw | default('none'))
+                   if esp32_verify_device | length == 0 and esp32_verify_link_up else
+                   ('running sha unknown' if esp32_verify_device | length == 0 else
+                    ('the running image is unconfirmed (ota_pending): it rolls back to the previous firmware within 30 s of boot; run make flash'
+                     if (esp32_verify_device.ota_pending | default(false) | bool) else
+                     ('match' if esp32_verify_device.sha256 | default('') == esp32_verify_flashed_sha else
+                      'ESP32 runs ' ~ esp32_verify_device.sha256 | default('') ~ ', recorded ' ~ esp32_verify_flashed_sha))))
+      }] }}
 
 - name: Record the swarm-comm unit check
   ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
