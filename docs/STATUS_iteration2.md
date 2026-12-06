@@ -1,6 +1,6 @@
 # swarm-pi iteration 2: status
 
-Last updated: **2026-12-06**. Branch `automate-setup`. Iteration 1 handover: [STATUS.md](STATUS.md).
+Last updated: **2026-12-06** (UWB Track G added). Branch `automate-setup`. Iteration 1 handover: [STATUS.md](STATUS.md).
 
 - Binding plan: [02_Iteration2_plan.md](Development_tasks/02_Iteration2_plan.md). It holds the goal, the decisions
   D1–D9 and every milestone's acceptance.
@@ -33,19 +33,29 @@ Integrate all systems and build the basic functions:
 | N4 | `swarm-tof` real service (frames, sectors, health) | E | N1, E0 | **Done, merged** (2026-12-05): `9bed170`. Runtime config `/etc/swarm/tof.yaml` (role `tof`, pose per sensor, contract §5.1). drone1: setup pair changed=5/0, verify 108 PASS 0 FAIL, `kill -9` → restarted, `bottom` enabled → `missing`, no crash. Rates per sensor (5 sensors, 4×4@15): 9.9 Hz at 400 kHz, 15.1 Hz at 1 MHz (i2c stays 400 kHz for now). **Deferred (user):** hand, flat-wall and zone-order calibration until the sensors are mounted. [N4 plan](Development_tasks/iteration2/N4_tof_service.md) |
 | N5 | Collision avoidance (`OBSTACLE_DISTANCE`) | D | N2, N3, N4 | Not started |
 | N6 | ESP32 ESP-NOW mesh firmware, UWB-ready | F | N1 | **DONE 2026-12-05: `FW READY edad59c` (N6, proto 2)** in `swarm-coord/firmware/esp32/` (firmware.bin sha256 `6f4e0b71…1b56`, identical to the image tested on boards A/B). Evidence `swarm-coord/handover/F3b_20261205/`, `F3c_20261205/`. Board A handed to Track E for N7. Contract TX-power note done (`2e3de44`); RSSI/TX-power measurement deferred to the new ESP32-WROOM-32U boards (external antennas), next iteration |
-| N7 | `swarm-comm` real service (UART v2) | E | N1, N6 `FW READY` | Not started |
+| N7 | `swarm-comm` real service (UART v2) | E | N1, N6 `FW READY` | **Paused, nearly done** (2026-12-06): `track/E` `0612fae`, not merged. drone1: flashed `edad59c`, mesh both ways with laptop board B, state broadcast about 5 Hz, `drone.esp32` read on hardware, EN reset and `kill -9` survived, verify 116 PASS 2 WARN 0 FAIL. **Open:** a setup pair with `changed=0` (the second run gave 2), the 2 WARNs, then READY and review. [Handover](Development_tasks/iteration2/HANDOVER_Track_E.md) |
 | N8 | API library `swarm.api` (`fc`, `tof`, `esp32`) | E | N1 (+ N3, N4, N7) | **N8a done, merged** (2026-12-05): `f01f323`. `Drone()` with `fc` (typed reads, `control()` lease) and `tof` (obstacles, health, frames, body-frame points); `api_read.py`; `tests/fake_services.FakeFc` (contract §4.2, reusable by Track D). drone1: deploy pair 2/0, live ToF reads, `kill -9 swarm-tof` → stale → recovered. **N8b done, merged** (2026-12-05, laptop): `066c92e`, `drone.esp32` (link, peers with state v1, send/broadcast/wait_tx, callbacks), `FakeEsp32`; 1184 tests. **Open:** fc writes on drone1 after D4, `drone.esp32` hardware acceptance with N7. [N8a plan](Development_tasks/iteration2/N8a_api_core_fc_tof.md) |
 | N9 | Servo/gripper through the API | D | N2, N3, N8 | Not started |
 | N10 | First velocity program (indoor: 0.5 m/s, 1.5 m) | D | N3, N5, N8 | Not started |
 | N11 | Integration, verify, docs | all | all | Not started |
+| U0 | UWB contract + pin decision G-P1 | architect + user | – | **Done** (user, 2026-12-06): [uwb_ranging.md](contracts/uwb_ranging.md) v1 approved, merged as UART v2.1 §12 and bus §8. G-P1: CS GPIO4, IRQ GPIO34. Drones only, pairwise slots, 5 Hz, information only |
+| U1 | UWB ranging core, pure C + simulator (the only 3–5-node proof for now) | G | U0 | **Ready to start** (no hardware): [G1_U1_ranging_core.md](Development_tasks/iteration2/G1_U1_ranging_core.md) |
+| U2 | DW3000 driver + HAL; boards without a module behave like `edad59c` | G | U1 | Not started |
+| UH | Solder the 2 modules to laptop boards A/B | **user** | – | Whenever ready; blocks only U3. Board B is N7's peer: post before taking it |
+| U3 | Bring-up + calibration (1/3/5 m) | G + user | U2, UH | Waiting for UH |
+| U4 | Two-node ranging + phantom-slot test, UART v2.1, `FW READY` | G | U3 | Waiting for UH |
+| U5 | Pi side: `esp32.ranges`, `drone.esp32.ranges`, `uwb_config`, verify | E | U0, N7 (U4 for hardware) | Not started |
+| U6 | End to end on drone1 | G + E + user | U4, U5, a module on drone1 | Waiting: board swap (B → drone1) or a 3rd module, user's choice at U6 |
+| U7 | Multi-node on hardware (≥ 3 nodes) | G + user | U4, ≥ 3 modules | Later; not an iteration 2 blocker |
 
 ## Tracks
 
 | Track | Context file (paste into a new agent) | Worktree / branch | Queue |
 |---|---|---|---|
 | D: FC | [Track_D_FC.md](Development_tasks/iteration2/Track_D_FC.md) | `swarm-wt-D` / `track/D` (created at start) | N2 → N3 → N5 → N9 → N10 |
-| E: ToF, comm, API | [Track_E_ToF_Comm_API.md](Development_tasks/iteration2/Track_E_ToF_Comm_API.md) | `swarm-wt-E` / `track/E` (created at start) | E0 → N4 → N8 → N7 |
+| E: ToF, comm, API | [Track_E_ToF_Comm_API.md](Development_tasks/iteration2/Track_E_ToF_Comm_API.md) | `swarm-wt-E` / `track/E` (created at start) | E0 → N4 → N8 → N7 → U5 |
 | F: ESP32 firmware | [Track_F_ESP32_mesh.md](Development_tasks/iteration2/Track_F_ESP32_mesh.md) | `swarm-esp32-fw` / `main` | N6 = F1 → F2 → F3 |
+| G: UWB ranging | [Track_G_UWB.md](Development_tasks/iteration2/Track_G_UWB.md) | `swarm-esp32-fw-wt-G` / `track/G` (created at start) | U1 → U2 → U3 → U4 → U6 |
 | A, B (iteration 1) | `parallel/` prompts | `swarm-wt-A`, `swarm-wt-B` | B: M7 (B4, stage 3); A: A6. Then retired |
 | architect | (this session) | main tree / `automate-setup` | N1 → reviews, merges → N11 docs |
 
@@ -63,7 +73,9 @@ drone1 is shared through the lock. Track F needs no drone until `FW READY`.
 - **D7:** the servo is in iteration 2.
 - **D8:** out of scope: UWB, device simulation, follower logic, automatic takeover, mesh stop/land, the outdoor
   profile, the golden image (last stage). Follower takeover is manual (ELRS model match plus the goggles channel).
-- **D9:** UWB goes on the ESP32 later; the module model is pending.
+- **D9:** UWB goes on the ESP32: UWB3000F00 (DW3000) on SPI.
+- **D10 (2026-12-06):** UWB ranging joins iteration 2 as Track G (amends D8). Distances are information only; no
+  positioning and no control use.
 
 ## Hardware checklist (user)
 
@@ -75,9 +87,11 @@ drone1 is shared through the lock. Track F needs no drone until `FW READY`.
 | Propeller guards (recommended indoors) | indoor flights | Open |
 | GPS on the FC | not needed indoors | Optional |
 | ToF sensor 6 (mux channel 5) | optional | Missing |
+| 2× UWB3000F00 + AMS1117 #2 on laptop boards A/B (step UH) | U3, U4 | **2 modules available**, not soldered. CS GPIO4, IRQ GPIO34 |
+| A module on drone1 | U6 | Board B moved into drone1, or a 3rd module (user's choice) |
+| More modules (drones 2–5) | U7 / later | Not needed for iteration 2 |
 
 ## Open questions
-- UWB module model (D9). Not blocking until the UWB stage.
 - Gripper servo output on the FC (N2b, N9). Open.
 - Altitude fence (user 2026-12-04: enforce it, keep the altitude, 50 cm, smooth start below the minimum): what the 50 cm is (ceiling or floor) and how it works without a rangefinder. Under discussion with the architect.
 

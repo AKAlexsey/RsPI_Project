@@ -1,5 +1,63 @@
 # Track E handover (ToF, ESP32 link, API)
 
+## Current state: N7 PAUSED by the user (2026-12-06 12:15 CET, break). Read this section first.
+
+**Done so far:** E0, N4, N8a and N8b are merged in `automate-setup`. N7 is almost done but **not READY and not merged**.
+
+| Item | State |
+|---|---|
+| `track/E` (worktree `/home/akalexsey/AI_Projects/swarm-wt-E`) | `0612fae` = `4866eed` (`swarm.comm` package on UART v2, namespace `esp32`; `fake_esp32` v2; `esp32_mesh_peer.py`) + `0612fae` (`roles/esp32` mesh knobs, handler, verify rows). Base `24d6fee`. **Not rebased** onto the newest `automate-setup` |
+| Uncommitted in the worktree | `inventory/collected/drone1.yml`: `esp32_fw: a92b660 → edad59c`, written by `make flash`; commit it. Backup: `swarm-coord/handover/N7_20261206_112627/uncommitted_worktree.diff` |
+| Laptop tests | `make lint` 0; `make test` 1611 passed / 2 skipped (part 1, 11:19) |
+| drone1 | Real `swarm-comm` deployed and running (`edad59c`, proto 2, id `DRONE_1`, ESP32 MAC 8C:94:DF:60:CD:A4). The FC is connected and disarmed. No FC writes and no reboot happened. `drone1.lock` is free |
+| Laptop board B | by-path `pci-0000:00:14.0-usb-0:2:1.0-port0`, MAC 8C:94:DF:8F:48:24, firmware `edad59c`, **id `LAPTOP_A`** (NVS). The architect stopped the watch process at 12:15; nothing holds the port. Board A isn't plugged in |
+| N7 developer agent | Stopped at the user's request (it was waiting for a permission prompt) |
+
+**N7 part 2 evidence** (`swarm-coord/handover/N7_20261206_112627/`):
+- **Flash:** the ESP32 reports `edad59c`, proto 2, id `DRONE_1`. `esp32.service` is `ok`. The TX power asked is 8 dBm, the
+  driver applies 6 dBm, and that's published as received.
+- **Mesh with board B:**
+  - each side lists the other as an `active` peer (RSSI about −22 dBm);
+  - laptop → drone: 2 messages appear on drone1's `esp32.rx`;
+  - drone → laptop: `bus_cmd.py esp32 send` → `seq`, then `esp32.tx`;
+  - board B received about 3200 `peer_state` from `DRONE_1` (about 5 Hz), with `fc:true, armed:false,
+    mode:"STABILIZE", guided:false` from the real `swarm-fc`.
+  - The bus rates: `esp32.peers` 1.00 Hz, `esp32.service` 0.99 Hz, `esp32.status` 0.20 Hz.
+- **`drone.esp32` on hardware** (the N8b check): `api_read.py` shows the link, the peer `LAPTOP_A` with its `state_v1`, and
+  the status (`tx_fail` 0, `uart_drops` 0).
+- **EN reset while the service runs:** `esp32ctl reset` (EN pulsed 100 ms) → `NRestarts` 0, the service stays active and
+  the link comes back.
+- **`kill -9 swarm-comm`:** restarted, link up again, `ping` uptime 12.8 s.
+- **`make verify`:** **116 PASS, 2 WARN, 0 FAIL.** The 2 WARNs aren't analysed yet; check them.
+
+**What's open before READY (the next session):**
+1. **Idempotency (blocker for READY):**
+   - `setup1` showed `changed=9`, then `setup2` `changed=2`: `app_deploy : Sync the app and scripts` plus its restart
+     handler;
+   - two plain deploys right after showed `changed=0/0`, so the sync is stable now. The likely cause is local files
+     touched between the two setup runs (test runs or edits), not the role;
+   - **Re-run a full `make setup HOST=drone1` pair inside ONE lock call and get `changed=0`.** If it's still non-zero,
+     find the root cause with rsync `--itemize-changes` (`-vv`) before changing anything.
+2. Analyse the 2 verify WARNs.
+3. Commit `inventory/collected/drone1.yml`. Plain `git rebase automate-setup` (`git fetch .` is refused while
+   `automate-setup` is checked out in the main tree). Then lint and test again, and post `READY: track/E <sha> (N7)`.
+4. Architect review (plan §6 checklist), then the ff-merge with the user's OK.
+5. Doc suggestions from part 1, for the architect:
+   - UART §8.2 `status` also carries `time_offset_ms`;
+   - the N7 plan says `esp32ctl reset` is refused while the service runs. That's true only with `--wait-hello`; a plain
+     reset just pulses EN.
+
+**Resume:** the architect session in the main tree. Send a short developer pass for items 1–3 with drone1 online. It
+needs no board B, unless it's re-running the mesh checks; open board B only by its by-path and `--expect-mac`, and note
+that opening the port resets it. Plans: [N7_swarm_comm.md](N7_swarm_comm.md); the part 1 evidence is in
+`swarm-coord/handover/N7_20261206_102922/`.
+
+**After N7, on the user's go-ahead:** the N4 calibration tests (once the sensors are mounted), the fc reads and writes
+against Track D's D3/D4 on drone1, and N11 integration (docs: CONFIGURATION, DIAGNOSTICS, the port registry for
+`*.cmd.sock`). The agentic configuration is in §6 below.
+
+---
+
 **Update 2026-12-05: N8b DONE and merged (`066c92e`, laptop only).** E0, N4, N8a and N8b are complete. Track E is **stopped**.
 Next, only on the user's go-ahead:
 - **N7** (`swarm-comm` real, UART v2) after Track F `FW READY`. It includes the hardware check of `drone.esp32`. Serialize
