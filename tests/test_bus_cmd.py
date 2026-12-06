@@ -547,9 +547,10 @@ def test_every_stub_module_uses_the_runtime():
     import importlib
 
     for name in ("fc", "tof", "comm", "logic"):
-        # swarm.tof is a package since N4: its `__init__` imports nothing, the service entry point is swarm.tof.service
-        module = importlib.import_module("swarm.tof.service" if name == "tof" else f"swarm.{name}")
-        assert module.NAME == name and callable(module.main)
+        # swarm.tof (N4) and swarm.comm (N7) are packages: their `__init__` imports nothing, the entry point is `<package>.service`.
+        # swarm-comm publishes as the bus namespace `esp32` (contract §1), not `comm`.
+        module = importlib.import_module(f"swarm.{name}.service" if name in ("tof", "comm") else f"swarm.{name}")
+        assert module.NAME == {"comm": "esp32"}.get(name, name) and callable(module.main)
 
 
 # 10. the bus_cmd.py debug CLI ----------------------------------------------------------------------------------------

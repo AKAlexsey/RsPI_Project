@@ -62,6 +62,18 @@ def encode_cmd(cmd: str, **fields: Any) -> bytes:
     return line
 
 
+def encode_cmd_utf8(cmd: str, **fields: Any) -> bytes:
+    """Like `encode_cmd`, but non-ASCII text goes out as raw UTF-8 instead of `\\uXXXX` escapes.
+
+    The mesh commands (`send`, `set_state`) carry a `data` object whose limit is 180 bytes of compact UTF-8 JSON (UART v2
+    §8.1, the same rule as `swarm.api`); escaping would make a line longer than the number the caller checked.
+    """
+    line = json.dumps({"cmd": cmd, **fields}, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8") + b"\n"
+    if len(line) > MAX_LINE:
+        raise ProtocolError(f"{cmd}: line is {len(line)} bytes, the limit is {MAX_LINE}")
+    return line
+
+
 def decode_line(raw: str | bytes) -> dict[str, Any] | None:
     """The JSON object in a received line (terminator already removed), or None.
 

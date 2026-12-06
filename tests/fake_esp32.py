@@ -1,4 +1,4 @@
-"""Device-side simulator of the ESP32 UART contract v1 (docs/contracts/esp32_uart_protocol.md) behind a pty.
+"""Device-side simulator of the ESP32 UART contract v1 and v2 (docs/contracts/esp32_uart_protocol.md) behind a pty.
 
     fake = FakeEsp32(Mode(drop_ack_once_seq=2))
     fake.start()                    # fake.port is the pty slave path: open it with pyserial like a real UART
@@ -9,13 +9,25 @@ The device side is written independently of swarm.esp32 (own frame parser, own C
 code is not mirrored here. It also watches the line speed the host sets on the pty (termios) and treats data sent at
 the wrong speed as garbage, in both directions, like a real UART: a host that forgets to switch baud, or to switch
 back, simply does not get through. Timing is scaled down through `Mode` (gap, silence, confirm deadline).
+
+**v2 (mesh, §8, §11):** `FakeEsp32(mesh=True)` reports `proto` 2 and `caps` `["ota","mesh"]` and answers `mesh_config`, `send`,
+`set_state`, `peers` (numbered parts, `rid` echoed) and `status`. It keeps a peer table (`add_peer`, `join_peer`, `lose_peer`; two
+fake peers with `peers=("DRONE_2", "DRONE_3")`) and pushes unsolicited events from the test thread through `emit_rx` (with `to`),
+`emit_peer_state`, `emit_dup_id`, `emit` and the 5 s `status` (`Mode.status_every_s`). Failure modes live in `Mode`: `sent_fail`,
+`no_sent`, `sent_delay_s`, `peers_drop_part`, `peers_dup_part`, `reject_mesh_config`, `stray_peer_state_at_ota_begin`; the
+`uart_drops` counter is an attribute. A mesh command during an OTA answers `error` `busy`; `reset()` is an unsolicited `hello`
+that also forgets the mesh state, as the firmware does (`mesh_config` is not stored). `proto=2, caps=["ota"]` is a firmware whose
+radio failed (mesh commands answer `busy`); the default (`proto` 1, no mesh) answers them `unknown_cmd`, like a v1 firmware.
+Tests read `commands`, `raw_lines` (the bytes of every line the host sent), `sends`, `states` and `mesh_cfg`.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
+import queue
 import re
 import select
 import struct
@@ -30,6 +42,13 @@ from typing import Any
 BAUD_CONSTANTS = {getattr(termios, f"B{b}"): b for b in (9600, 38400, 57600, 115200, 230400, 460800, 921600)}
 ALLOWED_BAUDS = (115200, 230400, 460800, 921600)
 ID_PATTERN = re.compile(r"^[A-Z0-9_]{1,16}$")
+MESH_CMDS = ("mesh_config", "send", "set_state", "peers", "status")
+MAX_DATA_BYTES = 180
+MESH_DEFAULTS = {"channel": 1, "tx_power_dbm": 8, "state_hz": 5, "state_max_age_ms": 500, "peer_timeout_ms": 3000, "announce_ms": 1000}
+MESH_RANGES = {"channel": (1, 13), "tx_power_dbm": (2, 20), "state_hz": (1, 10), "state_max_age_ms": (100, 5000),
+               "peer_timeout_ms": (1000, 10000), "announce_ms": (200, 5000)}
+# The radio driver quantises the TX power (contract §8.1, ESP-IDF 5.5.3): the requested dBm -> the effective whole dBm.
+TX_POWER_EFFECTIVE = {2: 0, 3: 0, 8: 7, 16: 15, 19: 18, 20: 18}
 
 
 @dataclass
@@ -68,6 +87,16 @@ class Mode:
     gap_s: float = 0.2  # inter-byte gap that resets the frame parser (contract: 200 ms)
     ota_silence_s: float = 10.0  # the device aborts an OTA by itself after this much silence
     on_frame: Callable[[int], None] | None = None  # called after frame `seq` was processed (e.g. to raise a signal)
+    # --- v2 mesh (only with FakeEsp32(mesh=True) or proto=2)
+    status_every_s: float | None = None  # unsolicited `status` event period (the firmware: 5 s)
+    sent_delay_s: float = 0.0  # the `sent` line comes this long after `send`
+    sent_fail: str | None = None  # every `send` ends `ok:false` with this reason ("tx_fail", "queue_full", ...)
+    no_sent: bool = False  # `send` is accepted but no `sent` line ever comes
+    peers_per_line: int = 4  # entries per `peers` line (a 512-byte line holds about 4)
+    peers_drop_part: int | None = None  # the first `peers` reply loses this part
+    peers_dup_part: int | None = None  # the first `peers` reply sends this part twice
+    reject_mesh_config: str | None = None  # `mesh_config` answers bad_arg with this field (the radio refused)
+    stray_peer_state_at_ota_begin: bool = False  # one peer_state line between ota_begin and ota_ready (Track F note)
 
 
 @dataclass
@@ -91,8 +120,11 @@ def fw_label(image: bytes) -> str:
 
 class FakeEsp32:
     def __init__(self, mode: Mode | None = None, *, fw: str = "1.0.0", mac: str = "24:6F:28:AA:BB:CC",
-                 drone_id: str = "", initial_image: bytes = b"FW:1.0.0\ninitial") -> None:
+                 drone_id: str = "", initial_image: bytes = b"FW:1.0.0\ninitial", mesh: bool = False, proto: int | None = None,
+                 caps: list[str] | None = None, peers: tuple[str, ...] = ()) -> None:
         self.mode = mode or Mode()
+        self.proto = proto if proto is not None else (2 if mesh else 1)
+        self.caps = caps if caps is not None else (["ota", "mesh"] if mesh else ["ota"])  # reported from proto 2 on
         self.mac = mac
         self.id = drone_id
         self.fw = fw
@@ -110,6 +142,18 @@ class FakeEsp32:
         self.rx_bauds: set[int] = set()
         self.mismatch = 0
         self.errors: list[BaseException] = []
+        # v2 mesh state (the firmware forgets it all in a reset)
+        self.raw_lines: list[bytes] = []  # every line the host sent, as bytes
+        self.mesh_cfg: dict[str, int] = dict(MESH_DEFAULTS)
+        self.peer_table: dict[str, dict[str, Any]] = {}  # id -> {mac, rssi, state, seen (monotonic)}
+        self.sends: list[dict[str, Any]] = []  # accepted `send`s: seq, to, data
+        self.states: list[tuple[float, dict[str, Any]]] = []  # (monotonic time, data) of every `set_state`
+        self.uart_drops = 0
+        self.tx_ok = self.tx_fail = self.rx_count = 0
+        self._sent_seq = 0
+        self._rx_seq = 0
+        self._outbox: queue.SimpleQueue[Any] = queue.SimpleQueue()  # events and calls posted by the test thread, run by the device thread
+        self._next_status: float | None = None
         # internals
         self.dev_baud = 115200
         self.ota: _Ota | None = None
@@ -119,6 +163,8 @@ class FakeEsp32:
         self._ignore_until = 0.0
         self._scheduled: list[tuple[float, Callable[[], None]]] = []
         self._parser = _Parser(self)
+        for index, peer_id in enumerate(peers):
+            self.add_peer(peer_id, mac=f"24:6F:28:00:00:{index + 2:02X}")
         self._master, slave = os.openpty()
         self.port = os.ttyname(slave)
         os.close(slave)  # the pty stays usable while the master is open, and no process but the host holds the slave
@@ -216,6 +262,7 @@ class FakeEsp32:
             self._send({"evt": "ota_error", "reason": "timeout"})
         if self.deadline is not None and now > self.deadline and self.pending:
             self._rollback()
+        self._mesh_tick(now)
 
     # ---- output -------------------------------------------------------------------------------------------------------
 
@@ -235,11 +282,19 @@ class FakeEsp32:
         self._write(json.dumps(obj, separators=(",", ":")).encode() + b"\r\n")  # the firmware may send CRLF
 
     def _device_fields(self, with_uptime: bool) -> dict[str, Any]:
-        fields: dict[str, Any] = {"proto": 1, "fw": self.fw, "sha256": "" if (self.mode.info_sha_empty and self.flashed is None) else self.sha, "id": self.id,
+        fields: dict[str, Any] = {"proto": self.proto, "fw": self.fw, "sha256": "" if (self.mode.info_sha_empty and self.flashed is None) else self.sha, "id": self.id,
                                   "mac": self.mac, "partition": self.partition, "ota_pending": self.pending}
+        if self.proto >= 2:
+            fields["caps"] = list(self.caps)
         if with_uptime:
             fields["uptime_ms"] = int((time.monotonic() - self.boot_t) * 1000)
         return fields
+
+    def _reply(self, cmd: dict[str, Any], obj: dict[str, Any]) -> None:
+        """A direct reply: the ESP32 copies the request's `rid` (contract §2)."""
+        if "rid" in cmd:
+            obj = {**obj, "rid": cmd["rid"]}
+        self._send(obj)
 
     # ---- commands -------------------------------------------------------------------------------------------------------
 
@@ -252,8 +307,15 @@ class FakeEsp32:
             self._send({"evt": "error", "reason": "bad_json"})
             return
         self.commands.append(cmd)
+        self.raw_lines.append(bytes(line))
         name = cmd["cmd"]
         handler = getattr(self, f"cmd_{name}", None)
+        if name in MESH_CMDS:
+            if self.proto < 2:
+                handler = None  # a v1 firmware does not know the mesh commands
+            elif self.ota is not None or "mesh" not in self.caps:
+                self._reply(cmd, {"evt": "error", "reason": "busy", "cmd": name})  # mesh paused (OTA) or no radio
+                return
         if handler is None:
             self._send({"evt": "error", "reason": "unknown_cmd", "cmd": name})
         else:
@@ -263,10 +325,10 @@ class FakeEsp32:
         self._info_seen += 1
         if self._info_seen <= self.mode.silent_info_count:
             return
-        self._send({"evt": "info", **self._device_fields(True)})
+        self._reply(_cmd, {"evt": "info", **self._device_fields(True)})
 
-    def cmd_ping(self, _cmd: dict[str, Any]) -> None:
-        self._send({"evt": "pong", "uptime_ms": int((time.monotonic() - self.boot_t) * 1000)})
+    def cmd_ping(self, cmd: dict[str, Any]) -> None:
+        self._reply(cmd, {"evt": "pong", "uptime_ms": int((time.monotonic() - self.boot_t) * 1000)})
 
     def cmd_set_id(self, cmd: dict[str, Any]) -> None:
         value = cmd.get("id")
@@ -274,7 +336,7 @@ class FakeEsp32:
             self._send({"evt": "error", "reason": "bad_arg", "cmd": "set_id", "field": "id"})
             return
         self.id = value
-        self._send({"evt": "id", "id": value})
+        self._reply(cmd, {"evt": "id", "id": value})
 
     def cmd_reboot(self, _cmd: dict[str, Any]) -> None:
         self._send({"evt": "rebooting"})
@@ -300,6 +362,8 @@ class FakeEsp32:
             grant_chunk = m.ready_chunk
         self.events.append("ota_begin")
         self.ota = _Ota(size=size, sha=sha, chunk=grant_chunk, baud=grant_baud)
+        if m.stray_peer_state_at_ota_begin and self.proto >= 2:  # a line the ESP32 had already started writing
+            self._send({"evt": "peer_state", "from": "DRONE_9", "mac": "24:6F:28:00:00:09", "rssi": -60, "age_ms": 5, "data": {"sv": 1}})
         self._send({"evt": "ota_ready", "baud": grant_baud, "chunk": grant_chunk})
         self.dev_baud = grant_baud if grant_baud in BAUD_CONSTANTS.values() else self.dev_baud  # switch after the reply went out
 
@@ -399,6 +463,174 @@ class FakeEsp32:
         self.ota = None
         self.dev_baud = 115200
 
+    # ---- v2 mesh (contract §8) ------------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _size(data: Any) -> int:
+        return len(json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+
+    def _error(self, cmd: dict[str, Any], reason: str, field: str | None = None) -> None:
+        obj: dict[str, Any] = {"evt": "error", "reason": reason, "cmd": cmd["cmd"]}
+        if field is not None:
+            obj["field"] = field
+        self._reply(cmd, obj)
+
+    def cmd_mesh_config(self, cmd: dict[str, Any]) -> None:
+        new = dict(self.mesh_cfg)
+        for name, (low, high) in MESH_RANGES.items():
+            if name in cmd:
+                value = cmd[name]
+                if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+                    self._error(cmd, "bad_arg", name)
+                    return
+                new[name] = value
+        if new["peer_timeout_ms"] < 2 * new["announce_ms"]:
+            self._error(cmd, "bad_arg", "peer_timeout_ms")
+            return
+        if self.mode.reject_mesh_config is not None:
+            self._error(cmd, "bad_arg", self.mode.reject_mesh_config)
+            return
+        self.mesh_cfg = new
+        self._reply(cmd, {"evt": "mesh_config", **self._effective_cfg()})
+
+    def _effective_cfg(self) -> dict[str, int]:
+        cfg = dict(self.mesh_cfg)
+        cfg["tx_power_dbm"] = TX_POWER_EFFECTIVE.get(cfg["tx_power_dbm"], cfg["tx_power_dbm"])
+        return cfg
+
+    def cmd_send(self, cmd: dict[str, Any]) -> None:
+        if not self.id:
+            self._error(cmd, "bad_arg", "id")
+            return
+        to, data = cmd.get("to"), cmd.get("data")
+        if not isinstance(to, str) or not to:
+            self._error(cmd, "bad_arg", "to")
+            return
+        if not isinstance(data, dict):
+            self._error(cmd, "bad_arg", "data")
+            return
+        self._sent_seq = self._sent_seq % 0xFFFF + 1
+        seq = self._sent_seq
+        if self._size(data) > MAX_DATA_BYTES:
+            ok, reason = False, "too_big"
+        elif self.mode.sent_fail is not None:
+            ok, reason = False, self.mode.sent_fail
+        elif to != "*" and self.peer_table.get(to, {}).get("state") != "active":
+            ok, reason = False, "no_peer"
+        else:
+            ok, reason = True, None
+        self.sends.append({"seq": seq, "to": to, "data": data})
+        if ok:
+            self.tx_ok += 1
+        else:
+            self.tx_fail += 1
+        if self.mode.no_sent:
+            return
+        line = {"evt": "sent", "seq": seq, "ok": ok, "reason": reason}
+        if self.mode.sent_delay_s > 0:
+            self._schedule(self.mode.sent_delay_s, lambda: self._reply(cmd, line))
+        else:
+            self._reply(cmd, line)
+
+    def cmd_set_state(self, cmd: dict[str, Any]) -> None:
+        if not self.id:
+            self._error(cmd, "bad_arg", "id")
+        elif not isinstance(cmd.get("data"), dict):
+            self._error(cmd, "bad_arg", "data")
+        elif self._size(cmd["data"]) > MAX_DATA_BYTES:
+            self._error(cmd, "too_big")
+        else:
+            self.states.append((time.monotonic(), cmd["data"]))  # no reply, by contract
+
+    def cmd_peers(self, cmd: dict[str, Any]) -> None:
+        now = time.monotonic()
+        table = sorted(self.peer_table.items(), key=lambda item: (item[1]["state"] != "active", -item[1]["seen"]))  # active first, newest first
+        entries = [{"id": peer_id, "mac": p["mac"], "rssi": p["rssi"], "last_seen_ms": int((now - p["seen"]) * 1000), "state": p["state"]}
+                   for peer_id, p in table]
+        size = max(1, self.mode.peers_per_line)
+        chunks = [entries[i:i + size] for i in range(0, len(entries), size)] or [[]]
+        lines = [{"evt": "peers", "part": index + 1, "parts": len(chunks), "peers": chunk} for index, chunk in enumerate(chunks)]
+        first = ("peers", 0) not in self._once
+        self._once.add(("peers", 0))
+        if first and self.mode.peers_drop_part is not None:
+            lines = [line for line in lines if line["part"] != self.mode.peers_drop_part]
+        if first and self.mode.peers_dup_part is not None:
+            lines = [x for line in lines for x in ([line, line] if line["part"] == self.mode.peers_dup_part else [line])]
+        for line in lines:
+            self._reply(cmd, line)
+
+    def cmd_status(self, cmd: dict[str, Any]) -> None:
+        self._reply(cmd, self._status_event())
+
+    def _status_event(self) -> dict[str, Any]:
+        cfg = self._effective_cfg()
+        return {"evt": "status", "peers": sum(1 for p in self.peer_table.values() if p["state"] == "active"), "tx_ok": self.tx_ok,
+                "tx_fail": self.tx_fail, "rx": self.rx_count, "uart_drops": self.uart_drops, "state_stale": 0, "channel": cfg["channel"],
+                "tx_power_dbm": cfg["tx_power_dbm"], "uptime_ms": int((time.monotonic() - self.boot_t) * 1000)}
+
+    def _mesh_tick(self, now: float) -> None:
+        while True:  # what the test thread posted: events (dict) or calls
+            try:
+                item = self._outbox.get_nowait()
+            except queue.Empty:
+                break
+            if callable(item):
+                item()
+            elif self.ota is None:  # the mesh is paused during an OTA: no mesh UART events
+                self._send(item)
+        every = self.mode.status_every_s
+        if every is None or self.proto < 2 or "mesh" not in self.caps or self.ota is not None:
+            return
+        if self._next_status is None:
+            self._next_status = now + every
+        elif now >= self._next_status:
+            self._next_status = now + every
+            self._send(self._status_event())
+
+    # ---- v2: what the tests drive from their own thread ---------------------------------------------------------------------
+
+    def add_peer(self, peer_id: str, mac: str | None = None, rssi: int = -50, state: str = "active", age_s: float = 0.1) -> None:
+        mac = mac or f"24:6F:28:00:01:{len(self.peer_table) + 1:02X}"
+        self.peer_table[peer_id] = {"mac": mac, "rssi": rssi, "state": state, "seen": time.monotonic() - age_s}
+
+    def join_peer(self, peer_id: str, mac: str | None = None, rssi: int = -50) -> None:
+        """The peer appears: it is in the table and a `peer` `joined` event goes out."""
+        self.add_peer(peer_id, mac, rssi)
+        self.emit({"evt": "peer", "from": peer_id, "mac": self.peer_table[peer_id]["mac"], "state": "joined"})
+
+    def lose_peer(self, peer_id: str) -> None:
+        """Not heard for `peer_timeout_ms`: it stays in the table as `lost` and a `peer` `lost` event goes out."""
+        peer = self.peer_table[peer_id]
+        peer["state"] = "lost"
+        self.emit({"evt": "peer", "from": peer_id, "mac": peer["mac"], "state": "lost"})
+
+    def emit(self, obj: dict[str, Any]) -> None:
+        """Send an unsolicited line (from any thread; the device thread writes it)."""
+        self._outbox.put(obj)
+
+    def emit_rx(self, from_id: str, data: dict[str, Any], to: str | None = "*", rssi: int = -50) -> None:
+        self._rx_seq += 1
+        self.rx_count += 1
+        mac = self.peer_table.get(from_id, {}).get("mac", "24:6F:28:00:09:09")
+        line: dict[str, Any] = {"evt": "rx", "from": from_id, "mac": mac, "rssi": rssi, "seq": self._rx_seq, "data": data}
+        if to is not None:
+            line = {"evt": "rx", "from": from_id, "to": to, **{k: v for k, v in line.items() if k not in ("evt", "from")}}
+        self.emit(line)
+
+    def emit_peer_state(self, from_id: str, data: dict[str, Any], age_ms: int = 20, rssi: int = -50) -> None:
+        mac = self.peer_table.get(from_id, {}).get("mac", "24:6F:28:00:09:09")
+        self.emit({"evt": "peer_state", "from": from_id, "mac": mac, "rssi": rssi, "age_ms": age_ms, "data": data})
+
+    def emit_dup_id(self, peer_id: str, mac: str) -> None:
+        self.emit({"evt": "error", "reason": "dup_id", "id": peer_id, "mac": mac})
+
+    def reset(self, reason: str = "ext") -> None:
+        """An ESP32 reset the Pi did not ask for (EN pulse, brownout, panic): an unsolicited `hello`, all mesh state gone."""
+        self._outbox.put(lambda: self._boot(reason))
+
+    def last_state(self) -> dict[str, Any] | None:
+        return self.states[-1][1] if self.states else None
+
     # ---- reboot / rollback -------------------------------------------------------------------------------------------------
 
     def _schedule(self, delay: float, fn: Callable[[], None]) -> None:
@@ -408,6 +640,11 @@ class FakeEsp32:
         self.dev_baud = 115200
         self.ota = None
         self.boot_t = time.monotonic()
+        self.mesh_cfg = dict(MESH_DEFAULTS)  # `mesh_config` is not stored in NVS; the peer table and the state are RAM
+        self.peer_table.clear()
+        self.states.clear()
+        self._sent_seq = 0
+        self._next_status = None if self.mode.status_every_s is None else time.monotonic() + self.mode.status_every_s
         if new_image is not None:
             self._previous = (self.fw, self.sha, self.partition)
             self.flashed = new_image

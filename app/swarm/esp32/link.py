@@ -116,6 +116,16 @@ class Link:
         if data:
             self._feed(data)
 
+    def poll(self) -> list[dict[str, Any]]:
+        """One read (blocks at most the port's read timeout), then every complete event received so far.
+
+        For a service loop that serves several things at once; `wait` and `request` are for the one-shot tools.
+        """
+        self._pump()
+        events = list(self._queue)
+        self._queue.clear()
+        return events
+
     # ---- events ----------------------------------------------------------------------------------------------
 
     def wait(self, accept: Accept, timeout: float) -> dict[str, Any] | None:

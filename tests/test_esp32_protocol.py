@@ -63,3 +63,20 @@ def test_decode_line_drops_over_long_lines():
                                              ("drone_1", False), ("DRONE 1", False), ("DRONE-1", False), ("DRONE_1\n", False)])
 def test_id_pattern(value, expected):
     assert protocol.valid_id(value) is expected
+
+
+# ---- UART v2 command encoding (track E: N7) ------------------------------------------------------------------------------
+
+
+def test_encode_cmd_utf8_is_the_same_as_encode_cmd_for_ascii_and_keeps_utf8_raw():
+    assert protocol.encode_cmd_utf8("set_id", id="DRONE_1") == protocol.encode_cmd("set_id", id="DRONE_1")
+    wire = protocol.encode_cmd_utf8("send", to="*", data={"t": "é€"}, rid=3)
+    assert wire == '{"cmd":"send","to":"*","data":{"t":"é€"},"rid":3}\n'.encode()
+    assert b"\\u" in protocol.encode_cmd("send", to="*", data={"t": "é"})  # the v1 encoder escapes: not for `data`
+
+
+def test_encode_cmd_utf8_enforces_the_line_limit_and_rejects_nan():
+    with pytest.raises(protocol.ProtocolError):
+        protocol.encode_cmd_utf8("send", to="*", data={"t": "x" * 600})
+    with pytest.raises(ValueError):
+        protocol.encode_cmd_utf8("send", to="*", data={"t": float("nan")})
