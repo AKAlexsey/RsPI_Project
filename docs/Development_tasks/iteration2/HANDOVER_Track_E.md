@@ -1,6 +1,27 @@
 # Track E handover (ToF, ESP32 link, API)
 
-## Current state: N7 PAUSED by the user (2026-12-06 12:15 CET, break). Read this section first.
+## Current state (2026-12-06 evening): N7 DONE and merged (`3bddee9`). Track E is idle.
+
+E0, N4, N8a, N8b and N7 are all merged in `automate-setup`. No Track E agent is running, `drone1.lock` is free, and
+laptop board B (`LAPTOP_A`, usb-0:2) is free.
+
+**Open Track E items (each one needs the user's go-ahead):**
+1. **should-fix (`app_deploy`, shared):** the first start of a new package dir creates `__pycache__/` inside it. That
+   changes the directory mtime, so the next rsync (`--times`) reports `changed` and restarts the services. Fix with
+   `--omit-dir-times` in `app_deploy_rsync_opts`, or with `PYTHONPYCACHEPREFIX` for the services. Evidence:
+   `N7_20261206_112627/setup2.log`, and the developer's dir-ctime notes in `N7_finish_20261206_185356`.
+2. **N4 calibration** once the ToF sensors are mounted: the hand test, the flat-wall test and the zone order. Also the
+   `i2c_baudrate` choice (15.1 Hz per sensor at 1 MHz).
+3. **The fc side of the API against Track D:** the reads with the real `swarm-fc` (D3 is merged, not yet run through
+   `api_read`), and the writes after D4 (FC disarmed, `not_guided`).
+4. **N11:** docs (CONFIGURATION, DIAGNOSTICS, the port registry for `*.cmd.sock`, a `swarm.api` usage page) and the
+   end-to-end check.
+5. **Doc nits:** UART §8.2 `status` carries `time_offset_ms`; a plain `esp32ctl reset` only pulses EN and works while
+   `swarm-comm` runs.
+
+The text below is the paused-state record (history).
+
+## (History) N7 PAUSED by the user (2026-12-06 12:15 CET, break)
 
 **Done so far:** E0, N4, N8a and N8b are merged in `automate-setup`. N7 is almost done but **not READY and not merged**.
 
