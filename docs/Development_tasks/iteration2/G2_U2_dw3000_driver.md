@@ -175,3 +175,24 @@ user's OK.
 
 **Step 2 image** (identical binary): `…/g2b_step1/images/firmware.bin`, `292b134`, 692,912 bytes, sha256
 `37df821759339b15f6178a8cb6af43675755438703165e46a812198329a6b237`.
+
+## 12. G2b step 2 result and U2 approval (architect, 2026-12-07): passed
+`292b134` on drone1, flashed and restored by the user with `make flash`. Evidence
+`swarm-coord/handover/U2_20261207/g2b_step2/`.
+
+- **`verify`:** 118 PASS, 3 WARN (UWB, no module), 0 FAIL: before the flash, on the candidate, and after the restore.
+- **On the candidate:** fw/id/MAC right, no `"uwb"` cap, `status.uwb.state` `absent`; `swarm-comm` 0 errors, 0
+  restarts; mesh with board B (`edad59c`) both ways, unicast and broadcast all delivered; one EN reset recovered by
+  itself; 10-minute soak, no restart, `tx_fail` 0, `uart_drops` 0; `fc` and `tof` unaffected.
+- **Not testable on drone1** (`swarm-comm` owns the UART): `uwb_status`, `uwb_config` → `no_uwb` (both passed on boards
+  A/B with the same image) and the running sha256 (the Pi's flash record matches the image).
+- **Restored:** drone1 on `edad59c` (image sha256 `6f4e0b71…`), `inventory/collected/drone1.yml` unchanged again.
+
+**U2 APPROVED** on `track/G` `292b134`. The module-present path is unproven until U3. The merge into firmware `main`
+(`--ff-only`) waits for the user's OK.
+
+**Carried to G3:** §8 items 1–4; the stale README "UWB ranging" sentence.
+
+**Seen on drone1, not tied to this firmware, not investigated** (for tracks D and E): all five ToF sensors stale once
+for under 1 s (18:53:02); FC battery `remaining_pct` 67 → 0 at about 24.9 V; PreArm "Compass 1 not healthy" and
+"RC not found".
