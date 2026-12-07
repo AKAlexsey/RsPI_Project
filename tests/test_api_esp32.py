@@ -42,9 +42,15 @@ def settle(publish, ready, timeout_s=3.0):
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         publish()
-        if ready():
-            return
-        time.sleep(0.03)
+        # Give the subscriber thread time to ingest what was just published before judging: checked right after a burst,
+        # `ready` can see the thread still mid-burst (under load it stays one step behind on every round).
+        grace = min(time.monotonic() + 0.25, deadline)
+        while True:
+            if ready():
+                return
+            if time.monotonic() >= grace:
+                break
+            time.sleep(0.005)
     raise AssertionError("condition not reached in time")
 
 
