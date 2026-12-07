@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import pathlib
+import threading
 import time
 
 import pytest
@@ -103,10 +104,21 @@ def test_sends_print_the_sent_line_and_go_out_as_utf8(peer, fake_device, capsys)
 
 def test_watch_prints_the_events_with_a_time_and_sends_the_state_at_state_hz(peer, fake_device, capsys):
     fake = fake_device(Mode(status_every_s=0.2), mesh=True, drone_id="LAPTOP_A", peers=("DRONE_1",))
-    fake.emit_rx("DRONE_1", {"hello": "back"}, to="LAPTOP_A")
-    fake.emit_peer_state("DRONE_1", {"sv": 1, "id": "DRONE_1", "fc": False})
-    fake.lose_peer("DRONE_1")
+
+    def emit_once_the_tool_talks():
+        # The tool drains the port right after opening it (stale input is dropped on purpose), so events emitted before
+        # that are lost: wait for its first command (`info`), which comes after the drain.
+        deadline = time.monotonic() + 5
+        while not fake.commands and time.monotonic() < deadline:
+            time.sleep(0.005)
+        fake.emit_rx("DRONE_1", {"hello": "back"}, to="LAPTOP_A")
+        fake.emit_peer_state("DRONE_1", {"sv": 1, "id": "DRONE_1", "fc": False})
+        fake.lose_peer("DRONE_1")
+
+    emitter = threading.Thread(target=emit_once_the_tool_talks, daemon=True)
+    emitter.start()
     rc = peer.main(["--port", fake.port, "--state", '{"sv":1,"id":"LAPTOP_A"}', "--state-hz", "10", "--watch", "0.8"])
+    emitter.join(5)
     assert rc == 0
     out = capsys.readouterr().out
     events = lines(out)
