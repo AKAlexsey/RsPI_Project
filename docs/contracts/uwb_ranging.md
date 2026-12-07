@@ -2,6 +2,7 @@
 
 > **Status: approved by the user on 2026-12-06** (milestone U0, plan
 > [02_Iteration2_plan.md](../Development_tasks/02_Iteration2_plan.md) §4b). Version 1.
+> **Amended 2026-12-07 (user):** `max_range_m` range 5–60 (§5); the report keeps millimetres.
 > **Binding for:** Track G (ESP32 firmware) and Track E (Pi side, U5).
 > **Owner:** architect. Tracks don't edit this file; they propose changes on the board.
 > **Where the rules live:**
@@ -158,7 +159,7 @@ An IEEE 802.15.4 data frame. Frame control `0x8841`: data, PAN ID compression, 1
 | `ant_delay` | 16385 | 15000–17500 | DW3000 time units, the same value for TX and RX. **Per board**, from calibration (U3) |
 | `filter_n` | 5 | 1–15 | 1 = no median |
 | `gate_m` | 1.0 | 0.1–10 | |
-| `max_range_m` | 60 | 5–200 | |
+| `max_range_m` | 60 | 5–60 | A reading above it is a measurement error and is dropped. The upper limit stays below what `RANGE_REPORT` can carry (uint16 mm, 65.534 m), so a long range is always reported as an error, never cut off by the field size (user, 2026-12-07). The modules' real range is expected to be a few tens of metres |
 | `report_hz` | 5 | 1–5 | Rate of the `ranges` UART line. **≤ 5 while the link is at 115200** (§6.4) |
 
 ## 6. UART additions (become UART contract v2.1; additive, `proto` stays 2)

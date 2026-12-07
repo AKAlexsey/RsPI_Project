@@ -105,6 +105,18 @@ Two frames that overlap in air time at one receiver = **collision**: both are lo
   schedule's epoch comes from `sw_uwb_follow_next_epoch`. The **switch-over** must be collision-free (G1b).
 - **Q4:** filter resync after 5 consecutive outliers: accepted (otherwise a real jump, or `filter_n = 1`, locks a
   peer out). README documents it.
-- **Q5:** `RANGE_REPORT` carries uint16 mm, so ≥ 65.535 m is sent as invalid. Contract clarification proposed:
-  `max_range_m` range 5–65.
+- **Q5 (user, 2026-12-07):** `max_range_m` range is **5–60** (contract §5 amended), default 60; `RANGE_REPORT` keeps
+  millimetres. `sw_uwb_cfg` validation must follow (G1c).
 - **Q6:** extra decoder rejections (non-ascending MACs, slot index ≥ 8, src == dst): accepted.
+
+## 8. Architect decisions after G1b (2026-12-07)
+- **Switch-over:** future epoch + burst, and silence when the held schedule disagrees with the node's own view:
+  accepted. The residual case (a node misses the whole burst **and** still sees the old participant set, i.e. an
+  asymmetric link) is accepted as documented, bounded by `sched_ms`. S4 in G1c must show 0 collisions with the whole
+  burst lost at one node (symmetric visibility) and must **report** the asymmetric case's collision count.
+- **Owner (G1b Q1):** the code uses the lowest MAC among ranging-capable live nodes (contract §4 says the time-base
+  reference). Kept for G1c; contract change proposed to the user.
+- **G1b Q2–Q7** (`tx_stamp` exactness, events serialised with the tick, slot fit, tick ≤ `slot_ms`, report queue,
+  no schedule without time sync): accepted; U2 must honour Q2, Q3 and Q5 on the ESP32.
+- **Coverage targets must fail when a test fails.** `./run_cov | tail -N` hides the exit code; that is how 168 G1a
+  failures in `coverage-uwb` went unnoticed by the developer and the architect. Fix `coverage-uwb` in G1c.
