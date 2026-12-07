@@ -188,8 +188,8 @@ user's OK.
   A/B with the same image) and the running sha256 (the Pi's flash record matches the image).
 - **Restored:** drone1 on `edad59c` (image sha256 `6f4e0b71…`), `inventory/collected/drone1.yml` unchanged again.
 
-**U2 APPROVED** on `track/G` `292b134`. The module-present path is unproven until U3. The merge into firmware `main`
-(`--ff-only`) waits for the user's OK.
+**U2 APPROVED** on `track/G` `292b134`. The module-present path is unproven until U3. **Merged** into firmware `main`
+(`--ff-only`, user OK, 2026-12-07), not pushed.
 
 **Carried to G3:** §8 items 1–4; the stale README "UWB ranging" sentence.
 
