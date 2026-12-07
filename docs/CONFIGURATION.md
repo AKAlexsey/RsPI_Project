@@ -133,6 +133,7 @@ Every role after `common`/`boot_config` runs only if its flag is `true`.
 | `mavlink_router` | `true` | mavlink-router build + service **(after A2)** | Role skipped; nothing is uninstalled |
 | `python_env` | `true` | venv + Python packages | Role skipped; nothing is uninstalled |
 | `esp32` | `true` | `esp32ctl`, ESP32 flash and identity | Role skipped |
+| `tof` | `true` | `/etc/swarm/tof.yaml` for `swarm-tof` (sensor list and poses), verify rows | Role skipped; the file stays |
 | `app_deploy` | `true` | Copy `app/` to the Pi | Role skipped |
 | `services` | `true` | systemd units, `swarm.target` | Role skipped; existing units stay and keep running |
 | `wifi_guard` | `true` | Wi-Fi flight guard **(after M7)**. Installing it changes nothing on its own: behaviour comes from `wifi_guard_mode` | Role skipped |
@@ -161,13 +162,79 @@ Only the three boot-file roles undo their change when switched off. For the othe
 The firmware files in `firmware/esp32/` are local only (gitignored). Track C publishes them in
 `swarm-coord/firmware/esp32/`.
 
+#### 6.3.1 ESP32 mesh (`swarm-comm`, role defaults in `roles/esp32/defaults/main.yml`)
+
+These values are rendered into `/etc/swarm/esp32.env` as `ESP32_MESH_*`. `swarm-comm` sends them to the ESP32 as UART
+`mesh_config` after every ESP32 reset, because the firmware doesn't store them. A change restarts `swarm-comm`. **Every
+drone and the laptop board must use the same `esp32_mesh_channel`.** The ranges are checked by an assert before
+anything is written.
+
+| Variable | Default | Values | What it configures |
+|---|---|---|---|
+| `esp32_mesh_channel` | `1` | 1–13 | ESP-NOW Wi-Fi channel. A band edge keeps clear of the access point |
+| `esp32_mesh_tx_power_dbm` | `8` | 2–20 | Requested TX power. The driver quantises it, so `esp32.status.tx_power_dbm` shows the applied value (8 → 6 on drone1) |
+| `esp32_mesh_state_hz` | `5` | 1–10 | How often this drone's state v1 is broadcast |
+| `esp32_mesh_state_max_age_ms` | `500` | 100–5000 | The firmware stops broadcasting a state older than this (for example when `swarm-comm` dies) |
+| `esp32_mesh_peer_timeout_ms` | `3000` | 1000–10000, at least 2 × `announce_ms` | A peer with no traffic for this long becomes `lost` |
+| `esp32_mesh_announce_ms` | `1000` | 200–5000 | Interval of the mesh ANNOUNCE |
+
+The mesh **id** (`DRONE_1`, ...) is not a knob here. It comes from `drone_id` (host_vars) and is written by the `esp32`
+role (`esp32ctl set-id`), never by `swarm-comm`.
+
+#### 6.3.2 UWB ranging (`swarm-comm`, U5; contract [uwb_ranging.md](contracts/uwb_ranging.md) §5, §8)
+
+These values are rendered into `esp32.env` as `ESP32_UWB_*`. They are sent as UART `uwb_config` after every ESP32
+reset, **only** to firmware that reports the `"uwb"` capability; older firmware gets nothing. **All drones must use the
+same values, except `ant_delay`.**
+
+| Variable | Default | Values | What it configures |
+|---|---|---|---|
+| `esp32_uwb_enable` | `true` | bool | `false` = the module stays idle and the drone doesn't take part in ranging |
+| `esp32_uwb_channel` | `9` | 5, 9 | UWB channel |
+| `esp32_uwb_slot_ms` | `10` | 5–50 | One ranging slot per pair of drones |
+| `esp32_uwb_guard_ms` | `2` | 1–10, below `slot_ms / 2` | Guard time at the start of a slot |
+| `esp32_uwb_sched_ms` | `1000` | 200–5000 | How often the schedule owner broadcasts the schedule |
+| `esp32_uwb_reply_delay_us` | `1500` | 500–5000 | DS-TWR reply delay |
+| `esp32_uwb_ant_delay` | `16385` | 15000–17500 | **Per board**, from calibration. Set it in `host_vars/droneN.yml` |
+| `esp32_uwb_filter_n` | `5` | 1–15 | Median filter length (1 = none) |
+| `esp32_uwb_gate_m` | `1.0` | 0.1–10 | A sample this far from the median is dropped (`outlier`) |
+| `esp32_uwb_max_range_m` | `60` | 5–60 | Longer readings are treated as errors |
+| `esp32_uwb_report_hz` | `5` | 1–5 | Rate of the `ranges` line, and so of `esp32.ranges`. At most 5 while the UART is 115200 |
+| `esp32_uwb_require` | `false` | bool | `true`: a missing module makes `esp32.service` `degraded` and `make verify` FAIL. `false`: WARN |
+| `esp32_uwb_verify_listen_s` | `3` | seconds | How long `make verify` listens for ranges |
+
 ### 6.4 I2C / ToF
 
 | Variable | Default | Values | What it configures |
 |---|---|---|---|
-| `i2c_baudrate` | `400000` | `100000`, `400000`, `1000000` | I2C bus speed (`dtparam=i2c_arm_baudrate`). **Reboot.** `1000000` may let 5–6 VL53L5CX reach 15 Hz; test it |
+| `i2c_baudrate` | `400000` | `100000`, `400000`, `1000000` | I2C bus speed (`dtparam=i2c_arm_baudrate`). **Reboot.** `1000000` lets 5–6 VL53L7CX reach about 15 Hz each (measured 15.1 Hz); not enabled yet |
 | `i2c_expected_addresses` | `["0x70"]` | list of hex strings | Devices `make verify` expects on the bare bus (the TCA9548A mux) |
 | `i2c_require_devices` | `false` | `true`, `false` | `false`: a missing device is WARN (harness unplugged). `true`: FAIL |
+
+**ToF sensors (`swarm-tof`, N4; contract [swarm_bus.md](contracts/swarm_bus.md) §5.1).** The fleet values are in the
+`# track E: N4` block of `group_vars/drones/main.yml`. The `tof` role renders them into `/etc/swarm/tof.yaml`, checks the
+file with the service's own validator (`tof_config.py`), and `swarm-tof` reads it at start-up.
+
+| Variable | Default | What it configures |
+|---|---|---|
+| `tof_sensors` | 6 entries, channels 0–5 (channel 5 `enabled: false`) | One entry per sensor: `name`, mux `channel`, `enabled`, `pos_m` [forward, right, up] in metres, `yaw_deg` (0 = forward, clockwise positive), `pitch_deg` (+90 = up), `roll_deg`. Optional per-sensor overrides: `res`, `hz`, `fov_deg`, `max_range_m`, `min_range_m`. **The current poses are placeholders: the sensors are not mounted yet** |
+| `tof_defaults` | `res: 4`, `hz: 15`, `fov_deg: [60, 60]`, `max_range_m: 4.0`, `min_range_m: 0.02` | Applied to every sensor that doesn't set its own. `res` 4 (4×4) or 8 (8×8). The driver limit is 60 Hz at 4×4 and 15 Hz at 8×8 |
+| `tof_obstacle_band_m` | `0.5` | Height band around the reference point. Only zones inside it count for the horizontal sectors |
+| `tof_obstacles_hz` | `10` | Rate of `tof.obstacles` |
+| `tof_retry_s` | `30` | How often a missing sensor is probed again |
+| `tof_require_sensors` | `false` (role default) | `true`: a degraded `tof.service` is FAIL in `make verify`. `false`: WARN |
+| `tof_init_timeout_s`, `tof_init_attempts`, `tof_max_i2c_errors` | `30`, `2`, `5` (role defaults) | Bring-up safety nets for one sensor |
+
+- **Horizontal vs vertical:** a sensor with `|pitch_deg|` over 45 is vertical. Vertical sensors feed
+  `up_min_m`/`down_min_m`; the others each make one sector.
+- **Keep the list order.** Disable a broken sensor with `enabled: false` rather than deleting it, so the sensor
+  indices never shift.
+- **Trying a value on the Pi:**
+  1. edit `/etc/swarm/tof.yaml`;
+  2. run `swarm-run tof_config.py` to validate it;
+  3. run `sudo systemctl restart swarm-tof`.
+
+  The next `make setup` puts the inventory values back, so make permanent changes in group_vars or host_vars.
 
 ### 6.5 Flight controller (USB)
 
