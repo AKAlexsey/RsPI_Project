@@ -121,3 +121,16 @@ Two frames that overlap in air time at one receiver = **collision**: both are lo
   no schedule without time sync): accepted; U2 must honour Q2, Q3 and Q5 on the ESP32.
 - **Coverage targets must fail when a test fails.** `./run_cov | tail -N` hides the exit code; that is how 168 G1a
   failures in `coverage-uwb` went unnoticed by the developer and the architect. Fix `coverage-uwb` in G1c.
+
+## 9. G1 result (architect review, 2026-12-07): APPROVED on `track/G` `d77f891`
+- Architect rerun: make test 8,443,786 checks 0 failures (S1–S6 inside); make fuzz 31,356,268 0 failures;
+  coverage-uwb 528,264 0 failures, ≥ 99.08 % per file; sim-check 23 PASS; tools-test rc 0; pio esp32dev and
+  esp32dev_meshtest 0 warnings (RAM 81,292 B, +720 B vs `edad59c`).
+- **S4 convergence** is measured from the first node that notices the change. A leave can't be seen before
+  `peer_timeout`, and the leaving node is silent anyway, so this is safe: accepted.
+- **S4 residual** (asymmetric visibility): 11 collisions in 1.5 s, then the victim goes silent: accepted (§8).
+- **S3:** with slot grids 3 ms apart only 70 % of slots range (collisions 0). U3 measures the real time-base error;
+  if it is large, `guard_ms`/`slot_ms` grow (contract §4), which matters for U4's ≥ 95 % valid-slot criterion.
+- **Carried to G2:** the `sw_uwb_sched.h` OWNER comment still says "time-base reference" (nit).
+- **For Track F (info):** `make coverage`/`coverage-link` hide test failures (`| tail`); `sim-check` OTA/smoke cases
+  fail under heavy machine load (also on `f1fa29f`, so not G1's doing).

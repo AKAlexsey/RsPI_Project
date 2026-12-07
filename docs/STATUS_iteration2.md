@@ -1,6 +1,6 @@
 # swarm-pi iteration 2: status
 
-Last updated: **2026-12-06** (UWB Track G added). Branch `automate-setup`. Iteration 1 handover: [STATUS.md](STATUS.md).
+Last updated: **2026-12-07** (U1 approved; UWB contract amendments). Branch `automate-setup`. Iteration 1 handover: [STATUS.md](STATUS.md).
 
 - Binding plan: [02_Iteration2_plan.md](Development_tasks/02_Iteration2_plan.md). It holds the goal, the decisions
   D1–D9 and every milestone's acceptance.
@@ -39,7 +39,7 @@ Integrate all systems and build the basic functions:
 | N10 | First velocity program (indoor: 0.5 m/s, 1.5 m) | D | N3, N5, N8 | Not started |
 | N11 | Integration, verify, docs | all | all | Not started |
 | U0 | UWB contract + pin decision G-P1 | architect + user | – | **Done** (user, 2026-12-06): [uwb_ranging.md](contracts/uwb_ranging.md) v1 approved, merged as UART v2.1 §12 and bus §8. G-P1: CS GPIO4, IRQ GPIO34. Drones only, pairwise slots, 5 Hz, information only |
-| U1 | UWB ranging core, pure C + simulator (the only 3–5-node proof for now) | G | U0 | **Ready to start** (no hardware): [G1_U1_ranging_core.md](Development_tasks/iteration2/G1_U1_ranging_core.md) |
+| U1 | UWB ranging core, pure C + simulator (the only 3–5-node proof for now) | G | U0 | **APPROVED 2026-12-07** on `track/G` `d77f891`, merge into firmware `main` waits for the user's OK. S1–S6 pass (S1 max 5.2 mm, S2/S5 RMS 33 mm, S3/S4 0 collisions); coverage ≥ 99 %; pio 0 warnings. [G1_U1_ranging_core.md](Development_tasks/iteration2/G1_U1_ranging_core.md) §9 |
 | U2 | DW3000 driver + HAL; boards without a module behave like `edad59c` | G | U1 | Not started |
 | UH | Solder the 2 modules to laptop boards A/B | **user** | – | Whenever ready; blocks only U3. Board B is N7's peer: post before taking it |
 | U3 | Bring-up + calibration (1/3/5 m) | G + user | U2, UH | Waiting for UH |
