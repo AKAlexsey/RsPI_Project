@@ -18,6 +18,10 @@ app_deploy_excludes:
 # Files keep their source mode (scripts stay executable).
 app_deploy_rsync_opts:
   - --chmod=D0755
+# track E: E1 - never sync directory mtimes. The first start of a new package dir creates __pycache__/ in it and so changes
+# the dir's mtime on the drone; with --times alone the next deploy reset it, reported `changed` and restarted swarm.target
+# (the N7 morning pair showed changed=2). Files keep their mtimes (that is what the change detection relies on).
+  - --omit-dir-times
 
 # `swarm.target` is rendered by the services role (M6). It is restarted after a deploy only if it is active.
 app_deploy_target: "{{ swarm_target }}"
