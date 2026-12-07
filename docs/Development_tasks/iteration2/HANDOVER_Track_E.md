@@ -1,5 +1,14 @@
 # Track E handover (ToF, ESP32 link, API)
 
+## Update 2026-12-07: E1 DONE and merged (`823045e`)
+- `app_deploy` uses `--omit-dir-times`. Proven red/green on drone1: a new `__pycache__` no longer makes the next deploy
+  `changed`. That closes open item 1 below.
+- `drone.fc` reads work against the real `swarm-fc`: status, attitude, battery and gps are fresh. This FC sends no
+  local_position, lidar or flow (no Matek yet). The new read example is `api_fc_check.py`. That closes the read half of
+  open item 3; the writes still wait for D4.
+- **Next (user go, 2026-12-07): E2** (laptop only): seed `drone.fc.events` with the snapshot's last `fc.event`, marked as
+  from the snapshot, and find the intermittent test failure (1 of 3 full runs on the merged tree, test not identified).
+
 ## Current state (2026-12-06 evening): N7 DONE and merged (`3bddee9`). Track E is idle.
 
 E0, N4, N8a, N8b and N7 are all merged in `automate-setup`. No Track E agent is running, `drone1.lock` is free, and
