@@ -1,13 +1,16 @@
 # Handover: Track G (UWB), task G2 / U2, in progress
 
-Written 2026-12-07 12:45 by the architect. **The G2a developer was still running when this was written**, so the
-worktree may be further along than listed here. Check the disk first.
+Written 2026-12-07 by the architect, updated after the user stopped the G2a developer. No agent is working in the
+worktree. The backup holds the final state.
+
+**`make test` is broken in the worktree:** `test/Makefile` (modified) lists `test_uwb_node.c` and `test_uart_uwb.c`,
+which don't exist yet.
 
 ## 1. State
 | Item | State |
 |---|---|
 | G1 (U1) | Done, merged: firmware `main` `7db17bf` |
-| G2a (code, laptop only) | **In progress. Nothing committed.** `track/G` is still at `7db17bf`; all work is untracked files |
+| G2a (code, laptop only) | **In progress. Nothing committed.** `track/G` is still at `7db17bf`; untracked files plus a modified `test/Makefile` |
 | G2a review | Not started |
 | G2b (boards A/B) | Not started. No serial port was opened, nothing flashed; both ports were free at 12:44 |
 | Tests / builds | **None run** on the new code, as far as the evidence folder shows |
@@ -23,16 +26,17 @@ worktree may be further along than listed here. Check the disk first.
 Needed only if the worktree is lost: restore `track/G` from the bundle, then
 `git apply wip_tracked.patch` (skip if empty) and `tar -xzf wip_untracked.tar.gz -C <worktree>`.
 
-## 3. Files present at 12:44 (unreviewed)
+## 3. Files present (unreviewed)
 | Path | Content |
 |---|---|
 | `components/uwb_esp/dw3000/` | Vendored Qorvo driver, `platform/deca_compat.c` + `deca_ull.h`, two licence files |
 | `components/uwb_esp/include/` | `sw_dw_drv.h`, `sw_dw_port.h`, `sw_uwb_node.h` |
 | `components/uwb_esp/` | `sw_dw_drv.c`, `sw_dw_reg.c`, `sw_uwb_node.c` |
 | `components/uwb/include/sw_uwb_status.h` | Status type |
-| `test/uwb_fake_dw.{c,h}` | Fake DW3000 |
+| `test/uwb_fake_dw.{c,h}`, `test/test_uwb_dw.c` | Fake DW3000 and a first test (never run, as far as the evidence shows) |
+| `test/Makefile` | Track G U2 block: builds `uwb_esp` and the vendored driver on the host, warnings off (`-w`) for vendored sources |
 
-**Not there yet:** component `CMakeLists.txt` and Kconfig, the ESP-IDF SPI/GPIO port, host tests using the fake,
+**Not there yet:** component `CMakeLists.txt` and Kconfig, the ESP-IDF SPI/GPIO port, `test_uwb_node.c`, `test_uart_uwb.c`,
 UART v2.1 (`components/link/`, `src/`), `tools/uwb_check.py` + its test, the vendored code's provenance note,
 the README section, any commit.
 
