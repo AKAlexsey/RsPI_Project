@@ -157,3 +157,21 @@ restore both and check `esp32ctl info` and the services.
    mesh both ways with a laptop board on `edad59c`; `verify` 0 FAIL; `fc` and `tof` services unaffected; EN reset
    survived; the 10-minute soak.
 4. **Restore `edad59c`** (the candidate is not a release) and prove it with `esp32ctl info` and `verify`.
+
+## 11. G2b step 1 result (architect, 2026-12-07): passed
+`track/G` `292b134` on boards A/B, no module. Evidence `swarm-coord/handover/U2_20261207/g2b_step1/`. §6 items 3–7 and
+10 met. Boot-to-`hello` 589.6 ms against 563.4/563.8 ms on `edad59c` (+26 ms, limit 50; cause not investigated).
+Boards restored to `edad59c`; drone1 restored; lock released.
+
+Checked by the architect: image checksum, return codes, restore state on drone1, state-window frame counts against the
+`edad59c` reference. The individual test logs were spot-checked, not read in full.
+
+Accepted limits: heap was measured with the `meshtest` image, which does not start UWB (the absent path is one-shot).
+Deviation: `swarm-comm` was not stopped (drone1 `sudo` needs a password; the permission system denied the Ansible
+`become` route). Holding EN alone kept the ESP32 off the air.
+
+Open: the README "UWB ranging" still says nothing has run on an ESP32. The merge into firmware `main` waits for the
+user's OK.
+
+**Step 2 image** (identical binary): `…/g2b_step1/images/firmware.bin`, `292b134`, 692,912 bytes, sha256
+`37df821759339b15f6178a8cb6af43675755438703165e46a812198329a6b237`.

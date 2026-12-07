@@ -40,7 +40,7 @@ Integrate all systems and build the basic functions:
 | N11 | Integration, verify, docs | all | all | Not started |
 | U0 | UWB contract + pin decision G-P1 | architect + user | – | **Done** (user, 2026-12-06): [uwb_ranging.md](contracts/uwb_ranging.md) v1 approved, merged as UART v2.1 §12 and bus §8. G-P1: CS GPIO4, IRQ GPIO34. Drones only, pairwise slots, 5 Hz, information only |
 | U1 | UWB ranging core, pure C + simulator (the only 3–5-node proof for now) | G | U0 | **APPROVED 2026-12-07** on `track/G` `d77f891`, merge into firmware `main` waits for the user's OK. S1–S6 pass (S1 max 5.2 mm, S2/S5 RMS 33 mm, S3/S4 0 collisions); coverage ≥ 99 %; pio 0 warnings. [G1_U1_ranging_core.md](Development_tasks/iteration2/G1_U1_ranging_core.md) §9 |
-| U2 | DW3000 driver + HAL; boards without a module behave like `edad59c` | G | U1 | **G2a (code) approved 2026-12-07** on `track/G` `292b134`, not merged; **G2b (boards A/B) pending**. [Review](Development_tasks/iteration2/G2_U2_dw3000_driver.md) §8 |
+| U2 | DW3000 driver + HAL; boards without a module behave like `edad59c` | G | U1 | **G2a (code) approved 2026-12-07** on `track/G` `292b134`, not merged; **G2b step 1 (boards A/B) passed**, `READY`, merge waits for the user; **step 2 (drone1) pending**. [Review](Development_tasks/iteration2/G2_U2_dw3000_driver.md) §8 |
 | UH | Solder the 2 modules to laptop boards A/B | **user** | – | Whenever ready; blocks only U3. Board B is N7's peer: post before taking it |
 | U3 | Bring-up + calibration (1/3/5 m) | G + user | U2, UH | Waiting for UH |
 | U4 | Two-node ranging + phantom-slot test, UART v2.1, `FW READY` | G | U3 | Waiting for UH |
