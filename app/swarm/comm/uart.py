@@ -15,6 +15,7 @@ it, so the two limits (180 bytes) agree for non-ASCII text.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from typing import Any
 
@@ -225,3 +226,62 @@ def tx_payload(event: dict[str, Any], to: str | None) -> dict[str, Any] | None:
         return None
     reason = event.get("reason")
     return {"seq": seq, "to": to, "ok": event["ok"], "reason": reason if isinstance(reason, str) else None}
+
+
+# ---- track E: U5 - UWB (docs/contracts/uwb_ranging.md §6, §7) -------------------------------------------------------------
+
+STALE_AFTER_MS_TOTAL = 3000  # `esp32.ranges` stale_after_ms = this // report_hz (uwb_ranging.md §7)
+MAX_QUALITY = 100
+UWB_CONFIG_FIELDS = ("enable", "channel", "slot_ms", "guard_ms", "sched_ms", "reply_delay_us", "ant_delay", "filter_n", "gate_m", "max_range_m", "report_hz")
+
+
+def has_uwb(info: dict[str, Any]) -> bool:
+    """The firmware reports the `"uwb"` capability (the DW3000 answered with the right DEV_ID since boot)."""
+    caps = info.get("caps")
+    return isinstance(caps, list) and "uwb" in caps
+
+
+def uwb_effective(event: dict[str, Any]) -> dict[str, Any]:
+    """The effective values of a `uwb_config` reply (the fields of §5 that arrived with a sane type)."""
+    out: dict[str, Any] = {}
+    for name in UWB_CONFIG_FIELDS:
+        value = event.get(name)
+        if name == "enable":
+            if isinstance(value, bool):
+                out[name] = value
+        elif _number(value) is not None and math.isfinite(value):
+            out[name] = value
+    return out
+
+
+def uwb_status(event: dict[str, Any]) -> dict[str, Any] | None:
+    """The `uwb` object of a `status` event as received, or None when the firmware sends none (or not an object)."""
+    value = event.get("uwb")
+    return dict(value) if isinstance(value, dict) else None
+
+
+def range_entry(raw: Any) -> dict[str, Any] | None:
+    """One entry of `esp32.ranges`, or None when it is malformed (peer not a non-empty string, distance not finite,
+    quality not an integer in 0..100, age_ms negative or not a number)."""
+    if not isinstance(raw, dict):
+        return None
+    peer, distance, quality, age = raw.get("peer"), _number(raw.get("distance_m")), raw.get("quality"), _number(raw.get("age_ms"))
+    if not isinstance(peer, str) or not peer or distance is None or not math.isfinite(distance):
+        return None
+    if isinstance(quality, bool) or not isinstance(quality, int) or not 0 <= quality <= MAX_QUALITY:
+        return None
+    if age is None or not math.isfinite(age) or age < 0:
+        return None
+    return {"peer": peer, "distance_m": distance, "quality": quality, "age_ms": age}
+
+
+def ranges_payload(event: dict[str, Any], report_hz: int) -> tuple[dict[str, Any] | None, int]:
+    """(`esp32.ranges` payload, number of dropped entries) from a `ranges` event; the payload is None when `r` is not a list.
+
+    An empty `r` gives `ranges: []`. `stale_after_ms` is 3000 // report_hz (report_hz is the effective one, or the setting).
+    """
+    entries = event.get("r")
+    if not isinstance(entries, list):
+        return None, 0
+    kept = [e for e in (range_entry(raw) for raw in entries) if e is not None]
+    return {"ranges": kept, "stale_after_ms": STALE_AFTER_MS_TOTAL // max(1, report_hz)}, len(entries) - len(kept)

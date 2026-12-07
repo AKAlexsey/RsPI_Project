@@ -16,7 +16,7 @@ from fake_esp32 import FakeEsp32, Mode
 
 from swarm import bus
 from swarm.comm.service import CommService, FcFeed, Timings
-from swarm.comm.settings import CommSettings, MeshConfig
+from swarm.comm.settings import CommSettings, MeshConfig, UwbConfig
 from swarm.comm.uart import PortError, Uart
 
 FAST = Timings(
@@ -97,9 +97,13 @@ class Rig:
         fatal: str | None = None,
         opener: Callable[[], Uart] | None = None,
         fc_latest: dict[str, Any] | None = None,
+        uwb: UwbConfig | None = None,  # track E: U5
+        uwb_require: bool = False,  # track E: U5
     ) -> None:
         self.fake = fake
-        self.settings = settings or CommSettings(port=fake.port, drone_id=drone_id, mesh=mesh, problems=problems)
+        self.settings = settings or CommSettings(
+            port=fake.port, drone_id=drone_id, mesh=mesh, uwb=uwb or UwbConfig(), uwb_require=uwb_require, problems=problems
+        )
         self.order: list[str] = []
         self.pub = RecordingPublisher(self.order)
         self.server = RecordingServer(self.order)

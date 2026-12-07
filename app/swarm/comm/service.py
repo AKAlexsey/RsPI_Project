@@ -26,6 +26,14 @@ itself when the Pi stops sending (`state_max_age_ms`).
 **`esp32.service`:** `ok` = link up, proto 2 with mesh, id == DRONE_ID; `degraded` = no ESP32 answer, no mesh, an empty or
 mismatching id, a `dup_id`, a rejected `mesh_config` or a setting problem; `error` = the port cannot be opened (or a setting cannot be
 parsed). `swarm-comm` never writes the id: that is `esp32ctl set-id` (or the role).
+
+**UWB (track E: U5, docs/contracts/uwb_ranging.md §6-§7):** when `info.caps` has `"uwb"`, every (re)initialisation sends `uwb_config`
+with all §5 fields from the settings right after the `mesh_config` answer; the firmware does not store it. A firmware whose
+`status.uwb.state` turns `ready`/`ranging` while the link has no `"uwb"` cap gets one new `info` (at most every `late_info_s`), and
+`uwb_config` follows once the cap is there. `ranges` lines become `esp32.ranges`; `status.uwb` is added to `esp32.status` when the
+firmware sends it. UWB never makes `esp32.service` `error` and never restarts the mesh initialisation: it only adds `degraded`
+reasons (a rejected or unanswered `uwb_config`; a missing module when `ESP32_UWB_REQUIRE` is set). A firmware without `"uwb"` sees
+no UWB traffic at all.
 """
 
 from __future__ import annotations
@@ -75,6 +83,9 @@ class Timings:
     uptime_slack_s: float = 2.0  # an `uptime_ms` this far below what we expect means an unnoticed reset
     dup_id_hold_s: float = 30.0  # `degraded` for this long after the last `dup_id` event
     log_interval_s: float = 30.0  # the same warning at most this often
+    uwb_try_s: float = 1.0  # `uwb_config` is answered within 1 s (uwb_ranging.md §6.1); the second try goes out after this
+    uwb_tries: int = 2  # one retry, then `degraded` ("uwb_config not answered"); the mesh initialisation is never restarted
+    late_info_s: float = 5.0  # a late "uwb" capability is looked for with `info` at most this often
     max_wait_ms: int = 20  # the longest idle wait of the loop when the port is closed
 
 
@@ -156,6 +167,15 @@ class CommService:
         self.effective: dict[str, Any] | None = None
         self.config_problem: str | None = None
         self.dup_id: tuple[str, float] | None = None
+        # track E: U5 - UWB (all of it is forgotten with the link, `_link_down`)
+        self.uwb_rid: int | None = None  # the `uwb_config` request in flight
+        self.uwb_tries = 0
+        self.uwb_deadline = 0.0
+        self.uwb_effective: dict[str, Any] | None = None
+        self.uwb_problem: str | None = None  # `uwb_config` rejected or never answered
+        self.uwb_state: str | None = None  # `status.uwb.state`, or "absent" after `no_uwb`
+        self.late_rid: int | None = None  # the `info` asked because the UWB module turned up late
+        self.last_late_info = -1e9
         self.uptime_base: tuple[float, float] | None = None  # (uptime_s, clock) at the last report
         # requests in flight
         self._rid = 0
@@ -320,6 +340,8 @@ class CommService:
         self.dup_id = None
         self.uptime_base = None
         self.info_rid = self.config_rid = None
+        self.uwb_rid = self.late_rid = None
+        self.uwb_effective = self.uwb_problem = self.uwb_state = None
         self.parts = uart_mod.PeerParts()
         self.table = None
         for pending in list(self.pending.values()):
@@ -351,6 +373,27 @@ class CommService:
         self.try_deadline = now + self.t.config_try_s
         self.uart.send("mesh_config", rid=self.config_rid, **self.settings.mesh.as_fields())  # type: ignore[union-attr, union-attr]
 
+    def _uwb_cap(self) -> bool:
+        return self.info is not None and uart_mod.has_uwb(self.info)
+
+    def _send_uwb_config(self, now: float, first: bool) -> None:
+        if first:
+            self.uwb_tries = 0
+        self.uwb_rid = self._new_rid()
+        self.uwb_tries += 1
+        self.uwb_deadline = now + self.t.uwb_try_s
+        self.uart.send("uwb_config", rid=self.uwb_rid, **self.settings.uwb.as_fields())  # type: ignore[union-attr]
+
+    def _start_uwb(self, now: float) -> None:
+        """Send `uwb_config` when the firmware has the mesh and the "uwb" capability (old firmware: nothing at all)."""
+        if not self.mesh or not self._uwb_cap() or self.uwb_rid is not None or self.uwb_effective is not None:
+            return
+        if not self.settings.send_uwb_config:  # type: ignore[union-attr]
+            if self._rate_limited("uwb_config_not_sent", now):
+                log.warning("uwb_config is not sent: %s", "; ".join(self.settings.uwb.problems()))  # type: ignore[union-attr]
+            return
+        self._send_uwb_config(now, True)
+
     def _go_up(self, now: float) -> None:
         self._set_phase("up", now)
         self.ever_up = True
@@ -361,6 +404,7 @@ class CommService:
             "link up: fw %s proto %s caps %s id %r mesh %s%s", self.info.get("fw"), self.info.get("proto"), self.info.get("caps"),  # type: ignore[union-attr]
             self.esp_id, "yes" if self.mesh else "NO", f" effective {self.effective}" if self.effective else "",
         )  # fmt: skip
+        self._start_uwb(now)
 
     def _uptime_s(self, now: float) -> float | None:
         if self.uptime_base is None:
@@ -384,7 +428,7 @@ class CommService:
         handler = {
             "hello": self._on_hello, "info": self._on_info, "mesh_config": self._on_mesh_config, "sent": self._on_sent,
             "peers": self._on_peers, "status": self._on_status, "rx": self._on_rx, "peer_state": self._on_peer_state,
-            "peer": self._on_peer, "error": self._on_error,
+            "peer": self._on_peer, "error": self._on_error, "uwb_config": self._on_uwb_config, "ranges": self._on_ranges,
         }.get(name)  # type: ignore[arg-type]  # fmt: skip
         if handler is None:
             self.dropped["unknown"] += 1
@@ -399,6 +443,9 @@ class CommService:
 
     def _on_info(self, event: dict[str, Any], now: float) -> None:
         if self.phase == "up":  # a probe reply (or an `info` somebody else asked for)
+            if self.late_rid is not None and event.get("rid") == self.late_rid:
+                self._on_late_info(event, now)
+                return
             if self._check_uptime(event.get("uptime_ms"), now):
                 log.warning("the ESP32 uptime went backwards: it reset without a hello (reconfiguring)")
                 self._begin_init(now, "the ESP32 restarted")
@@ -428,6 +475,42 @@ class CommService:
         if self.effective.get("tx_power_dbm") != asked["tx_power_dbm"]:
             log.info("TX power: asked %s dBm, the driver applies %s dBm (published as received)", asked["tx_power_dbm"], self.effective.get("tx_power_dbm"))
         self._go_up(now)
+
+    def _on_late_info(self, event: dict[str, Any], now: float) -> None:
+        """The `info` asked because `status.uwb` said ready/ranging without the capability: the cap is there now (or still not)."""
+        self.late_rid = None
+        if self._check_uptime(event.get("uptime_ms"), now):
+            log.warning("the ESP32 uptime went backwards: it reset without a hello (reconfiguring)")
+            self._begin_init(now, "the ESP32 restarted")
+            return
+        had = self._uwb_cap()
+        self.info = event
+        self._publish_link(now, force=True)
+        if uart_mod.has_uwb(event) and not had:
+            log.info("the UWB capability appeared after the hello (caps %s)", event.get("caps"))
+            self._start_uwb(now)
+
+    def _on_uwb_config(self, event: dict[str, Any], now: float) -> None:
+        if self.uwb_rid is None or event.get("rid") != self.uwb_rid:
+            return
+        self.uwb_rid = None
+        self.uwb_problem = None
+        self.uwb_effective = uart_mod.uwb_effective(event)
+        log.info("uwb_config effective: %s", self.uwb_effective)
+
+    def _on_ranges(self, event: dict[str, Any], now: float) -> None:
+        if not self._mesh_ready():  # e.g. a line the firmware had started before an OTA paused it, like a stray peer_state
+            self.dropped["early"] += 1
+            return
+        payload, dropped = uart_mod.ranges_payload(event, int((self.uwb_effective or {}).get("report_hz") or self.settings.uwb.report_hz))  # type: ignore[union-attr]
+        if payload is None:
+            self._malformed(event, now)
+            return
+        if dropped:
+            self.dropped["malformed"] += dropped
+            if self._rate_limited("ranges_entry", now):
+                log.warning("dropped %d malformed entries of a ranges line: %s", dropped, str(event)[:160])
+        self._publish("esp32.ranges", payload)
 
     def _mesh_ready(self) -> bool:
         """Mesh events are published once `info` showed a mesh firmware (a stray `peer_state` while the link is not known is dropped)."""
@@ -464,10 +547,28 @@ class CommService:
         if not self._mesh_ready():
             self.dropped["early"] += 1
             return
-        self._publish("esp32.status", uart_mod.status_payload(event))
+        payload = uart_mod.status_payload(event)
+        uwb = uart_mod.uwb_status(event)
+        if uwb is not None:  # additive: a firmware without UWB publishes exactly what it did before
+            payload["uwb"] = uwb
+            state = uwb.get("state")
+            self.uwb_state = state if isinstance(state, str) else None
+        self._publish("esp32.status", payload)
         if self._check_uptime(event.get("uptime_ms"), now) and self.phase == "up":
             log.warning("the ESP32 uptime went backwards: it reset without a hello (reconfiguring)")
             self._begin_init(now, "the ESP32 restarted")
+            return
+        self._look_for_late_uwb(uwb, now)
+
+    def _look_for_late_uwb(self, uwb: dict[str, Any] | None, now: float) -> None:
+        """The module can be read after the `hello` (DEV_ID): `ready`/`ranging` without the cap means `info` has news (rate-limited)."""
+        if uwb is None or uwb.get("state") not in ("ready", "ranging") or self.phase != "up" or self._uwb_cap():
+            return
+        if now - self.last_late_info < self.t.late_info_s:
+            return
+        self.last_late_info = now
+        self.late_rid = self._new_rid()
+        self.uart.send("info", rid=self.late_rid)  # type: ignore[union-attr]
 
     def _on_peers(self, event: dict[str, Any], now: float) -> None:
         entries = self.parts.add(event)
@@ -528,8 +629,23 @@ class CommService:
             log.error("%s: the mesh runs on the firmware defaults", self.config_problem)
             self._go_up(now)
             return
+        if cmd == "uwb_config" and self.uwb_rid is not None and rid == self.uwb_rid:
+            self._on_uwb_config_error(event, now)
+            return
         if self._rate_limited(f"error:{reason}:{cmd}", now):
             log.warning("the ESP32 reported an error: %s", str(event)[:160])
+
+    def _on_uwb_config_error(self, event: dict[str, Any], now: float) -> None:
+        reason, field = event.get("reason"), event.get("field")
+        if reason == "busy":
+            return  # an OTA: the retry goes out after `uwb_try_s`
+        self.uwb_rid = None
+        if reason == "no_uwb":
+            self.uwb_state = "absent"
+            log.warning("uwb_config answered no_uwb: the module is absent (the mesh is not affected)")
+        else:
+            self.uwb_problem = f"uwb_config rejected{f' (field {field})' if field else f': {reason}'}"
+            log.error("%s: UWB runs on the firmware defaults", self.uwb_problem)
 
     def _malformed(self, event: dict[str, Any], now: float) -> None:
         self.dropped["malformed"] += 1
@@ -573,10 +689,21 @@ class CommService:
                 self.uart.send("info", rid=self._new_rid())  # type: ignore[union-attr]
         if not self.mesh:
             return
+        self._uwb_timers(now)
         if now >= self.next_peers:
             self._request_peers(now)
         if now >= self.next_state:
             self._send_state(now)
+
+    def _uwb_timers(self, now: float) -> None:
+        if self.uwb_rid is None or now < self.uwb_deadline:
+            return
+        if self.uwb_tries >= self.t.uwb_tries:
+            self.uwb_rid = None
+            self.uwb_problem = "uwb_config not answered"
+            log.warning("no answer to `uwb_config`: UWB stays on the firmware defaults (the mesh is not affected)")
+        else:
+            self._send_uwb_config(now, False)
 
     def _request_peers(self, now: float) -> None:
         rid = self._new_rid()
@@ -663,10 +790,24 @@ class CommService:
         if self.config_problem:
             reasons.append(self.config_problem)
         reasons.extend(self.settings.problems)  # type: ignore[union-attr]
+        reasons.extend(self._uwb_reasons())
         if reasons:
             return "degraded", "; ".join(reasons)
         active = sum(1 for p in (self.table or []) if p["state"] == "active")
-        return "ok", f"fw {self.info.get('fw')}, id {self.esp_id}, {active} active peers"  # type: ignore[union-attr]
+        note = f", uwb: {self.uwb_state}" if self.uwb_state else ""
+        return "ok", f"fw {self.info.get('fw')}, id {self.esp_id}, {active} active peers{note}"  # type: ignore[union-attr]
+
+    def _uwb_reasons(self) -> list[str]:
+        """Why UWB makes the service `degraded` (never `error`): a rejected or unanswered `uwb_config`, or a missing module when required."""
+        reasons = []
+        if self.uwb_problem:
+            reasons.append(self.uwb_problem)
+        if self.settings.uwb_require:  # type: ignore[union-attr]
+            if not self._uwb_cap():
+                reasons.append("UWB is required but the firmware reports no uwb capability")
+            elif self.uwb_state in ("absent", "error"):
+                reasons.append(f"UWB is required but the module is {self.uwb_state}")
+        return reasons
 
     def _publish_service(self, now: float) -> None:
         state, detail = self.health(now)

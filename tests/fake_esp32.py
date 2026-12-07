@@ -18,6 +18,13 @@ fake peers with `peers=("DRONE_2", "DRONE_3")`) and pushes unsolicited events fr
 `uart_drops` counter is an attribute. A mesh command during an OTA answers `error` `busy`; `reset()` is an unsolicited `hello`
 that also forgets the mesh state, as the firmware does (`mesh_config` is not stored). `proto=2, caps=["ota"]` is a firmware whose
 radio failed (mesh commands answer `busy`); the default (`proto` 1, no mesh) answers them `unknown_cmd`, like a v1 firmware.
+
+**UWB (track E: U5, docs/contracts/uwb_ranging.md §5-§6):** `FakeEsp32(mesh=True, uwb=...)`. `absent` (the default) is today's firmware, byte for
+byte: no "uwb" cap, no `status.uwb`, `uwb_config` answers `unknown_cmd`. `present`: the cap is there, `uwb_config` is validated against
+§5 and answered with the effective values (`uwb_cfg`), `status` carries the `uwb` object and `ranges` goes out at `report_hz` for
+`uwb_peers` (distances in `uwb_distances`). `late`: no cap at first; `uwb_late_after_s` after every boot the module is read, "uwb" joins
+`caps` and a `status` with `uwb.state` "ready" is sent. `no_uwb`: the cap is there but `uwb_config` answers `error` `no_uwb`.
+`silent`: the cap is there and `uwb_config` is never answered. `uwb_config` is not stored: a reset forgets it.
 Tests read `commands`, `raw_lines` (the bytes of every line the host sent), `sends`, `states` and `mesh_cfg`.
 """
 
@@ -43,10 +50,16 @@ BAUD_CONSTANTS = {getattr(termios, f"B{b}"): b for b in (9600, 38400, 57600, 115
 ALLOWED_BAUDS = (115200, 230400, 460800, 921600)
 ID_PATTERN = re.compile(r"^[A-Z0-9_]{1,16}$")
 MESH_CMDS = ("mesh_config", "send", "set_state", "peers", "status")
+UWB_CMDS = ("uwb_config", "uwb_status")
 MAX_DATA_BYTES = 180
 MESH_DEFAULTS = {"channel": 1, "tx_power_dbm": 8, "state_hz": 5, "state_max_age_ms": 500, "peer_timeout_ms": 3000, "announce_ms": 1000}
 MESH_RANGES = {"channel": (1, 13), "tx_power_dbm": (2, 20), "state_hz": (1, 10), "state_max_age_ms": (100, 5000),
                "peer_timeout_ms": (1000, 10000), "announce_ms": (200, 5000)}
+UWB_MODES = ("absent", "present", "late", "no_uwb", "silent")
+UWB_DEFAULTS: dict[str, Any] = {"enable": True, "channel": 9, "slot_ms": 10, "guard_ms": 2, "sched_ms": 1000, "reply_delay_us": 1500,
+                                "ant_delay": 16385, "filter_n": 5, "gate_m": 1.0, "max_range_m": 60, "report_hz": 5}
+UWB_RANGES = {"slot_ms": (5, 50), "guard_ms": (1, 10), "sched_ms": (200, 5000), "reply_delay_us": (500, 5000), "ant_delay": (15000, 17500),
+              "filter_n": (1, 15), "gate_m": (0.1, 10), "max_range_m": (5, 60), "report_hz": (1, 5)}
 # The radio driver quantises the TX power (contract §8.1, ESP-IDF 5.5.3): the requested dBm -> the effective whole dBm.
 TX_POWER_EFFECTIVE = {2: 0, 3: 0, 8: 7, 16: 15, 19: 18, 20: 18}
 
@@ -121,10 +134,21 @@ def fw_label(image: bytes) -> str:
 class FakeEsp32:
     def __init__(self, mode: Mode | None = None, *, fw: str = "1.0.0", mac: str = "24:6F:28:AA:BB:CC",
                  drone_id: str = "", initial_image: bytes = b"FW:1.0.0\ninitial", mesh: bool = False, proto: int | None = None,
-                 caps: list[str] | None = None, peers: tuple[str, ...] = ()) -> None:
+                 caps: list[str] | None = None, peers: tuple[str, ...] = (), uwb: str = "absent",
+                 uwb_peers: tuple[str, ...] = (), uwb_late_after_s: float = 0.4) -> None:
+        assert uwb in UWB_MODES, uwb
         self.mode = mode or Mode()
         self.proto = proto if proto is not None else (2 if mesh else 1)
-        self.caps = caps if caps is not None else (["ota", "mesh"] if mesh else ["ota"])  # reported from proto 2 on
+        self.caps = list(caps) if caps is not None else (["ota", "mesh"] if mesh else ["ota"])  # reported from proto 2 on
+        if uwb in ("present", "no_uwb", "silent") and "uwb" not in self.caps:
+            self.caps.append("uwb")  # DEV_ID read at boot; `late` gets it later (`_uwb_boot`)
+        self.uwb = uwb
+        self.uwb_late_after_s = uwb_late_after_s
+        self.uwb_peers = list(uwb_peers)
+        self.uwb_distances: dict[str, float] = {peer: 1.5 + 0.5 * index for index, peer in enumerate(self.uwb_peers)}
+        self.uwb_cfg: dict[str, Any] = dict(UWB_DEFAULTS)
+        self.uwb_ready = uwb in ("present", "silent")  # the module has been read (state ready/ranging)
+        self._next_ranges: float | None = None
         self.mac = mac
         self.id = drone_id
         self.fw = fw
@@ -163,6 +187,8 @@ class FakeEsp32:
         self._ignore_until = 0.0
         self._scheduled: list[tuple[float, Callable[[], None]]] = []
         self._parser = _Parser(self)
+        if uwb == "late":
+            self._schedule(uwb_late_after_s, self._uwb_read)
         for index, peer_id in enumerate(peers):
             self.add_peer(peer_id, mac=f"24:6F:28:00:00:{index + 2:02X}")
         self._master, slave = os.openpty()
@@ -310,6 +336,8 @@ class FakeEsp32:
         self.raw_lines.append(bytes(line))
         name = cmd["cmd"]
         handler = getattr(self, f"cmd_{name}", None)
+        if name in UWB_CMDS and self.uwb == "absent":
+            handler = None  # firmware from before UWB: the command is unknown
         if name in MESH_CMDS:
             if self.proto < 2:
                 handler = None  # a v1 firmware does not know the mesh commands
@@ -562,7 +590,88 @@ class FakeEsp32:
     def cmd_status(self, cmd: dict[str, Any]) -> None:
         self._reply(cmd, self._status_event())
 
+    # ---- UWB (only with uwb != "absent") ---------------------------------------------------------------------------------------
+
+    def _uwb_read(self) -> None:
+        """`late`: the DEV_ID read succeeded after the hello: the cap appears and `status` says ready."""
+        if "uwb" not in self.caps:
+            self.caps.append("uwb")
+        self.uwb_ready = True
+        if self.proto >= 2 and self.ota is None and not self.mode.silent:
+            self._send(self._status_event())
+
+    def uwb_object(self) -> dict[str, Any]:
+        if self.uwb == "no_uwb":
+            state = "absent"
+        elif not self.uwb_ready:
+            state = "init"
+        elif self.uwb_cfg["enable"] and self.uwb_peers:
+            state = "ranging"
+        else:
+            state = "ready"
+        return {"state": state, "dev_id": None if state in ("absent", "init") else "0xDECA0302", "participants": 1 + len(self.uwb_peers) if state == "ranging" else 1,
+                "ok": 0, "fail": 0, "outlier": 0, "sched_age_ms": 0}
+
+    def cmd_uwb_config(self, cmd: dict[str, Any]) -> None:
+        if self.uwb == "silent":
+            return
+        if self.uwb == "no_uwb" or not self.uwb_ready:
+            self._reply(cmd, {"evt": "error", "reason": "no_uwb", "cmd": "uwb_config"})
+            return
+        if self.ota is not None:
+            self._reply(cmd, {"evt": "error", "reason": "busy", "cmd": "uwb_config"})
+            return
+        new = dict(self.uwb_cfg)
+        for name in UWB_DEFAULTS:
+            if name not in cmd:
+                continue
+            value = cmd[name]
+            if name == "enable":
+                ok = isinstance(value, bool)
+            elif name == "channel":
+                ok = isinstance(value, int) and not isinstance(value, bool) and value in (5, 9)
+            else:
+                low, high = UWB_RANGES[name]
+                ok = isinstance(value, (int, float)) and not isinstance(value, bool) and low <= value <= high
+            if not ok:
+                self._error(cmd, "bad_arg", name)
+                return
+            new[name] = value
+        if new["guard_ms"] >= new["slot_ms"] / 2:
+            self._error(cmd, "bad_arg", "guard_ms")
+            return
+        self.uwb_cfg = new
+        self._next_ranges = None
+        self._reply(cmd, {"evt": "uwb_config", **new})
+
+    def cmd_uwb_status(self, cmd: dict[str, Any]) -> None:
+        self._reply(cmd, {"evt": "uwb_status", **self.uwb_object()})
+
+    def uwb_range_entries(self) -> list[dict[str, Any]]:
+        return [{"peer": peer, "distance_m": round(self.uwb_distances[peer], 3), "quality": 90, "age_ms": 20} for peer in self.uwb_peers]
+
+    def emit_ranges(self, entries: list[Any]) -> None:
+        """An unsolicited `ranges` line with exactly these entries (a test can put bad ones in)."""
+        self.emit({"evt": "ranges", "t": int((time.monotonic() - self.boot_t) * 1000), "r": entries})
+
+    def _ranges_tick(self, now: float) -> None:
+        if self.uwb == "absent" or not self.uwb_ready or self.uwb == "no_uwb" or not self.uwb_peers or not self.uwb_cfg["enable"]:
+            return
+        if self.proto < 2 or self.ota is not None:
+            return
+        if self._next_ranges is None:
+            self._next_ranges = now
+        if now >= self._next_ranges:
+            self._next_ranges = now + 1.0 / self.uwb_cfg["report_hz"]
+            self._send({"evt": "ranges", "t": int((now - self.boot_t) * 1000), "r": self.uwb_range_entries()})
+
     def _status_event(self) -> dict[str, Any]:
+        event = self._status_counters()
+        if self.uwb != "absent":
+            event["uwb"] = self.uwb_object()
+        return event
+
+    def _status_counters(self) -> dict[str, Any]:
         cfg = self._effective_cfg()
         return {"evt": "status", "peers": sum(1 for p in self.peer_table.values() if p["state"] == "active"), "tx_ok": self.tx_ok,
                 "tx_fail": self.tx_fail, "rx": self.rx_count, "uart_drops": self.uart_drops, "state_stale": 0, "channel": cfg["channel"],
@@ -578,6 +687,7 @@ class FakeEsp32:
                 item()
             elif self.ota is None:  # the mesh is paused during an OTA: no mesh UART events
                 self._send(item)
+        self._ranges_tick(now)
         every = self.mode.status_every_s
         if every is None or self.proto < 2 or "mesh" not in self.caps or self.ota is not None:
             return
@@ -641,6 +751,13 @@ class FakeEsp32:
         self.ota = None
         self.boot_t = time.monotonic()
         self.mesh_cfg = dict(MESH_DEFAULTS)  # `mesh_config` is not stored in NVS; the peer table and the state are RAM
+        self.uwb_cfg = dict(UWB_DEFAULTS)  # nor is `uwb_config`
+        self._next_ranges = None
+        if self.uwb == "late":  # DEV_ID is read again after every boot, a while after the hello
+            self.uwb_ready = False
+            if "uwb" in self.caps:
+                self.caps.remove("uwb")
+            self._schedule(self.uwb_late_after_s, self._uwb_read)
         self.peer_table.clear()
         self.states.clear()
         self._sent_seq = 0
