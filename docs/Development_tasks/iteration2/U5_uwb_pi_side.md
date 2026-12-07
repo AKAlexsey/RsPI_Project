@@ -55,8 +55,9 @@ Architect task plan, 2026-12-07 (user go-ahead). This plan is binding together w
      0–100, `age_ms` < 0) is dropped, with a rate-limited log. The other entries are kept;
    - an empty `r` is published as `ranges: []`;
    - a `ranges` line during an OTA window is ignored, like the stray `peer_state`.
-4. **`esp32.status`:** add `uwb`, the §6.3 object as received, or `null` when the firmware sends none. This is
-   additive; the existing fields don't change.
+4. **`esp32.status`:** add `uwb`, the §6.3 object as received. When the firmware sends none, the key is **left out**
+   rather than set to `null`, so old firmware publishes byte-for-byte what it did before. The API gives `uwb = None`
+   either way. This deviation from the original plan was accepted in review on 2026-12-07.
 5. **`esp32.service` health:**
    - UWB never makes the state `error`, and never breaks the mesh;
    - `degraded` because of UWB only when:
@@ -142,7 +143,7 @@ its ESP32 (`edad59c`) and the FC. Board B is not needed.
    - the second run shows **`changed=0`**.
 2. `bus_cmd.py esp32 snapshot`:
    - `esp32.service` is `ok`;
-   - `esp32.status` has `uwb: null`;
+   - `esp32.status` has no `uwb` key;
    - `caps` has no `"uwb"`;
    - the journal shows no `uwb_config` sent.
 3. `swarm-run uwb_ranges.py --seconds 5` prints "UWB: not available" and exits 0.
@@ -152,6 +153,9 @@ its ESP32 (`edad59c`) and the FC. Board B is not needed.
 Logs go under `swarm-coord/handover/U5_<timestamp>/`. Post `READY: track/E <sha> (U5 part A+B)`.
 
 **Safety:** no flash, no FC writes, no arming, no reboot, no i2c change. The outage rules apply.
+
+**Part A status:** done, track/E `9165616` (3 commits). The architect reviewed it and reran lint 0 and 1742 passed,
+2 skipped.
 
 **Later (U6, with Track G and the user):**
 - U4 firmware on a board with a module;
