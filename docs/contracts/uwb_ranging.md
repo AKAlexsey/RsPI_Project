@@ -2,7 +2,8 @@
 
 > **Status: approved by the user on 2026-12-06** (milestone U0, plan
 > [02_Iteration2_plan.md](../Development_tasks/02_Iteration2_plan.md) §4b). Version 1.
-> **Amended 2026-12-07 (user):** `max_range_m` range 5–60 (§5); the report keeps millimetres.
+> **Amended 2026-12-07 (user):** `max_range_m` range 5–60 (§5), the report keeps millimetres; every multi-byte field
+> is little endian (§3.1, §4.1, §4.2); the schedule owner is the lowest MAC among nodes with working UWB (§4).
 > **Binding for:** Track G (ESP32 firmware) and Track E (Pi side, U5).
 > **Owner:** architect. Tracks don't edit this file; they propose changes on the board.
 > **Where the rules live:**
@@ -82,7 +83,9 @@ initiator I                               responder R
 
 ### 3.1 UWB frame (on the DW3000, not ESP-NOW)
 
-An IEEE 802.15.4 data frame. Frame control `0x8841`: data, PAN ID compression, 16-bit short addresses. Then:
+An IEEE 802.15.4 data frame. Frame control `0x8841`: data, PAN ID compression, 16-bit short addresses.
+**Every multi-byte field (here, in §4.1 and in §4.2) is little endian**, the low byte first, as in IEEE 802.15.4,
+the DW3000 and the ESP-NOW air frame (UART contract §10). Then:
 
 | Bytes | Field |
 |---|---|
@@ -103,7 +106,10 @@ An IEEE 802.15.4 data frame. Frame control `0x8841`: data, PAN ID compression, 1
 
 - **Participants:** the peers whose ANNOUNCE has the capability bit `SW_AIR_CAP_RANGING` set, plus this node, sorted
   by MAC. A node sets the bit only while its UWB state is `ready` or `ranging`.
-- **The schedule owner** is the mesh time-base reference (the lowest MAC among live peers, `sw_timebase`).
+- **The schedule owner** is the node with the **lowest MAC among the participants**, i.e. the live nodes with working
+  UWB (user, 2026-12-07). It need not be the mesh time-base reference: a node without UWB (module absent or
+  broken, or older firmware) can be the time-base reference but never owns the schedule. Followers accept
+  `RANGE_SCHED` from any sender; the slot times still use the shared mesh time base.
   - It broadcasts `RANGE_SCHED` (ESP-NOW type `0x14`) every `sched_ms` (default 1000) and on every participant
     change.
   - The other nodes follow the **newest** `RANGE_SCHED` they've received. A node that isn't in the list, or that has

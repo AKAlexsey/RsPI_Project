@@ -265,6 +265,9 @@ them. The reply is therefore split into parts:
 ## 10. Firmware-internal requirements (not on the UART, binding for Track F)
 - **The ESP-NOW frame** carries a magic or version byte, a message type, the sender id and a sequence number. Frames
   from other firmware are ignored.
+- **Byte order (project-wide rule, user 2026-12-07):** every multi-byte field in every binary format of the swarm is
+  **little endian**, the low byte first: the OTA frame (§5.3), the ESP-NOW air frame and its payloads, and the UWB
+  frames and payloads ([uwb_ranging.md](uwb_ranging.md) §3.1, §4). New binary formats follow the same rule.
 - **Message types 0x10–0x1F are reserved for UWB:**
   - a ranging schedule (time slots);
   - a ranging request/response;
