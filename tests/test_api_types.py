@@ -105,7 +105,7 @@ def test_optional_fields_may_be_missing_or_null(clock):
 STALE_TABLE = {
     "fc.status": 1.5, "fc.attitude": 1.0, "fc.local_position": 1.0, "fc.lidar_altitude": 1.0, "fc.flow": 1.0, "fc.battery": 3.0,
     "fc.gps": 3.0, "fc.event": None, "fc.service": 3.0, "tof.frame": 1.0, "tof.obstacles": 0.5, "tof.health": 3.0, "tof.service": 3.0,
-    "esp32.link": 15.0, "esp32.peers": 3.0, "esp32.peer_state": 1.0, "esp32.status": 15.0, "esp32.service": 3.0, "esp32.rx": None, "esp32.tx": None,
+    "esp32.link": 15.0, "esp32.peers": 3.0, "esp32.peer_state": 1.0, "esp32.status": 15.0, "esp32.service": 3.0, "esp32.rx": None, "esp32.tx": None, "esp32.ranges": 3.0,  # track E: U5
 }  # fmt: skip
 
 

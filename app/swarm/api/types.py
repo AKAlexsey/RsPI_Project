@@ -31,6 +31,7 @@ Staleness table: contract §2 says 3 x the topic period, at least 1 s; `tof.obst
     esp32.status        5 s        15.0 s
     esp32.service       1 Hz       3.0 s
     esp32.rx, esp32.tx  per event  never (a received message and a send result are facts, not state)
+    esp32.ranges        1-5 Hz     the message's own `stale_after_ms` (3000 // report_hz); 3.0 s in this table (report_hz 1)
 """
 
 from __future__ import annotations
@@ -695,6 +696,107 @@ class Esp32Status(Value):
         return out
 
 
+# ---- UWB (track E: U5, contract docs/contracts/uwb_ranging.md §6, §7) -------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Range:
+    """The distance to one peer, from `esp32.ranges`. **Information only: a range never moves the drone** (uwb_ranging.md §1).
+
+    `age_ms` is what the firmware says (how old its measurement was when it sent the line) **plus** the local age of the
+    message, so it keeps growing while no new line arrives. `stale` is true when either that total age is over 1000 ms (the
+    firmware's own validity window for a range, §6.2) or the message is older than its `stale_after_ms` (3000 // report_hz).
+    """
+
+    peer: str
+    distance_m: float
+    quality: int  # 0..100
+    reported_age_ms: float  # `age_ms` as the firmware sent it
+    ts_ms: int  # when swarm-comm published the message
+    stale_after_ms: int
+
+    VALID_MS: ClassVar[int] = 1000  # §6.2: one entry per peer with a valid range younger than 1 s
+
+    @property
+    def message_age_ms(self) -> float:
+        return max(0.0, float(bus.now_ms() - self.ts_ms))
+
+    @property
+    def age_ms(self) -> float:
+        return self.reported_age_ms + self.message_age_ms
+
+    @property
+    def age_s(self) -> float:
+        return self.age_ms / 1000.0
+
+    @property
+    def stale(self) -> bool:
+        return self.age_ms > self.VALID_MS or self.message_age_ms > self.stale_after_ms
+
+
+@dataclass(frozen=True, kw_only=True)
+class Ranges(Value):
+    """`esp32.ranges`: one message per UART `ranges` line (the newest one is the current set of ranges)."""
+
+    TOPIC: ClassVar[str] = "esp32.ranges"
+    STALE_AFTER_S: ClassVar[float | None] = 3.0  # the longest case (report_hz 1); each message carries its own `stale_after_ms`
+    ranges: tuple[Range, ...]
+    stale_after_ms: int
+
+    @property
+    def stale(self) -> bool:
+        return (bus.now_ms() - self.ts_ms) > self.stale_after_ms
+
+    @classmethod
+    def _fields(cls, p: dict[str, Any]) -> dict[str, Any]:
+        stale_after_ms = _int(p, "stale_after_ms")
+        if stale_after_ms <= 0:
+            raise ParseError("stale_after_ms must be positive")
+        ts_ms = _int(p, "ts_ms")
+        entries = []
+        for item in _list(p, "ranges"):
+            if not isinstance(item, dict):
+                continue
+            try:  # the entries come from another process: a bad one is skipped, the others are kept
+                peer, distance, quality, age = _str(item, "peer"), _float(item, "distance_m"), _int(item, "quality"), _float(item, "age_ms")
+            except ParseError:
+                continue
+            entries.append(Range(peer=peer, distance_m=distance, quality=quality, reported_age_ms=age, ts_ms=ts_ms, stale_after_ms=stale_after_ms))
+        return {"ranges": tuple(entries), "stale_after_ms": stale_after_ms}
+
+
+@dataclass(frozen=True, kw_only=True)
+class UwbStatus(Value):
+    """The `uwb` object of `esp32.status` (uwb_ranging.md §6.3). Its age and staleness are those of `esp32.status` (15 s).
+
+    `state` is "absent", "init", "ready", "ranging" or "error"; fields the firmware did not send are None. The whole
+    object as received is `raw` (unknown fields stay reachable there).
+    """
+
+    TOPIC: ClassVar[str] = "esp32.status"
+    STALE_AFTER_S: ClassVar[float | None] = 15.0
+    state: str
+    dev_id: str | None = None
+    participants: int | None = None
+    ok: int | None = None
+    fail: int | None = None
+    outlier: int | None = None
+    sched_age_ms: int | None = None
+
+    @classmethod
+    def from_status(cls, status: Value) -> UwbStatus | None:
+        """The UWB status of an `esp32.status` value, or None when the firmware sends none (or it is unusable)."""
+        raw = status.raw.get("uwb")
+        if not isinstance(raw, dict):
+            return None
+        try:
+            state = _str(raw, "state")
+        except ParseError:
+            return None
+        fields = {k: _lenient(_int, raw, k) for k in ("participants", "ok", "fail", "outlier", "sched_age_ms")}
+        return cls(ts_ms=status.ts_ms, raw=raw, state=state, dev_id=_lenient(_str, raw, "dev_id"), **fields)
+
+
 # ---- registry ------------------------------------------------------------------------------------------------------
 
 TYPES: dict[str, type[Value]] = {
@@ -702,7 +804,7 @@ TYPES: dict[str, type[Value]] = {
     for cls in (
         FcStatus, Attitude, Position, LidarAltitude, Flow, Battery, Gps, FcEvent, FcService,
         TofFrame, Obstacles, TofHealth, TofService,
-        Link, Peers, Message, PeerState, TxResult, Esp32Status, Esp32Service,
+        Link, Peers, Message, PeerState, TxResult, Esp32Status, Esp32Service, Ranges,
     )
 }  # fmt: skip
 

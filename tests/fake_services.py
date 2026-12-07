@@ -163,12 +163,26 @@ def esp32_status_payload(**over: Any) -> dict[str, Any]:
     return with_header({"tx_ok": 10, "tx_fail": 1, "rx": 25, "uart_drops": 0, "state_stale": 0, "channel": 1, "tx_power_dbm": 19.5, **over})
 
 
+def uwb_status_object(state: str = "ranging", **over: Any) -> dict[str, Any]:
+    """The `uwb` object of `esp32.status` (uwb_ranging.md §6.3)."""
+    return {"state": state, "dev_id": "0xDECA0302", "participants": 3, "ok": 120, "fail": 2, "outlier": 1, "sched_age_ms": 300, **over}
+
+
+def uwb_entry(peer: str = "DRONE_2", distance_m: float = 2.5, quality: int = 90, age_ms: int = 40) -> dict[str, Any]:
+    return {"peer": peer, "distance_m": distance_m, "quality": quality, "age_ms": age_ms}
+
+
+def esp32_ranges_payload(*entries: dict[str, Any], stale_after_ms: int = 3000) -> dict[str, Any]:
+    """`esp32.ranges` (uwb_ranging.md §7). The default `stale_after_ms` is the one of report_hz 1; 5 Hz gives 600."""
+    return with_header({"ranges": list(entries) if entries else [uwb_entry("DRONE_2", 2.5), uwb_entry("DRONE_3", 4.0, 70)], "stale_after_ms": stale_after_ms})
+
+
 def esp32_payloads() -> dict[str, dict[str, Any]]:
     """One valid payload for every `esp32` topic."""
     return {
         "esp32.link": esp32_link_payload(), "esp32.peers": esp32_peers_payload(), "esp32.rx": esp32_rx_payload(),
         "esp32.peer_state": esp32_peer_state_payload(age_ms=0), "esp32.tx": esp32_tx_payload(), "esp32.status": esp32_status_payload(),
-        "esp32.service": service_payload(),
+        "esp32.service": service_payload(), "esp32.ranges": esp32_ranges_payload(),
     }  # fmt: skip
 
 
@@ -425,8 +439,10 @@ class FakeEsp32(FakeService):
 
     MAX_DATA_BYTES = 180
 
-    def __init__(self, connected: bool = True, peers: tuple[str, ...] = ("DRONE_2", "DRONE_3"), tx_delay_s: float | None = 0.01) -> None:
+    def __init__(self, connected: bool = True, peers: tuple[str, ...] = ("DRONE_2", "DRONE_3"), tx_delay_s: float | None = 0.01,
+                 uwb: bool = False) -> None:
         super().__init__("esp32")
+        self.uwb = uwb  # track E: U5 - `publish_all` adds the UWB caps/status.uwb (and keeps publishing `esp32.ranges` either way)
         self.connected = connected
         self.peer_ids = list(peers)
         self.tx_delay_s = tx_delay_s  # None: no `esp32.tx` follows a send (a wait_tx timeout)
@@ -469,4 +485,8 @@ class FakeEsp32(FakeService):
 
     def publish_all(self) -> None:
         for topic, payload in esp32_payloads().items():
+            if self.uwb and topic == "esp32.link":
+                payload = {**payload, "caps": [*payload["caps"], "uwb"]}
+            elif self.uwb and topic == "esp32.status":
+                payload = {**payload, "uwb": uwb_status_object()}
             self.publish(topic, payload)

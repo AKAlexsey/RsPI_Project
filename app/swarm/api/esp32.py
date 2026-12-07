@@ -6,6 +6,8 @@ Reads (typed values, `None` / `[]` until the first message or while `swarm-comm`
     drone.esp32.peers       list[Peer]          id, mac, rssi_dbm, last_seen_s, state, state_v1      (stale after 3 s)
     drone.esp32.peer("DRONE_2")  Peer | None    one peer by id (also one known only from its state)
     drone.esp32.status      Esp32Status | None  the firmware counters                               (stale after 15 s)
+    drone.esp32.ranges      dict[str, Range]    UWB distance to each peer (see below)
+    drone.esp32.uwb         UwbStatus | None    the UWB module's state; None without a module or on old firmware
 
 Every peer carries `state_v1`: the latest **drone state v1** of that drone (contract §8.1: `armed`, `mode`, `guided`, `alt_m`,
 `bat_pct` ..., each can be None) merged in from `esp32.peer_state`. That state is **stale after 1 s** (5 periods at 5 Hz);
@@ -15,6 +17,7 @@ Messages (callbacks run on the subscriber thread: keep them short; an exception 
 
     drone.esp32.on_message(cb)      cb(Message)    a message from another drone (`esp32.rx`)
     drone.esp32.on_peer_state(cb)   cb(PeerState)  another drone's state v1 (`esp32.peer_state`)
+    drone.esp32.on_range(cb)        cb(Range)      once per entry of every `esp32.ranges` message (a raising cb is contained)
 
     seq = drone.esp32.send("DRONE_2", {"hello": 1})   # "*" = everybody; returns the seq once the message is queued
     drone.esp32.broadcast({"hello": 1})                # = send("*", ...)
@@ -24,6 +27,13 @@ Messages (callbacks run on the subscriber thread: keep them short; an exception 
 object whose compact UTF-8 JSON is at most 180 bytes (contract §8). It raises `BadArg` otherwise. Queued does not mean
 delivered: a unicast is delivered when `wait_tx(seq).ok` (MAC-level ACK), a broadcast only says "transmitted". A failed send
 (`ok` False, e.g. `reason` "queue_full") is not retried by the API; the program decides.
+
+**UWB ranges** (uwb_ranging.md §7, Track E: U5): `drone.esp32.ranges` maps a peer id to a `Range` (`distance_m`, `quality` 0..100,
+`age_ms`, `age_s`, `stale`). It is built from the **newest** `esp32.ranges` message only, so a peer that is missing from it
+disappears from the dict. `Range.age_ms` is the entry's `age_ms` (firmware) plus the local age of the message. `Range.stale` is true when
+that total is over 1000 ms (the firmware's own validity window) or the message is older than its `stale_after_ms` (3000 // report_hz,
+600 ms at the default 5 Hz). The dict is empty without a UWB module. **Ranges are information only: they never move the drone**
+(uwb_ranging.md §1); there is no lease and no command.
 
 **Messages from other drones are information only** (contract §8). Neither this API nor a program may turn a received
 `Message` or `PeerState` into a command for this drone's flight controller: movement comes from the pilot and the control lease.
@@ -105,6 +115,20 @@ class Esp32Namespace:
             state="lost" if state.stale else "active", state_v1=state, ts_ms=state.ts_ms, from_state=True,
         )  # fmt: skip
 
+    @property
+    def ranges(self) -> dict[str, types.Range]:
+        """The UWB distance to each peer of the newest `esp32.ranges` message (see the module docstring). `{}` when there is none."""
+        value = self._drone.value("esp32.ranges")
+        if not isinstance(value, types.Ranges):
+            return {}
+        return {entry.peer: entry for entry in value.ranges}
+
+    @property
+    def uwb(self) -> types.UwbStatus | None:
+        """The `uwb` object of `esp32.status`; None when there is no status or the firmware sends none. Stale after 15 s."""
+        status = self._drone.value("esp32.status")
+        return None if status is None else types.UwbStatus.from_status(status)
+
     # ------------------------------------------------------------------------------------------------ callbacks
 
     def on_message(self, callback: Callable[[types.Message], None]) -> Callable[[types.Message], None]:
@@ -114,6 +138,23 @@ class Esp32Namespace:
     def on_peer_state(self, callback: Callable[[types.PeerState], None]) -> Callable[[types.PeerState], None]:
         """Register `callback(state)` for every `esp32.peer_state`. Runs on the subscriber thread. Information only. Returns `callback`."""
         return self._drone.on("esp32.peer_state", callback)
+
+    def on_range(self, callback: Callable[[types.Range], None]) -> Callable[[types.Range], None]:
+        """Register `callback(range)` for every entry of every `esp32.ranges` message. Runs on the subscriber thread.
+
+        An exception in `callback` is logged (rate-limited) and does not stop the other entries or the thread. Information only.
+        Returns `callback`.
+        """
+
+        def each(message: types.Ranges) -> None:
+            for entry in message.ranges:
+                try:
+                    callback(entry)
+                except Exception:  # noqa: BLE001 - a program's callback must never stop the subscriber thread
+                    self._drone._log_callback_error(callback, "esp32.ranges")
+
+        self._drone.on("esp32.ranges", each)
+        return callback
 
     # ------------------------------------------------------------------------------------------------ send
 
