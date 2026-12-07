@@ -169,7 +169,28 @@ cd /opt/swarm/app && /opt/swarm/venv/bin/python -c \
   "from swarm import bus; print(bus.Subscriber('fc').recv(timeout_ms=3000))"
 # -> ('fc.service', {'v': 1, 'ts_ms': 3836117, 'state': 'ok', 'detail': 'stub', 'uptime_s': 9.0, 'seq': 10})
 ```
-Until N7 the ESP32 stub still uses the namespace `comm`; `bus_cmd.py esp32 …` times out until then.
+
+### 6.1 Diagnostic tools (iteration 2; all read-only, run with `swarm-run` on the Pi)
+
+They read the bus, so they work **while the services run**. The device tools (`i2c_scan.py`, `tof_read.py`,
+`tof_web.py`, `esp32ctl`, `esp32_monitor.py`) open the hardware themselves. They refuse to start while a service owns
+the device: `swarm-stop` first, `swarm-start` after.
+
+| Tool | Shows | Typical use |
+|---|---|---|
+| `bus_cmd.py <ns> <cmd> ['<json>']` | One command reply (exit 0 ok, 1 error reply, 2 timeout) | `bus_cmd.py esp32 ping`, `bus_cmd.py tof snapshot`. `snapshot` = the latest payload of every topic except frames |
+| `api_read.py [--watch --seconds N]` | Every `fc`, `tof` and `esp32` value through `swarm.api`, with `age_s` and `stale` | First check that the services and the API agree |
+| `api_fc_check.py` | FC mode, armed, guided and yaw with their ages | FC telemetry alive? |
+| `tof_watch.py [--grid NAME] [--once]` | `tof.health`, `tof.obstacles` per second, and optionally one sensor's zone grid | Hand test, a sensor that stops |
+| `tof_config.py [-f FILE]` | Validates `tof.yaml` and prints the effective values | After editing `/etc/swarm/tof.yaml` on the Pi |
+| `uwb_ranges.py [--seconds N] [--json]` | UWB state and live ranges (`UWB: not available` without a module) | UWB bring-up (U6) |
+| `esp32_mesh_peer.py --port /dev/serial/by-path/… --expect-mac MAC` | **Laptop**, not the Pi. A laptop ESP32 board as a mesh peer: `--status`, `--peers`, `--send TO JSON`, `--state JSON`, `--watch S` | The other end of mesh tests. Opening the port resets the board; always use the by-path name and `--expect-mac` |
+
+**Reading `esp32.service` (`bus_cmd.py esp32 snapshot`):**
+- `ok` = the link is up, the firmware has the mesh, and the id equals `DRONE_ID`;
+- `degraded` = the detail names the reason: no answer, no mesh, an id mismatch, `dup_id`, `mesh_config`/`uwb_config`
+  rejected, or UWB required but missing;
+- `error` = `/dev/serial0` can't be opened.
 
 After A2:
 ```bash
@@ -208,6 +229,9 @@ make ping HOST=drone1          # laptop: SSH + Python reachable
 | `fc_heartbeat.py` times out (after A2) | `systemctl status mavlink-router`, `ls -l /dev/fc`, main.conf | Router down or FC missing. The client must send first (`udpout`). `SERIAL0_PROTOCOL` not 2 |
 | Pi rebooted by itself | `journalctl --list-boots`, `journalctl -b -1 -e`, reset reason (§7), `throttled` | Watchdog reset after a freeze (USB driver, power dip). Power: the throttled bits are set |
 | `sudo` asks for a password | – | Expected since the re-image. Ansible gets it from the vault |
-| ESP32 doesn't answer | `esp32ctl info`; `esp32ctl reset` | ESP32 USB plugged in (shares UART0). Wiring TX/RX. Firmware crashed: reset |
-| ToF sensor missing | `swarm-run i2c_scan.py --channels 0-5` | Channel 5 sensor known missing. Loose harness |
+| ESP32 doesn't answer | `bus_cmd.py esp32 snapshot` (`esp32.service` detail, `esp32.link`); `journalctl -u swarm-comm`. `esp32ctl info`/`reset` only after `swarm-stop` (they open the port) | ESP32 USB plugged in (shares UART0). Wiring TX/RX. Firmware crashed: `swarm-comm` reconfigures it after a reset by itself |
+| ToF sensor missing | `tof_watch.py --once` (`tof.health` per sensor); `journalctl -u swarm-tof`. `i2c_scan.py --channels 0-5` only after `swarm-stop` | Channel 5 sensor known missing (`enabled: false`). Loose harness. A missing sensor is probed again every `tof_retry_s` (30 s) |
+| `tof.obstacles` sectors look wrong | `tof_config.py` (poses); `tof_watch.py --grid <name>` | The poses in `tof_sensors` are placeholders until the sensors are mounted and calibrated |
+| No peers in `esp32.peers` | `esp32.link`, `esp32.status.channel` on both ends | `esp32_mesh_channel` differs, the other board has the same id (`dup_id`), or it is out of range |
+| UWB rows WARN in `make verify` | `uwb_ranges.py` | Expected until a board with a UWB module and the U4 firmware is on the drone (U6) |
 | Changes made on the Pi disappeared | – | Ansible re-renders managed files. Change the inventory or roles instead |
