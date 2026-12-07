@@ -27,6 +27,10 @@
       ({{ esp32_mesh_announce_ms }}), otherwise peers flap between active and lost.
     quiet: true
 
+# track E: U5 - the UWB knobs are checked the same way (tasks/uwb_checks.yml)
+- name: Check the UWB settings
+  ansible.builtin.import_tasks: uwb_checks.yml
+
 - name: Create the esp32 state directory
   ansible.builtin.file:
     path: "{{ esp32_state_dir }}"

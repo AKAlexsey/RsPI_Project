@@ -47,11 +47,41 @@ esp32_mesh_ranges:                  # name: [min, max]; the assert in tasks/main
   announce_ms: [200, 5000]
 esp32_comm_service: swarm-comm      # restarted (if running) when esp32.env changes
 
+# ---- UWB (swarm-comm, track E: U5) ----
+# Rendered into esp32.env as ESP32_UWB_*; swarm-comm sends every one of them as UART `uwb_config` after the `mesh_config` answer, but only
+# to firmware that reports the "uwb" capability (docs/contracts/uwb_ranging.md §5, §6.1, §8). Old firmware is never sent anything.
+# The values are the contract's defaults; one value for the whole group. `ant_delay` is per board (calibration, U3/U6): override it in host_vars.
+esp32_uwb_enable: true              # false = the module stays idle and the capability bit is cleared
+esp32_uwb_channel: 9                # 5 or 9; all drones must match
+esp32_uwb_slot_ms: 10               # 5..50
+esp32_uwb_guard_ms: 2               # 1..10, below slot_ms / 2
+esp32_uwb_sched_ms: 1000            # 200..5000
+esp32_uwb_reply_delay_us: 1500      # 500..5000
+esp32_uwb_ant_delay: 16385          # 15000..17500, DW3000 time units, per board after calibration
+esp32_uwb_filter_n: 5               # 1..15, 1 = no median
+esp32_uwb_gate_m: 1.0               # 0.1..10
+esp32_uwb_max_range_m: 60           # 5..60
+esp32_uwb_report_hz: 5              # 1..5 while the link is at 115200
+esp32_uwb_require: false            # true: a missing UWB module is degraded in esp32.service and FAIL in `make verify` (false: WARN)
+esp32_uwb_ranges:                   # name: [min, max]; the assert in tasks/main.yml uses it
+  channel: [5, 9]
+  slot_ms: [5, 50]
+  guard_ms: [1, 10]
+  sched_ms: [200, 5000]
+  reply_delay_us: [500, 5000]
+  ant_delay: [15000, 17500]
+  filter_n: [1, 15]
+  gate_m: [0.1, 10]
+  max_range_m: [5, 60]
+  report_hz: [1, 5]
+esp32_uwb_verify_listen_s: 3        # how long `make verify` listens on the bus for esp32.ranges
+
 # ---- verify ----
 esp32_verify_info_args:
   - info
   - --json
 esp32_verify_python: "{{ swarm_venv }}/bin/python"
 esp32_verify_bus_cmd_script: "{{ swarm_app_dir }}/scripts/bus_cmd.py"
+esp32_verify_uwb_script: "{{ swarm_app_dir }}/scripts/uwb_ranges.py"    # track E: U5
 esp32_verify_wait_retries: 5        # esp32.service is `starting` for a moment after a restart
 esp32_verify_wait_delay_s: 2

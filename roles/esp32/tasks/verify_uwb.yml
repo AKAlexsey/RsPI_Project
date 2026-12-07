@@ -1,0 +1,72 @@
+---
+# ---- UWB (track E: U5): read from the bus like the rows above. A miss is WARN while esp32_uwb_require is false (the default) and
+# FAIL when it is true. The ranges are listened for with `uwb_ranges.py --json` (swarm.api, read-only) for at most
+# esp32_uwb_verify_listen_s; it returns at once when the firmware has no "uwb" capability, so old firmware costs no wait.
+- name: Read the UWB status from the esp32.status topic
+  ansible.builtin.set_fact:
+    esp32_verify_uwb: >-
+      {{ (((esp32_verify_snapshot.stdout | from_json).topics | default({}))['esp32.status'] | default({})).uwb | default({})
+         if (esp32_verify_snapshot.rc | default(1) == 0 and esp32_verify_snapshot.stdout | default('') | length > 0) else {} }}
+    esp32_verify_uwb_miss: "{{ 'FAIL' if esp32_uwb_require | bool else 'WARN' }}"
+
+- name: Listen for UWB ranges on the bus
+  ansible.builtin.command:
+    argv:
+      - env
+      - PYTHONDONTWRITEBYTECODE=1
+      - "{{ esp32_verify_python }}"
+      - "{{ esp32_verify_uwb_script }}"
+      - --json
+      - --seconds
+      - "{{ esp32_uwb_verify_listen_s }}"
+  register: esp32_verify_uwb_listen
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: "'uwb' in (esp32_verify_link.caps | default([]))"
+
+- name: Parse the UWB ranges
+  ansible.builtin.set_fact:
+    esp32_verify_uwb_ranges: >-
+      {{ ((esp32_verify_uwb_listen.stdout | from_json).ranges | default([]) | rejectattr('stale') | list)
+         if (esp32_verify_uwb_listen.rc | default(1) == 0 and esp32_verify_uwb_listen.stdout | default('') | length > 0) else [] }}
+
+- name: Record the UWB present check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'esp32',
+        'check': 'UWB module present',
+        'status': 'PASS' if ('uwb' in (esp32_verify_link.caps | default([])) and esp32_verify_uwb.state | default('absent') != 'absent')
+                  else esp32_verify_uwb_miss,
+        'detail': ('uwb capability reported, state ' ~ esp32_verify_uwb.state | default('?'))
+                  if 'uwb' in (esp32_verify_link.caps | default([])) else
+                  ('no uwb capability in esp32.link (firmware without UWB, or the module was not read)' if esp32_verify_link_up else
+                   'no esp32.link on the bus')
+      }] }}
+
+- name: Record the UWB state check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'esp32',
+        'check': 'UWB state ready or ranging',
+        'status': 'PASS' if esp32_verify_uwb.state | default('') in ['ready', 'ranging'] else esp32_verify_uwb_miss,
+        'detail': ('state ' ~ esp32_verify_uwb.state) if esp32_verify_uwb.state is defined else 'esp32.status has no uwb object'
+      }] }}
+
+- name: Record the UWB ranging check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'esp32',
+        'check': 'UWB ranges to a peer',
+        'status': 'PASS' if esp32_verify_uwb_ranges | length > 0 else
+                  ('WARN' if esp32_verify_uwb.participants | default(0) < 2 else esp32_verify_uwb_miss),
+        'detail': (esp32_verify_uwb_ranges | length | string ~ ' fresh range(s), nearest ' ~
+                   (esp32_verify_uwb_ranges | map(attribute='distance_m') | min | string) ~ ' m')
+                  if esp32_verify_uwb_ranges | length > 0 else
+                  ('no UWB peer (participants ' ~ esp32_verify_uwb.participants | default(0) ~ ')'
+                   if esp32_verify_uwb.participants | default(0) < 2 else
+                   'participants ' ~ esp32_verify_uwb.participants ~ ' but no fresh range within ' ~ esp32_uwb_verify_listen_s ~ ' s')
+      }] }}

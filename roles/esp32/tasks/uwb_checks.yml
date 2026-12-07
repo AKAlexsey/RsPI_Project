@@ -1,0 +1,31 @@
+---
+# track E: U5 - the UWB knobs, checked like the mesh ones (the firmware refuses a value outside its range)
+- name: Check the UWB settings
+  ansible.builtin.assert:
+    that:
+      - lookup('vars', 'esp32_uwb_' ~ item.key) is number
+      - lookup('vars', 'esp32_uwb_' ~ item.key) is not boolean
+      - lookup('vars', 'esp32_uwb_' ~ item.key) >= item.value[0]
+      - lookup('vars', 'esp32_uwb_' ~ item.key) <= item.value[1]
+      - item.key not in ['channel', 'slot_ms', 'guard_ms', 'sched_ms', 'reply_delay_us', 'ant_delay', 'filter_n', 'report_hz']
+        or lookup('vars', 'esp32_uwb_' ~ item.key) is integer
+    fail_msg: >-
+      esp32_uwb_{{ item.key }} must be a number from {{ item.value[0] }} to {{ item.value[1] }}
+      (an integer for everything but gate_m and max_range_m),
+      got {{ lookup('vars', 'esp32_uwb_' ~ item.key, default='undefined') | to_json }}.
+    quiet: true
+  loop: "{{ esp32_uwb_ranges | dict2items }}"
+  loop_control:
+    label: "esp32_uwb_{{ item.key }}"
+
+- name: Check the UWB channel and the guard time
+  ansible.builtin.assert:
+    that:
+      - esp32_uwb_channel in [5, 9]
+      - esp32_uwb_guard_ms < esp32_uwb_slot_ms / 2
+      - esp32_uwb_enable is boolean
+      - esp32_uwb_require is boolean
+    fail_msg: >-
+      esp32_uwb_channel must be 5 or 9 (got {{ esp32_uwb_channel }}), esp32_uwb_guard_ms ({{ esp32_uwb_guard_ms }}) must be below
+      esp32_uwb_slot_ms / 2 ({{ esp32_uwb_slot_ms / 2 }}), and esp32_uwb_enable / esp32_uwb_require must be true or false.
+    quiet: true

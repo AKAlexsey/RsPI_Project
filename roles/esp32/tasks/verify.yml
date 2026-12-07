@@ -189,3 +189,7 @@
         'detail': (esp32_verify_comm_state.state ~ ': ' ~ esp32_verify_comm_state.detail | default('')) if esp32_verify_comm_state.state is defined else
                   'no answer on the bus (is swarm-comm running?)'
       }] }}
+
+# track E: U5 - the UWB rows (their own file so that a test can run them on their own with prepared facts)
+- name: Check the UWB module (rows)
+  ansible.builtin.import_tasks: verify_uwb.yml
