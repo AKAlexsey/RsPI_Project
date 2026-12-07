@@ -103,3 +103,37 @@ Never touch the drone's ESP32. Never connect a module.
 
 ## 7. Out of scope
 Real ranging on modules (U3, U4), the `ranges` line (U4), calibration (U3), the Pi side (U5, Track E).
+
+## 8. G2a review (architect, 2026-12-07): approved for G2b
+Reviewed `track/G` `292b134` (base `7db17bf`, 8 commits). **U2 is not done:** nothing has run on an ESP32.
+
+**Architect rerun on a clean clone:** `make test` 9,062,694 / 0 failures; `make fuzz` 31,962,386 / 0; `make sim-check`
+23 PASS (the one `FAIL` line in the log belongs to the passing negative test); `make tools-test` rc 0; pio
+`esp32dev` and `esp32dev_meshtest` 0 warnings (release RAM 84,180 B, flash 692,507 B). The vendored files and the
+Qorvo licence text are byte-identical to `br101/dw3000-decadriver-source` `67dfbb7`.
+
+**Read:** `uwb_esp.c`, `sw_uwb_node.c`, `sw_dw_drv.c`, Kconfig, CMake, `src/` wiring, the UART diff.
+**Not read:** `sw_dw_reg.c`, `uwb_check.py`, the tests, the vendored sources (their "no unbounded wait" claim rests on
+the developer's analysis and the `AUTO_PLL_CAL` guard). Coverage was not rerun.
+
+**Blockers:** none.
+
+**Before U3 (not before G2b):**
+1. `smoke.py`, `smoke_v2.py`, `pair_v2.py` compare `caps` exactly (developer's finding): they will reject a board with
+   a module.
+2. TX power words and PG delay (`sw_dw_drv.h:35-37`) were checked only against a third-party mirror. Confirm against a
+   Qorvo source before any module transmits.
+3. The contract names no SFD; the code uses the Decawave 8-symbol one (`sw_dw_drv.c:129`). Add it to the contract.
+4. A module that dies reading zeros with IRQ low is not marked `error` (`sw_dw_drv.c:243` tests only all-ones).
+
+**Later (U4):** with a module, `status` exceeds the 320 B that the `sent` budget assumes. Accepted for G2.
+
+**Nits:** the README "Pin plan" is stale. An absent board differs from `edad59c` electrically: one 2 ms low pulse on
+GPIO27, and GPIO4/18/19/23 end with internal pull-ups. Accepted.
+
+**Developer questions:** `deca_ull.h` under ISC: accepted, its licence text is kept.
+
+## 9. G2b: what remains
+§5 and §6 items 3–7 and 10, on `292b134`. Boot-to-`hello`: `tools/uwb_check.py --port P --baseline --boots 20` on
+`edad59c`, then `--baseline-median <ms>` on the candidate. drone1's ESP32 is on the same mesh: power it off during the
+board tests, or agree it with Track E.

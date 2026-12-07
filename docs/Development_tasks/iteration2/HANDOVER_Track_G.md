@@ -1,5 +1,8 @@
 # Handover: Track G (UWB), task G2 / U2, in progress
 
+> **Superseded 2026-12-07:** G2a was resumed, finished (`track/G` `292b134`) and reviewed. Current state:
+> [G2_U2_dw3000_driver.md](G2_U2_dw3000_driver.md) §8–§9. The text below describes the earlier interruption.
+
 Written 2026-12-07 by the architect, updated after the user stopped the G2a developer. No agent is working in the
 worktree. The backup holds the final state.
 
