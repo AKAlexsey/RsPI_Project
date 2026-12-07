@@ -12,7 +12,17 @@
 - **Known nit:** a `uwb_config` reply that arrives after "not answered" is ignored until the next reinit.
 - **U6 waits for:** UH soldering, Track G U4 (FW READY with caps uwb), and the user's module choice for drone1. At U6,
   set `esp32_uwb_ant_delay` in `host_vars/drone1.yml` from calibration.
-- **Next without the user:** the N11 docs (architect); optionally `tof_web.py` as a bus subscriber.
+- **N11 docs DONE (2026-12-07):**
+  - [docs/api/SWARM_API.md](../../api/SWARM_API.md) (new);
+  - CONFIGURATION §6.3.1 mesh, §6.3.2 UWB and §6.4 ToF;
+  - DIAGNOSTICS §6.1 tools and §9 symptoms;
+  - PORTS_AND_IDS command sockets;
+  - UART §8.2 `time_offset_ms`/`uwb` and the v2.1 note;
+  - the `esp32ctl reset` correction;
+  - README Known Issues (3 minor items).
+
+  The rest of N11, the end-to-end check on drone1, waits for the mounted sensors, D4 and U6.
+- **Next without the user:** nothing required. Optionally `tof_web.py` as a bus subscriber.
 
 ## Update 2026-12-07: E1 DONE and merged (`823045e`)
 - `app_deploy` uses `--omit-dir-times`. Proven red/green on drone1: a new `__pycache__` no longer makes the next deploy
