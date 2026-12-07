@@ -1,0 +1,105 @@
+# G2 (U2): DW3000 driver, ESP-IDF HAL and UART v2.1, on boards without a module
+
+Track G. **Separate terminal** (it needs the user: boards, ports, the licence answer):
+`cd /home/akalexsey/AI_Projects/swarm-esp32-fw-wt-G && claude`, paste the Track G prompt, then "Do G2".
+Base: firmware `main` `7db17bf` (G1 merged; `track/G` is identical).
+
+**Hardware:** two laptop ESP32 boards, both **without** a UWB module (step UH not done). No drone, no module, no
+soldering. **Which boards, MACs and ports are used is decided by what is really plugged in** (user, 2026-12-07): the
+developer discovers them, names them A and B for this task, and records the mapping in the evidence. MACs or ports
+from earlier tasks are not assumptions.
+
+Binding:
+- plan §4b U2;
+- [uwb_ranging.md](../../contracts/uwb_ranging.md) §2 (hardware) and §6 (UART v2.1); UART contract §12;
+- [ESP32_DW3000_integration.md](../../hardware/ESP32_DW3000_integration.md) §1 and §4 (pins, reset, SPI rates);
+- [G1_U1_ranging_core.md](G1_U1_ranging_core.md) §7–§9, in particular the HAL rules from G1b: `tx_stamp` exact (Q2),
+  events serialised with the mesh tick (Q3), tick ≤ `slot_ms` (Q5).
+
+## 1. Goal
+The firmware contains a real DW3000 driver and the ESP-IDF implementation of `sw_uwb_hal_t`, and speaks UART v2.1.
+**A board without a module behaves exactly like the release `edad59c`**: state `absent`, no `"uwb"` in `caps`, no
+delay to `hello`, no reset loop. That is proven on boards A and B.
+
+The "module present" path (init, TX/RX, timestamps) can't be run before step UH. In G2 it must compile with 0
+warnings, be host-tested against a fake DW3000 where possible, and pass review. U3 runs it on real modules.
+
+## 2. Step 0: the licence gate (first, before any driver code)
+- Find the official source of Qorvo's DW3000 API (`dwt_*`, "DW3XXX API"). Read its licence: redistribution in this
+  repo, modification, any restriction to Qorvo chips, attribution.
+- Post the terms on the board (`Q: licence ...`, with quotes and the source URL), then **stop driver work until the
+  architect's `A:`**. Tell the user in your terminal that you are waiting for it.
+- Meanwhile you may do the parts that don't depend on the driver: Kconfig, the SPI/GPIO port layer, the UART v2.1
+  commands and the absent path (DEV_ID only).
+- If the licence doesn't allow vendoring, write a **minimal register-level driver** covering only contract §2/§3:
+  reset, DEV_ID, PLL/clock init, the channel 9 config, antenna delay, delayed TX, RX window with timeout, timestamps,
+  IRQ status. Write it from the DW3000 user manual, not from copied code.
+
+## 3. Structure (`components/uwb_esp/`, Track G)
+| Part | Content |
+|---|---|
+| Kconfig | `SW_UWB_ENABLE` (default y; a build without UWB for U3's ESP-NOW comparison), `SW_UWB_PIN_CS` 4, `SW_UWB_PIN_IRQ` 34, `SW_UWB_PIN_RST` 27, `SW_UWB_SPI_SLOW_HZ` 2 000 000, `SW_UWB_SPI_FAST_HZ` 8 000 000 (max 16 MHz) |
+| SPI/GPIO port | VSPI (`SPI3_HOST`), mode 0, SCK 18 / MISO 19 / MOSI 23. Added at the slow rate; re-added at the fast rate only after DEV_ID is right. Reset: GPIO27 **open-drain only**: set level 0, then output-OD, 2 ms, back to input, ≥ 5 ms before SPI. **Never `gpio_set_level(RST, 1)`.** IRQ GPIO34: input, no pull, rising edge |
+| Register layer | Pure C over a small SPI-transfer vtable, so the host tests can run it against a **fake DW3000** (right DEV_ID, `0x00000000`, `0xFFFFFFFF`, garbage) |
+| DW3000 driver | Vendored (after `A:`) or minimal. Channel 9, preamble 64, PRF 64 MHz, 6.8 Mbit/s, code 9 (contract §2); antenna delay from `uwb_config`; the reference TX power for the channel. **Never a TX power boost** |
+| HAL | `sw_uwb_hal_t` on the driver: `tx_at`, `tx_now`, `rx_window`, `rx_off`, `now_dw`, `tx_stamp` (**exact**: low 9 bits cleared plus the TX antenna delay), the mesh-ms ↔ DW-time mapping |
+
+**Threading:** the engine and the bridge belong to the **mesh task** (`sw_ranging` lives inside `sw_mesh`). The ISR
+only notifies the mesh task, which already sleeps in `ulTaskNotifyTake`. The task then reads and clears the DW3000
+status over SPI and calls the engine's events. Nothing calls the engine from the ISR or from another task (G1b Q3).
+
+**Boot flow** (plan §4b U2), **one attempt**:
+1. reset;
+2. DEV_ID at the slow rate;
+3. `0xDECA0302` → init → `ready`; anything else → `absent`.
+
+No retry loop, no `abort()`, and no `ESP_ERROR_CHECK` on a path a missing module can reach. Detection must not delay
+`hello`. With `absent`: no IRQ handler installed (GPIO34 floats without the module's pull-down), and no SPI traffic
+after the check.
+
+## 4. UART v2.1 (contract §6; `components/link/` and `src/` are shared: small blocks marked `/* track G: U2 */`)
+- `uwb_config`: every field optional, validated by `sw_uwb_cfg`, `bad_arg` with `field`, the reply has the effective
+  values, nothing stored in NVS. With `absent`: `{"evt":"error","reason":"no_uwb"}`.
+- `uwb_status` → `{"evt":"uwb_status", ...}` with the §6.3 object.
+- `status` (every 5 s) gets the `uwb` object; `caps` gets `"uwb"` only once DEV_ID was right since boot.
+- During an OTA, UWB is paused like the mesh.
+- The `ranges` line is **U4**, not G2.
+- Host tests in the style of `test/test_uart_v2.c`: the new commands, the absent path, `bad_arg` per field, and the
+  worst-case `status` line with the `uwb` object still ≤ 512 B.
+- The existing tools (`smoke.py`, `smoke_v2.py`, `pair_v2.py`) must pass **unchanged**. If one of them rejects the new
+  field, that is a finding: report it, don't edit the tool silently.
+- New tool `tools/uwb_check.py` (one board):
+  - checks `caps`, `uwb_status`, `status.uwb.state`, and `uwb_config` → `no_uwb`;
+  - measures boot-to-`hello` over N port-open resets, reporting the median and the maximum.
+  - Add a fake-UART test for it to `make tools-test`.
+
+## 5. Hardware procedure (boards A and B, no module)
+1. Ask the user to plug in both boards. List the ports (`/dev/serial/by-path/`), check `fuser` on each, post
+   `BOARDS IN USE by Track G (G2)` on the board, then read each board's MAC, firmware version and id
+   (`tools/devinfo.py`). Name them A and B, and write the table (name, MAC, by-path port, firmware, id) into
+   `INDEX.txt`. Port names can change on re-plug: re-check the MAC whenever a port reappears.
+2. **Baseline on the release `edad59c`:** if a board runs something else, flash `edad59c` first (from
+   `swarm-coord/firmware/esp32/`, `SHA256SUMS` checked). Boot-to-`hello`, 20 resets per board.
+3. Flash the candidate on both boards (README "Hardware procedure", always with an explicit `--upload-port`).
+4. Run the acceptance (§6).
+5. **Restore** each board to what step 1 recorded: firmware (the release `edad59c` from `swarm-coord/firmware/esp32/`,
+   `SHA256SUMS` checked) and id. Post `BOARDS FREE` with the devinfo output.
+
+Never touch the drone's ESP32. Never connect a module.
+
+## 6. Acceptance (evidence in `swarm-coord/handover/U2_<date>/` with `INDEX.txt`)
+1. `make test`, `make fuzz`, `make sim-check`, `make tools-test` green; counts not lower than G1 (make test 8,443,786;
+   make fuzz 31,356,268; sim-check 23 PASS). Coverage of the new pure-C parts ≥ 95 %.
+2. pio `esp32dev` and `esp32dev_meshtest`: 0 warnings; RAM/flash reported against `edad59c`.
+3. `smoke.py` and `smoke_v2.py` pass unchanged on each board; `pair_v2.py` passes on A+B.
+4. `status.uwb.state` = `absent`, no `"uwb"` in `caps`, `uwb_config` → `no_uwb`, `uwb_status` answers.
+5. Boot-to-`hello` median within **50 ms** of the `edad59c` baseline, on each board.
+6. OTA X↔Y and the `--no-confirm` rollback pass (README procedure).
+7. A 10-minute soak on each board: no reset (`uptime` monotonic, no new `hello`), heap stable.
+8. Review checklist: `grep` shows no `gpio_set_level` of the RST pin to 1; no TX-boost setting; no `ESP_ERROR_CHECK` on
+   the detection path.
+9. The README "UWB ranging" section gets the driver, the pins/Kconfig, the boot flow and the threading.
+10. Rebase on `main`, then `READY: track/G <sha> (G2, U2)` with one line per item.
+
+## 7. Out of scope
+Real ranging on modules (U3, U4), the `ranges` line (U4), calibration (U3), the Pi side (U5, Track E).

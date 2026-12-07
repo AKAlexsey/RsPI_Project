@@ -32,7 +32,8 @@ the distances to the Pi over the existing UART link. The mesh firmware (Track F,
   - Read the repo `README.md` first: build, `make test`, `make fuzz`, `make sim-check`, `make tools-test`, flashing,
     OTA tools, the pin plan.
 - **No drone1 until U6.** You work on the laptop.
-  - Boards: **A** = `8C:94:DF:8F:36:08`, **B** = `8C:94:DF:8F:48:24`, both on USB.
+  - Boards: two laptop ESP32s on USB. Which ones, and their MACs and ports, follow the real setup: discover them at
+    the start of each hardware task and record the mapping (user, 2026-12-07).
   - Track E uses them for N7. **Post on the board before you open a port**, and check `fuser /dev/ttyUSB*` first.
 - The drone's own ESP32 is wired to the Pi. Never plug its USB in, and never flash it yourself: it is updated only
   through the Pi (`make flash`, Track E).
