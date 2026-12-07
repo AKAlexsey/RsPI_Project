@@ -1,0 +1,96 @@
+# G1 (U1): UWB ranging core, pure C, host-tested
+
+Track G. Laptop only: **no serial port, no board, no flash.** Base: firmware `main` at `edad59c` or newer.
+Binding:
+- plan §4b U1;
+- [uwb_ranging.md](../../contracts/uwb_ranging.md) §3–§5 (contract v1, approved 2026-12-06).
+  Post any gap you find on the board.
+
+## 1. Goal
+All the ranging **logic** exists and is proven in simulation, so that U2 only has to add the DW3000 driver behind a
+HAL and U3 only has to tune numbers.
+
+**Only 2 UWB modules exist** (user, 2026-12-06). The simulator is the **only** proof of 3–5-node behaviour until
+more modules arrive, so S3, S4 and S6 are release-blocking, not nice-to-have.
+
+## 2. Modules (new `components/uwb/`, pure C (C11, like `components/mesh`), no ESP-IDF headers, no malloc after init)
+
+| Module | Content |
+|---|---|
+| `sw_uwb_ts.h` | 40-bit timestamp type, `sw_ts_diff(a, b)` modulo 2⁴⁰, conversions between units and seconds/metres (contract §3) |
+| `sw_twr` | `sw_twr_tof(t1..t6)` → ToF in units, using the asymmetric DS-TWR formula. It must not overflow: use 64-bit intermediates, or scale, and show the bound in a comment. Also `sw_twr_distance_m()`, and validity against `max_range_m` and −0.5 m |
+| `sw_uwb_frame` | Encode/decode the §3.1 UWB frame (POLL/RESP/FINAL), with strict length, PAN ID and type checks. The CRC is out of scope: the DW3000 adds and checks it |
+| `sw_uwb_sched` | Build the schedule from a participant MAC list (sorted, 2–8): the pair list, `n(n−1)/2` slots, `slot_start()`, "which role am I in slot k". Encode/decode the `RANGE_SCHED` payload (§4.1). Rules: the owner = the lowest MAC; follow the newest schedule; go silent after 3 × `sched_ms` without one |
+| `sw_rfilter` | Per-peer median of `filter_n` plus the `gate_m` outlier gate, with counters (`ok`, `outlier`) |
+| `sw_uwb_engine` | The state machine per slot, behind `sw_uwb_hal_t`. As initiator: POLL at `slot_start + guard`, RX RESP, delayed FINAL. As responder: RX window, delayed RESP, RX FINAL, compute, emit `RANGE_REPORT`. Timeouts end the slot cleanly. It is driven only by `tick(mesh_now)` and HAL events |
+| `sw_uwb_cfg` | The §5 config, defaults, ranges and `validate()` (including `guard_ms < slot_ms/2`), the same style as `sw_mesh_cfg` |
+
+**HAL vtable `sw_uwb_hal_t`** (what U2 implements on the DW3000):
+- `tx_at(frame, len, dw_time)` (delayed TX), `tx_now(frame, len)`;
+- `rx_window(open_dw_time, timeout_us)`, `rx_off()`;
+- `now_dw()`;
+- the events `on_tx_done(ts)`, `on_rx(frame, len, ts, quality_inputs)`, `on_rx_timeout()`, `on_rx_error()`;
+- the mapping between mesh ms and DW time (the engine asks the HAL for it).
+
+**Bridge:** `components/mesh/sw_ranging.{c,h}` becomes the glue between the mesh and the engine:
+- it hands `RANGE_SCHED`/`RANGE_REPORT` frames to and from the engine;
+- `sw_ranging_caps()` returns `SW_AIR_CAP_RANGING` only while the engine reports `ready`/`ranging`;
+- its existing counters stay.
+
+**Without a HAL attached, its behaviour is exactly today's.** Prove it: every existing mesh test passes unchanged.
+
+## 3. Simulator (`test/uwb_sim.{c,h}`, used by `test/mesh_sim.c`)
+A virtual UWB channel:
+- node positions in metres;
+- a per-node clock offset, in ppm, plus an arbitrary start offset;
+- per-timestamp Gaussian noise σ (seeded);
+- frame loss probability;
+- the speed of light;
+- the per-node mesh time-base error (taken from the existing simulator, plus an injected extra).
+
+Two frames that overlap in air time at one receiver = **collision**: both are lost, and the simulator counts it.
+
+## 4. Tests (all in `make test`; fuzzers in `make fuzz`)
+1. `sw_twr`:
+   - hand-computed vectors;
+   - wrap-around at 2⁴⁰ for each of the four intervals;
+   - ±20 ppm offsets give an error < 1 mm for distances from 0.1 m to 60 m;
+   - negative and over-range distances are rejected.
+2. Frame codec:
+   - round trip of every type;
+   - every truncation and every extra byte is rejected;
+   - a wrong PAN ID or type is rejected.
+3. Schedule:
+   - 2–8 participants: slot count, pair order and roles;
+   - `slot_start` across cycle boundaries;
+   - an owner handover when the lowest MAC leaves;
+   - silence after 3 × `sched_ms`;
+   - a stale (older) `RANGE_SCHED` is ignored.
+4. Filter: median for odd and even `n`, outlier counting, `filter_n = 1`.
+5. Simulation scenarios (deterministic seeds, each prints a one-line summary):
+   - **S1:** 5 nodes, noise 0, ±20 ppm → every pair within ±1 cm.
+   - **S2:** 5 nodes, σ = 10 cm → filtered RMS error ≤ 5 cm.
+   - **S3:** time-base error up to `guard_ms − 0.5` → 0 collisions in 10 000 cycles.
+   - **S4:** a node joins and another leaves mid-run, and the reference hands over → 0 collisions, and the
+     schedule converges within 3 × `sched_ms`.
+   - **S5:** 20 % frame loss → the slot always ends cleanly, and the ranges stay within the S2 limit.
+   - **S6:** a node without UWB (caps bit 0) in a 5-node mesh → it is never scheduled, and its mesh behaviour is
+     unchanged.
+6. Fuzzers: the UWB frame decoder, the `RANGE_SCHED` decoder and the `RANGE_REPORT` decoder, 10⁶ iterations each.
+
+## 5. Acceptance (post the evidence on the board, section Track G)
+- `make test`, `make fuzz`, `make sim-check` and `make tools-test` are green, with check counts shown. The **existing**
+  counts are unchanged or higher.
+- S1–S6 summaries are printed and meet their limits.
+- Line coverage ≥ 95 % on `components/uwb/*`.
+- `pio run -e esp32dev` and `-e esp32dev_meshtest` have 0 warnings. The UWB code is linked but has no HAL, so the
+  firmware's behaviour is unchanged (U2 proves this on boards).
+- The README gets a "UWB ranging" section: the modules, the HAL, the simulator scenarios, and the quality formula you
+  chose (contract §3).
+- Commits: one per module group, conventional, no push. Then `READY: track/G <sha>`.
+
+## 6. Out of scope for G1
+- the DW3000 driver, SPI, GPIO, ISR;
+- the UART commands and events (contract §6, after U0);
+- the Pi side;
+- calibration.

@@ -1,6 +1,7 @@
 # swarm-pi iteration 2: plan (binding)
 
-Approved by the user on 2026-12-04. This file is binding for iteration 2, the way
+Approved by the user on 2026-12-04. **Amended 2026-12-06:** UWB ranging, Track G (D10, §4b), was requested by the user;
+the contract (v1) and the pins were approved the same day (U0 done); 2 UWB modules exist. This file is binding for iteration 2, the way
 [01_Ansible_automation.md](01_Ansible_automation.md) is binding for iteration 1. The iteration 1 spec stays valid:
 roles, conventions, idempotency, `verify`, safety, and the decisions in its §1.3, including §1.3.9 (the onboard-computer
 MAVLink identity).
@@ -37,7 +38,8 @@ Live status: [STATUS_iteration2.md](../STATUS_iteration2.md). Per-track context 
 | D6 | **Test site:** indoors, in the user's flat, with little movement |
 | D7 | **The servo (gripper via the FC) is in iteration 2** |
 | D8 | **Out of iteration 2:** UWB, device simulation for the swarm logic, follower logic, automatic takeover, a mesh-wide stop/land, the outdoor profile, the golden SD image (the very last stage). Follower takeover is manual: an ELRS model-match ID per drone, plus the goggles channel. FC failsafes stay failsafes, never a control path |
-| D9 | **UWB will go on the ESP32.** The mesh firmware is designed for it now (§4, N6). The module model is pending, from the user |
+| D9 | **UWB will go on the ESP32.** The mesh firmware is designed for it now (§4, N6). The module is the **UWB3000F00 (Qorvo DW3000)** on SPI (user, 2026-12-06). Pins: [ESP32_DW3000_integration.md](../hardware/ESP32_DW3000_integration.md) |
+| D10 | **UWB ranging joins iteration 2 as Track G** (user, 2026-12-06). This **amends D8:** drone-to-drone distances are measured and published, as information only. Positioning, anchors and any control use of UWB stay out. The work that needs no hardware starts now. Each hardware milestone waits until its modules are soldered (§4b) |
 
 ## 3. Prerequisites (finish iteration 1 first; iteration 1 tracks A and B)
 
@@ -73,6 +75,7 @@ Anything that can **arm the FC or move a servo or motor** needs the **propellers
 | N9 | Servo/gripper through the API | D | N2, N3, N8 (fc namespace) |
 | N10 | First velocity program (speed, direction, altitude) | D | N3, N5, N8 |
 | N11 | Integration, verification, documentation | all | everything |
+| U0–U6 | UWB ranging (§4b) | G (+ E for U5, architect for U0) | N6; hardware per milestone |
 
 E0 is a small first task of Track E: the bus command channel code (§4.1).
 
@@ -239,6 +242,176 @@ Track D's N3 command part uses it.
   - the velocity program on the bench.
 - The architect updates the spec, the configuration reference, the architecture docs and the port registry.
 
+## 4b. UWB ranging milestones (Track G, decision D10)
+
+- **Contract:** [contracts/uwb_ranging.md](../contracts/uwb_ranging.md), v1, **approved 2026-12-06**. It is UART v2.1
+  §12 and the bus §8 additions.
+- **Hardware:** [ESP32_DW3000_integration.md](../hardware/ESP32_DW3000_integration.md).
+- **Hardware limit (user, 2026-12-06): 2 UWB modules.** Hardware tests use two nodes. 3–5-node behaviour (the schedule, join/leave,
+  no collisions) is proven **only in the simulator** (U1) until more modules arrive (U7).
+- **Track context:** [iteration2/Track_G_UWB.md](iteration2/Track_G_UWB.md).
+
+| # | Milestone | Owner | Needs hardware? | Depends on | |
+|---|---|---|---|---|---|
+| U0 | UWB contract approved; pin decision G-P1 | architect + user | no | – | **Done 2026-12-06** |
+| U1 | Pure-C ranging core: DS-TWR math, schedule, frames, filter, simulator | G | **no** (laptop, host tests) | U0 | |
+| U2 | DW3000 driver + ESP-IDF HAL; firmware behaviour with **no module** | G | boards A/B; one ESP32 without a module | U1 | |
+| UH | **Solder the 2 modules** to laptop boards A and B | **user** | yes | – (whenever ready; blocks only U3) | |
+| U3 | Bring-up and calibration on two soldered laptop boards | G + user | **yes:** A/B with modules | U2, UH | |
+| U4 | Two-node ranging over the mesh + UART v2.1 + release (`FW READY`) | G | **yes:** A/B | U3 | |
+| U5 | Pi side: `swarm-comm` `ranges` → `esp32.ranges`, `drone.esp32.ranges`, `uwb_config` from the inventory, verify rows | E | laptop first (fakes); drone1 after U4 | N7 merged; U4 for hardware | |
+| U6 | End to end: drone1 ↔ laptop board, distances on the bus and in the API | G + E + user | **yes:** a module on drone1 (§U6) | U4, U5 | |
+| U7 | Multi-node hardware test (3 or more nodes) | G + user | **yes:** ≥ 3 modules | U4, more modules | later |
+
+### U0: contract and pins (architect, user): DONE 2026-12-06
+- The user approves [uwb_ranging.md](../contracts/uwb_ranging.md) and decides **G-P1** (CS/IRQ pins, §2.1). The
+  recommendation is option A: CS GPIO4, IRQ GPIO34.
+- The architect then:
+  - merges §6 into the UART contract (v2.1) and §7 into the bus contract;
+  - updates [PORTS_AND_IDS.md](../architecture/PORTS_AND_IDS.md) §5/§6;
+  - moves the pinout document from `wip_documents/` to `docs/hardware/`.
+- **Acceptance:** the user approves. Tracks G and E confirm on the board that they can build against the contract.
+- **Result (user, 2026-12-06):**
+  - the contract is approved;
+  - G-P1 = option A (CS GPIO4, IRQ GPIO34);
+  - information only; 5 Hz; drones only, no anchors; pairwise slots;
+  - merged as UART v2.1 §12 and bus §8;
+  - the pinout document moved to `docs/hardware/`.
+
+### U1: ranging core, pure C (Track G; no hardware)
+Task file: [iteration2/G1_U1_ranging_core.md](iteration2/G1_U1_ranging_core.md).
+- New pure-C modules in `components/uwb/`, with no ESP-IDF in them:
+  - `sw_twr`: DS-TWR math with 40-bit wrap;
+  - `sw_uwb_frame`: the §3.1 codec;
+  - `sw_uwb_sched`: the §4 schedule and slot timing;
+  - `sw_rfilter`: median and gate;
+  - `sw_uwb_engine`: the initiator/responder state machine behind a `sw_uwb_hal_t` vtable (TX at time, RX window,
+    timestamps, events).
+- `sw_ranging` (in `components/mesh`) becomes the bridge between the mesh and the engine. It handles `RANGE_SCHED`
+  and `RANGE_REPORT` and sets the capability bit.
+- **Simulator:** the mesh simulator gets a virtual UWB channel with:
+  - geometry;
+  - per-board clock offsets of ±20 ppm;
+  - timestamp noise;
+  - loss;
+  - time-base error.
+- **Acceptance (laptop):**
+  - the existing `make test`, `make fuzz` and `make sim-check` stay green;
+  - **noise-free** simulation of 5 nodes with known positions: every pair is within ±1 cm of the truth, at ±20 ppm
+    offsets;
+  - with σ = 10 cm of timestamp noise, the filtered error is ≤ 5 cm RMS;
+  - no two nodes ever transmit UWB in the same slot. This must hold with time-base error up to `guard_ms − 0.5`,
+    through join, leave, a reference handover, and a lost `RANGE_SCHED`;
+  - fuzzers for the UWB frame, `RANGE_SCHED` and `RANGE_REPORT`, each run 10⁶ times with 0 failures;
+  - line coverage ≥ 95 % on the new modules;
+  - with UWB compiled out, the firmware behaves exactly like `edad59c` (U2 proves this on hardware).
+
+### U2: DW3000 driver and HAL (Track G; boards without a module)
+- Driver source:
+  - **Prefer Qorvo's DW3000 API** (`dwt_*`), vendored under `components/uwb_esp/dw3000/`, if its licence allows
+    redistribution in this repo. The developer checks the licence first and reports it **before vendoring**.
+  - Otherwise, a minimal register-level driver covering only what §2/§3 need.
+- ESP-IDF HAL: SPI on VSPI, ≤ 2 MHz for init and then fast; the IRQ goes to an ISR and then the UWB task; NRSTn is
+  driven open-drain and never high. The pins come from Kconfig (G-P1).
+- Boot flow:
+  1. reset;
+  2. DEV_ID;
+  3. if DEV_ID is correct: init (PLL lock, config of §2, antenna delay) and state `ready`;
+  4. otherwise state `absent`.
+  No retries in a loop, no crash, no delay to `hello`.
+- UART v2.1 (contract §6): `uwb_config`, `uwb_status`, the `status.uwb` object and `caps` `"uwb"`.
+- **The no-module check** runs on an ESP32 **without** a module:
+  - boards A/B, if step UH hasn't happened yet;
+  - otherwise drone1's ESP32, through the Pi under the drone lock (`make flash` with the candidate, then back to the
+    release image). Never power a soldered module down while the SPI lines are driven: that back-powers the module
+    through its pins.
+- **Acceptance (no module):**
+  - pio builds with 0 warnings;
+  - `smoke.py` and `smoke_v2.py` pass unchanged;
+  - `pair_v2.py` passes;
+  - `status.uwb.state` is `absent` and there is no `"uwb"` in `caps`;
+  - boot time to `hello` is within 50 ms of `edad59c`;
+  - the OTA and rollback tests pass;
+  - a 10-minute soak shows no reset.
+
+### UH: solder the modules (user; whenever ready)
+- Solder the 2 modules to laptop boards **A** and **B**, following [the pinout document](../hardware/ESP32_DW3000_integration.md):
+  CS GPIO4, IRQ GPIO34, SCK 18, MISO 19, MOSI 23, NRSTn 27, an own AMS1117 #2, 10 µF + 100 nF.
+- Measure 3.3 V at AMS1117 #2 **before** connecting the module.
+- **Board B is Track E's mesh peer for N7.** Post on the board before you take it, and solder it when N7's hardware
+  test isn't running. With the release firmware `edad59c` the module is simply unused, so N7 can continue afterwards.
+- UH blocks only U3. U1, U2 and U5's laptop part don't wait for it.
+- Done = a photo or note on the board, plus the 3.3 V reading per board.
+
+### U3: bring-up and calibration (Track G + user; A/B with modules, after UH)
+- **Checks:**
+  - DEV_ID `0xDECA0302` on both boards;
+  - the reset sequence works;
+  - the IRQ fires on RX and TX done;
+  - SPI is raised to the fast rate with no errors over 10⁵ register reads.
+- **Calibration** (a tool, `tools/uwb_calibrate.py`): the boards stand at **1.00 m, 3.00 m and 5.00 m** (tape
+  measure, line of sight, antennas facing the same way, ≥ 5 mm from metal). The tool fits `ant_delay` per board and
+  records it in the board's evidence file.
+- **Measurements:**
+  - time-base error between the two boards (this decides `guard_ms`);
+  - the real slot time (`reply_delay_us`);
+  - ESP-NOW loss with UWB on against UWB off;
+  - current draw.
+- **Acceptance:**
+  - after calibration, the bias is ≤ 10 cm and σ ≤ 5 cm at each of the three distances, over 500 ranges each;
+  - ESP-NOW loss with UWB on is within 2 percentage points of loss with UWB off;
+  - the evidence is in `swarm-coord/handover/U3_<date>/`.
+
+### U4: two-node ranging and release (Track G; A/B)
+- The full §4 schedule over the real mesh, `RANGE_REPORT`, and the UART `ranges` line at `report_hz`.
+- `meshtest`/`pair` tools are extended with a UWB check.
+- **Multi-node with two modules:** a test-only build (`esp32dev_meshtest`, never flashed to a drone) injects 3
+  phantom participants into `RANGE_SCHED`, giving 5 participants and 10 slots. A and B must range **only in their
+  own slot** and stay silent in the other 9. This proves the slot timing on real clocks.
+- **Acceptance:**
+  - the two boards range each other continuously for 10 minutes;
+  - ≥ 95 % of slots give a valid range;
+  - removing a board's power → it leaves the schedule within 3 × `sched_ms`; restoring it → it rejoins;
+  - the phantom test: 10 minutes, 0 UWB frames outside A's and B's slot (counted by both boards' RX), and the A–B
+    range rate = 1 per cycle;
+  - the simulator scenarios S1–S6 (U1) still pass on the release commit: this is the 3–5-node proof;
+  - every v2 test passes;
+  - OTA works through the Pi path;
+  - `FW READY <ver> (U4, proto 2, caps uwb)`.
+
+### U5: Pi side (Track E; after N7 is merged)
+- The contract §6/§7 on the Pi side:
+  - `swarm-comm` sends `uwb_config` after `hello`, from the inventory (contract §8);
+  - it publishes `esp32.ranges` and `esp32.status.uwb`;
+  - `drone.esp32.ranges`, `on_range` and `uwb` in the API;
+  - `FakeEsp32` is extended;
+  - `app/scripts/uwb_ranges.py` prints live ranges;
+  - `verify.yml` rows: UWB present, state, and ranging (WARN when `esp32_uwb_require: false`).
+- **Acceptance:**
+  - the laptop part against fakes (unit tests, lint) can be done before U4;
+  - on drone1 with the U4 firmware and **no module**: `uwb.state=absent` → WARN, and nothing else changes; two
+    idempotent setup runs; `make verify` 0 FAIL.
+
+### U6: end to end (Tracks G + E, user; a module on drone1)
+- **With 2 modules,** the user chooses one way to give drone1 a module:
+  - **(a) Board swap, now:** board **B** (module, calibrated in U3) replaces drone1's ESP32. Same wiring, plus EN
+    from Pi GPIO23. The mesh treats it as a board swap (UART v2 §8.3), and `make flash` records the new MAC. Laptop
+    board A is the peer. Track E's N7 then needs another laptop peer (drone1's old ESP32 can be it).
+  - **(b) A new module later:** solder it to drone1's own ESP32 and calibrate it through the Pi.
+- In both cases the board's `ant_delay` goes into `host_vars/drone1.yml`.
+- `make flash HOST=drone1` with the U4 firmware.
+- **Acceptance:**
+  - drone1 ↔ laptop board at 1, 3 and 5 m: `swarm-run uwb_ranges.py` and `drone.esp32.ranges` show the distance
+    within 10 cm;
+  - `make verify` 0 FAIL (UWB PASS);
+  - mesh traffic, `peer_state` and N7's checks are unchanged.
+- The same procedure is the per-drone install guide for drones 2–5.
+
+### U7: multi-node on hardware (later; needs ≥ 3 modules)
+- When more modules arrive (drones 2–5 need them anyway): 3 or more real nodes, 10 minutes, 0 slot collisions, join
+  and leave. It replaces the phantom test as the proof.
+- **Not a blocker** for iteration 2: U4's phantom test and the simulator cover it until then.
+
 ## 5. Tracks and ownership (iteration 2; replaces §4 of `parallel/00_COORDINATION.md` for new work)
 
 Iteration 2 tracks are named **D, E, F** so they're never confused with the iteration 1 tracks A, B, C. A and B only
@@ -248,9 +421,10 @@ finish their iteration 1 items (§3), then stop. New worktrees and branches: `sw
 | Track | Milestones | Worktree / branch | Owns |
 |---|---|---|---|
 | D: FC | N2, N3, N5, N9, N10 | `swarm-wt-D` / `track/D` | `roles/{fc_params,fc_control,mavlink_router,fc_usb,services}/`, `playbooks/services.yml`, `app/swarm/fc/` (package; replaces `fc.py`), `app/swarm/fcparams/`, `app/swarm/mavlink_link.py`, `app/programs/`, `app/scripts/fc_*.py`, `app/scripts/gripper_test.py`, `inventory/group_vars/drones/fc_params.yml`, their tests |
-| E: ToF, comm, API | E0, N4, N8, N7 | `swarm-wt-E` / `track/E` | `app/swarm/{bus,runtime}.py`, `app/swarm/tof/` (replaces `tof.py`), `app/swarm/comm/` (replaces `comm.py`), `app/swarm/api/`, `app/swarm/esp32/`, `app/scripts/{tof_*,i2c_scan,esp32_*}.py`, `roles/{i2c,esp32,wifi_guard,verify}/`, `playbooks/{verify,esp32_flash}.yml`, their tests |
-| F: ESP32 firmware | N6 | `/home/akalexsey/AI_Projects/swarm-esp32-fw` / `main` | everything in that repo |
-| architect | N1, reviews, merges, N11 docs | main tree / `automate-setup` | `docs/**`, `README.md`, `CLAUDE.md`, the contracts |
+| E: ToF, comm, API | E0, N4, N8, N7, U5 (UWB Pi side) | `swarm-wt-E` / `track/E` | `app/swarm/{bus,runtime}.py`, `app/swarm/tof/` (replaces `tof.py`), `app/swarm/comm/` (replaces `comm.py`), `app/swarm/api/`, `app/swarm/esp32/`, `app/scripts/{tof_*,i2c_scan,esp32_*}.py`, `roles/{i2c,esp32,wifi_guard,verify}/`, `playbooks/{verify,esp32_flash}.yml`, their tests |
+| F: ESP32 firmware | N6 | `/home/akalexsey/AI_Projects/swarm-esp32-fw` / `main` | everything in that repo, except Track G's files |
+| G: UWB ranging | U1–U4, U6 (with E) | `/home/akalexsey/AI_Projects/swarm-esp32-fw-wt-G` / `track/G` (a worktree of the firmware repo) | `components/uwb/`, `components/uwb_esp/`, `components/mesh/sw_ranging.{c,h}`, `test/test_uwb_*.c`, `test/uwb_sim.{c,h}`, `tools/uwb_*.py`, their tests, the README section "UWB ranging". **Shared with F** (small marked blocks `/* track G: Un */`): `components/mesh/sw_air.{c,h}` (SCHED/REPORT payload codecs), `components/link/` (UART v2.1 commands and events), `src/main` wiring, `CMakeLists.txt`, `Makefile`, `platformio.ini`, `sdkconfig.defaults`, `test/mesh_sim.*`, `test/Makefile` |
+| architect | N1, U0, reviews, merges, N11 docs | main tree / `automate-setup` | `docs/**`, `README.md`, `CLAUDE.md`, the contracts |
 
 **Shared files** (small blocks marked `# track X: Nn`, never reformat other lines):
 `site.yml`, `inventory/group_vars/drones/main.yml`, `inventory/host_vars/*.yml`, `Makefile`, `app/requirements.txt`,
@@ -264,7 +438,8 @@ The rules of [parallel/00_COORDINATION.md](parallel/00_COORDINATION.md) still ap
 
 **Interfaces between tracks** (only through the contracts):
 - D ↔ E: the bus contract;
-- E ↔ F: UART v2.
+- E ↔ F and E ↔ G: UART v2 (v2.1 adds UWB after U0);
+- F ↔ G: the `sw_ranging` interface and the air frame types 0x10–0x1F (UART contract §10, UWB contract §4).
 
 A change to a contract goes through the architect (a proposal on the board), never by editing the contract directly.
 
@@ -273,6 +448,9 @@ A change to a contract goes through the architect (a proposal on the board), nev
 ```
 now        (iteration 1) B: M7 stage 2 (B4) ─► stage 3 (user)    A: A6 (after B4's drone runs)    architect: N1 contracts
 after N1   D: N2 ─► N3 ─► N5 ─► N9 ─► N10              E: E0 ─► N4 ─► N8 ─► N7             F: N6 ─► FW READY
+now        G: U1 (laptop, no hardware) ─► U2 (boards A/B, no module)        architect: U0 contract + G-P1 (user)
+any time   user: UH (solder 2 modules to A/B)
+after UH   G: U3 ─► U4 ─► FW READY        E: U5 (after N7; fakes first) ─► U6 with G and the user        later: U7
 end        N11 (all)
 ```
 
@@ -280,6 +458,10 @@ end        N11 (all)
 - C needs no drone (laptop USB) until `FW READY`.
 - E's N7 waits for `FW READY`.
 - D's N3 command part waits for E0.
+- **G** needs no drone until U6. For U2–U4 it shares laptop boards A/B with Track E's N7. Whoever uses a board
+  posts it on the board first, and never opens a port another track holds (`fuser`). U3 needs both boards for
+  several hours, so plan it with the user.
+- U0 is done. G's U1 and U2 start now; UH is the user's, whenever ready.
 
 ## 7. Hardware from the user
 
@@ -291,7 +473,11 @@ end        N11 (all)
 | Final drone power wiring | N5/N10 indoor flights | STATUS lists it as on hold |
 | Propeller guards (recommended indoors) | N5/N10 flights | |
 | ToF sensor 6 (mux channel 5) | optional | Missing or miswired today |
+| **2× UWB3000F00 (available) + 2× AMS1117 (3.3 V) + 10 µF/100 nF**, soldered to laptop boards A/B (step UH) | U3, U4 | CS GPIO4, IRQ GPIO34 (G-P1). Measure 3.3 V before attaching the module |
+| A module for drone1 | U6 | Option (a), board B moved into drone1, needs none; option (b) needs a 3rd module |
+| More modules (one per drone, drones 2–5) | U7, later stages | Not needed for iteration 2 |
+| Tape measure, plastic stands (≥ 5 mm from metal) | U3 calibration | 1, 3 and 5 m, line of sight |
 
 ## 8. Later stages (not iteration 2)
-UWB ranging (on the ESP32), device simulation for the swarm logic, follower logic and automatic takeover, a mesh-wide
+UWB **positioning** (relative positions from the distance matrix, anchors) and any control use of UWB distances (D10), device simulation for the swarm logic, follower logic and automatic takeover, a mesh-wide
 stop/land, the outdoor profile (GPS, 2.8 m/s, 5 m), automatic arming, the golden SD image (last).

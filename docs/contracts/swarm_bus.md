@@ -2,7 +2,8 @@
 
 **Status:** **approved by the user 2026-12-04** (N1). Version 1.
 **Changes without a version bump (§9):** 2026-12-04, §5.1 ToF sensor pose and 3D geometry (user decision, for N4);
-2026-12-05, `esp32.rx.to` (mirrors the UART v2 amendment `2c422da`, for N7).
+2026-12-05, `esp32.rx.to` (mirrors the UART v2 amendment `2c422da`, for N7); 2026-12-06, UWB: `esp32.ranges`,
+`esp32.status.uwb`, `caps` `"uwb"`, `drone.esp32.ranges` (additive; normative text in [uwb_ranging.md](uwb_ranging.md) §7, user-approved).
 **Binding for:**
 - Track D (`swarm-fc`, programs);
 - Track E (`swarm.bus`, `swarm-tof`, `swarm-comm`, the API `swarm.api`);
@@ -256,7 +257,8 @@ Mesh between drones over the ESP32 (UART protocol v2, [esp32_uart_protocol.md](e
 | `esp32.rx` | per message | `from` (peer id), `to` (`"*"` = a broadcast, or this drone's id = sent only to it; UART v2 §8.2), `mac`, `rssi_dbm`, `seq` (int), `data` (object) |
 | `esp32.peer_state` | per received state, ≤ the mesh `state_hz` per peer | `from`, `mac`, `rssi_dbm`, `age_ms`, `data` (the peer's **drone state v1**, §8.1) |
 | `esp32.tx` | per `send` result | `seq`, `to`, `ok` (bool), `reason` (or `null`) |
-| `esp32.status` | every 5 s | the firmware counters: `tx_ok`, `tx_fail`, `rx`, `uart_drops`, `state_stale`, `channel`, `tx_power_dbm` |
+| `esp32.status` | every 5 s | the firmware counters: `tx_ok`, `tx_fail`, `rx`, `uart_drops`, `state_stale`, `channel`, `tx_power_dbm`; `uwb` (object, [uwb_ranging.md](uwb_ranging.md) §6.3; `null` with firmware older than v2.1) |
+| `esp32.ranges` | per UART `ranges` line (≤ 5 Hz) | `ranges`: list of `{"peer", "distance_m", "quality", "age_ms"}`; `stale_after_ms`. Information only ([uwb_ranging.md](uwb_ranging.md) §7) |
 | `esp32.service` | 1 Hz | the common service health (§7) |
 
 **Commands** (plus the common ones):
@@ -314,6 +316,6 @@ Every drone **announces its own state to all peers**, without any program having
 | `drone.fc.control()` (a context manager: `acquire` … `release`, auto-renew) | `acquire`/`renew`/`release` |
 | `ctl.set_velocity(forward, right, up, yaw_rate)`, `ctl.set_altitude(alt_m)`, `ctl.hold()`, `ctl.gripper("open")` | the `fc` commands |
 | `drone.tof.obstacles`, `.health`, `.on_frame(cb)`, `.points` (the latest valid zone points of every sensor in the body frame, §5.1) | `tof.*` |
-| `drone.esp32.peers` (with each peer's latest state v1: `guided`, `alt_m`, …), `.link`, `.on_message(cb)`, `.on_peer_state(cb)`, `.send(to, data)` | `esp32.*` |
+| `drone.esp32.peers` (with each peer's latest state v1: `guided`, `alt_m`, …), `.link`, `.on_message(cb)`, `.on_peer_state(cb)`, `.send(to, data)`; `.ranges` (peer id → `Range(distance_m, quality, age_ms, stale)`), `.on_range(cb)`, `.uwb` | `esp32.*` |
 
 Errors raise typed exceptions named after the error codes (e.g. `NotGuided`, `LeaseHeld`).

@@ -4,6 +4,7 @@
 2026-12-04** (N1). v2 = v1 + mesh; every v1 message stays as it is.
 **Amended 2026-12-04 (user decisions, before any `proto` 2 firmware was released, so `proto` stays 2):** `peers` is
 split into numbered parts (§8.1, §8.1a), and `rx` has `to` (§8.2). 2026-12-06: the TX power note (§8.1), wording only.
+**v2.1 (user, 2026-12-06):** UWB ranging, §12. It is additive and gated by `caps` `"uwb"`, so `proto` stays 2.
 **Binding for:** iteration 2 Track E (Pi side: `esp32ctl`, `swarm-comm`) and Track F (ESP32 firmware). In iteration 1
 these were Tracks B and C.
 **Owner:** architect. Tracks don't edit this file. To change it, post a proposal in the coordination
@@ -224,7 +225,7 @@ them. The reply is therefore split into parts:
 | `peer_state` | `from`, `mac`, `rssi`, `age_ms` (time since the peer sent it), `data` | each state broadcast received, **at most `state_hz` per peer** (the newest wins; older ones are dropped) |
 | `peer` | `from`, `mac`, `state` (`"joined"`\|`"lost"`) | a peer appears, or isn't heard for `peer_timeout_ms` |
 | `status` | `peers` (count), `tx_ok`, `tx_fail`, `rx`, `uart_drops`, `state_stale`, `channel`, `tx_power_dbm`, `uptime_ms` | every 5 s |
-| `range` | **reserved for UWB** (§10). Not sent in v2 | – |
+| `range` | **not used.** v2.1 sends the batched `ranges` instead (§12) | – |
 
 - Every field in §8 uses the v1 framing rules (§2): one JSON object per line, ≤ 512 bytes, `snake_case`.
 - `data` is opaque to the firmware: it is forwarded as it is.
@@ -273,8 +274,8 @@ them. The reply is therefore split into parts:
 - **Separate modules:** the UART link, the mesh, the peer table, the time base, and `ranging` (an empty implementation in
   v2). The future `range` event (§8.2) is the only UART change UWB needs: proposed fields `peer`, `distance_m`,
   `quality`, `ts_ms`.
-- **ESP32 pins kept free for a UWB module** (proposed; Track F confirms them, and the registry
-  `docs/architecture/PORTS_AND_IDS.md` records the result):
+- **ESP32 pins for the UWB module** (final since 2026-12-06: UWB contract §2, decision G-P1; the registry is
+  `docs/architecture/PORTS_AND_IDS.md`):
   - one SPI bus (VSPI: GPIO18 SCK, GPIO19 MISO, GPIO23 MOSI, GPIO4 CS);
   - IRQ on GPIO34 (input-only is fine);
   - RST on GPIO27;
@@ -295,3 +296,17 @@ them. The reply is therefore split into parts:
 - **Conformance for v2:**
   - Track E extends `tests/fake_esp32.py` with §8 (two fake peers, `rx` with `to`, `peer_state`, `lost`, `sent` failures, `uart_drops`, `peers` in numbered parts, including a lost part);
   - Track F proves the firmware against the host simulator (§8 logic) and on two real boards (plan N6 acceptance).
+
+## 12. UWB ranging (v2.1)
+
+- **The normative text is [uwb_ranging.md](uwb_ranging.md) §6.** This section only summarises it.
+- `caps` contains `"uwb"` once the DW3000 has answered with the right DEV_ID since boot.
+- **Pi → ESP32:**
+  - `uwb_config` (not stored in NVS; `swarm-comm` sends it after every `hello`);
+  - `uwb_status`.
+- **ESP32 → Pi:**
+  - `ranges`, a batched line at `report_hz` ≤ 5. It is droppable, like `peer_state`;
+  - `status` gets a `uwb` object.
+- **Without a module** (`state: absent`), every v2 behaviour is unchanged, and `uwb_config` replies `error`/`no_uwb`.
+- During an OTA, UWB is paused like the mesh (§8.2a).
+- **Link budget** (adds to §9): about 1.5 KB/s at 5 Hz with 4 peers, about 58 % of the link in total.

@@ -91,9 +91,9 @@ The full GPIO map is in spec §1.2.
 |---|---|
 | GPIO1/3 (UART0) | Pi link (same pins as the USB-serial chip) |
 | EN | Reset from Pi GPIO23 |
-| GPIO18 SCK, 19 MISO, 23 MOSI, 4 CS | **Reserved: UWB SPI** (proposed in UART contract §10; Track F confirms) |
-| GPIO34 | **Reserved: UWB IRQ** (input-only) |
-| GPIO27 | **Reserved: UWB RST** |
+| GPIO18 SCK, 19 MISO, 23 MOSI, 4 CS | **Reserved: UWB SPI** (UWB3000F00/DW3000). CS = GPIO4 (decision G-P1, user 2026-12-06; not the strapping pin GPIO5) |
+| GPIO34 | **Reserved: UWB IRQ** (input-only; the module has a 100 kΩ pull-down; decision G-P1) |
+| GPIO27 | **Reserved: UWB NRSTn**, open-drain only, never driven high |
 | GPIO16/17 (UART2) | **Reserved:** a UART-based UWB module or another serial device |
 | GPIO0, 2, 5, 12, 15 | Strapping pins: **never** used for external signals at boot (GPIO12 high breaks flash voltage) |
 
@@ -105,7 +105,7 @@ The full GPIO map is in spec §1.2.
 | ESP-NOW mesh | **Channel 1** (default; 13 is the alternative) | Fixed, band edge (spec Appendix A). Set with `mesh_config`. All drones use the same channel |
 | ELRS 2.4 GHz | Frequency hopping across the band | **Model match: one ELRS receiver id per drone.** Takeover = the pilot switches the transmitter model (decision D8) |
 | VTX 5.8 GHz | One channel per drone | Goggles switch channel with the takeover. Germany: ≤ 25 mW EIRP licence-free |
-| UWB (later) | 3.5–6.5 GHz | Doesn't overlap the 2.4 GHz users |
+| UWB (Track G) | **Channel 9**, ≈ 7.99 GHz, 499 MHz wide (channel 5, 6.5 GHz, by config) | No overlap with 2.4 GHz or the 5.8 GHz VTX. All drones on the same channel and preamble code (UWB contract §2) |
 
 Per-drone channel choices (ELRS model id, VTX channel) are the user's. Record them in a table here when they're set:
 

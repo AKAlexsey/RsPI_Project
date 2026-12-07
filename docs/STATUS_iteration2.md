@@ -55,7 +55,7 @@ Integrate all systems and build the basic functions:
 | D: FC | [Track_D_FC.md](Development_tasks/iteration2/Track_D_FC.md) | `swarm-wt-D` / `track/D` (created at start) | N2 → N3 → N5 → N9 → N10 |
 | E: ToF, comm, API | [Track_E_ToF_Comm_API.md](Development_tasks/iteration2/Track_E_ToF_Comm_API.md) | `swarm-wt-E` / `track/E` (created at start) | E0 → N4 → N8 → N7 → U5 |
 | F: ESP32 firmware | [Track_F_ESP32_mesh.md](Development_tasks/iteration2/Track_F_ESP32_mesh.md) | `swarm-esp32-fw` / `main` | N6 = F1 → F2 → F3 |
-| G: UWB ranging | [Track_G_UWB.md](Development_tasks/iteration2/Track_G_UWB.md) | `swarm-esp32-fw-wt-G` / `track/G` (created at start) | U1 → U2 → U3 → U4 → U6 |
+| G: UWB ranging | [Track_G_UWB.md](Development_tasks/iteration2/Track_G_UWB.md) | `swarm-esp32-fw-wt-G` / `track/G` (created 2026-12-07, local firmware `developer` agent) | U1 → U2 → U3 → U4 → U6 |
 | A, B (iteration 1) | `parallel/` prompts | `swarm-wt-A`, `swarm-wt-B` | B: M7 (B4, stage 3); A: A6. Then retired |
 | architect | (this session) | main tree / `automate-setup` | N1 → reviews, merges → N11 docs |
 
@@ -97,6 +97,6 @@ drone1 is shared through the lock. Track F needs no drone until `FW READY`.
 
 ## How to start a track agent
 1. Check the milestone is unblocked in the table above. The architect also posts it on the board.
-2. `cd <worktree> && claude --agent developer` (Track F: plain `claude` in `swarm-esp32-fw`).
+2. `cd <worktree> && claude --agent developer` (Track F: plain `claude` in `swarm-esp32-fw`; Track G: plain `claude` in its worktree, which starts the local firmware `developer` agent).
 3. Paste everything below the `---` line of the track's context file, then name the milestone to do, for example "Do E0".
 4. When the agent posts `READY`, tell the architect. It reviews, merges and updates this page.
