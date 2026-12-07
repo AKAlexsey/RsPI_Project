@@ -137,3 +137,23 @@ GPIO27, and GPIO4/18/19/23 end with internal pull-ups. Accepted.
 §5 and §6 items 3–7 and 10, on `292b134`. Boot-to-`hello`: `tools/uwb_check.py --port P --baseline --boots 20` on
 `edad59c`, then `--baseline-median <ms>` on the candidate. drone1's ESP32 is on the same mesh: power it off during the
 board tests, or agree it with Track E.
+
+## 10. User decision 2026-12-07: G2b in two steps (amends §5 "Never touch the drone's ESP32" and §7)
+Drone1 is available over SSH. Its ESP32 may be flashed **through the Pi only** (`make flash`, `esp32ctl`). No module
+anywhere. The FC (own supply), the servo with its BEC and the ToF array are connected: **no arming, no FC writes, no
+servo command, no reboot.**
+
+**Before any port or drone use:** no other agent is on an ESP32 or drone1 (ports free, lock free, board read), and
+Track G posts `BOARDS IN USE` / `DRONE1 RESERVED`. The reservation is the drone lock, held for the whole step.
+
+**Step 1, boards A/B (§5, §6).** drone1's ESP32 is on mesh channel 1 and would corrupt the results. While step 1 runs:
+`swarm-comm` stopped and the ESP32 held in reset (EN, GPIO23) with a time limit, so it releases by itself. Afterwards
+restore both and check `esp32ctl info` and the services.
+
+**Step 2, drone1 (only after the architect has reviewed step 1):**
+1. Record the state (`esp32ctl info`, services, `verify`).
+2. `make flash HOST=drone1` with the candidate image, under the lock.
+3. Check: new `fw`, no `"uwb"` cap, `status.uwb.state` = `absent`, `uwb_config` → `no_uwb`; `swarm-comm` healthy;
+   mesh both ways with a laptop board on `edad59c`; `verify` 0 FAIL; `fc` and `tof` services unaffected; EN reset
+   survived; the 10-minute soak.
+4. **Restore `edad59c`** (the candidate is not a release) and prove it with `esp32ctl info` and `verify`.
