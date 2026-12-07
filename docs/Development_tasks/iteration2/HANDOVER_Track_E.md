@@ -1,5 +1,19 @@
 # Track E handover (ToF, ESP32 link, API)
 
+## Update 2026-12-07 (later): U5 DONE and merged (`7fe35c1`)
+- **Pi side of UWB.** Plan [U5_uwb_pi_side.md](U5_uwb_pi_side.md).
+  - `swarm-comm` sends `uwb_config` only to firmware with the `"uwb"` cap, including the late-cap path.
+  - It publishes `esp32.ranges` and adds `status.uwb`.
+  - API: `drone.esp32.ranges`/`on_range`/`uwb`; `swarm-run uwb_ranges.py`.
+  - `esp32_uwb_*` knobs with asserts; three verify rows, WARN unless `esp32_uwb_require`.
+- **Drone1 with `edad59c`, no module:** setup 2nd run `changed=0`; verify 118 PASS / 3 WARN (UWB) / 0 FAIL; no UWB
+  traffic or log lines. Logs: `swarm-coord/handover/U5_20261207_161750/`. Merged tree: 1742 passed, 2 skipped.
+- **Accepted deviation:** `esp32.status` omits `uwb` (rather than `null`) on old firmware.
+- **Known nit:** a `uwb_config` reply that arrives after "not answered" is ignored until the next reinit.
+- **U6 waits for:** UH soldering, Track G U4 (FW READY with caps uwb), and the user's module choice for drone1. At U6,
+  set `esp32_uwb_ant_delay` in `host_vars/drone1.yml` from calibration.
+- **Next without the user:** the N11 docs (architect); optionally `tof_web.py` as a bus subscriber.
+
 ## Update 2026-12-07: E1 DONE and merged (`823045e`)
 - `app_deploy` uses `--omit-dir-times`. Proven red/green on drone1: a new `__pycache__` no longer makes the next deploy
   `changed`. That closes open item 1 below.

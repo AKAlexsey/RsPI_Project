@@ -44,7 +44,7 @@ Integrate all systems and build the basic functions:
 | UH | Solder the 2 modules to laptop boards A/B | **user** | – | Whenever ready; blocks only U3. Board B is N7's peer: post before taking it |
 | U3 | Bring-up + calibration (1/3/5 m) | G + user | U2, UH | Waiting for UH |
 | U4 | Two-node ranging + phantom-slot test, UART v2.1, `FW READY` | G | U3 | Waiting for UH |
-| U5 | Pi side: `esp32.ranges`, `drone.esp32.ranges`, `uwb_config`, verify | E | U0, N7 (U4 for hardware) | Not started |
+| U5 | Pi side: `esp32.ranges`, `drone.esp32.ranges`, `uwb_config`, verify | E | U0, N7 (U4 for hardware) | **Done** (merged `7fe35c1`, 2026-12-07): fakes + drone1 back-compat with `edad59c` (setup 2nd run changed=0, verify 0 FAIL / 3 UWB WARN). Real ranges are checked in U6 |
 | U6 | End to end on drone1 | G + E + user | U4, U5, a module on drone1 | Waiting: board swap (B → drone1) or a 3rd module, user's choice at U6 |
 | U7 | Multi-node on hardware (≥ 3 nodes) | G + user | U4, ≥ 3 modules | Later; not an iteration 2 blocker |
 
