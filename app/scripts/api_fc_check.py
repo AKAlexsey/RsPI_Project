@@ -40,6 +40,9 @@ def main(argv: list[str] | None = None) -> int:
             f"yaw={attitude.yaw:.1f} deg | status age_s={status.age_s:.2f} stale={status.stale} "
             f"| attitude age_s={attitude.age_s:.2f} stale={attitude.stale}"
         )
+        if drone.fc.events:
+            last = drone.fc.events[-1]
+            print(f"last event: [{last.severity}] {last.text}{' [snapshot]' if last.from_snapshot else ''} (age_s={last.age_s:.1f})")
     return EXIT_OK
 
 

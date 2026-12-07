@@ -9,7 +9,7 @@ Reads (typed values, or None until the first message; each has `.age_s` and `.st
     drone.fc.flow             Flow
     drone.fc.battery          Battery
     drone.fc.gps              Gps
-    drone.fc.events           tuple of the recent FcEvent (newest last, at most 50)
+    drone.fc.events           tuple of the recent FcEvent (newest last, at most 50; a first one with from_snapshot=True was seeded at start-up)
 
 Control (the only way to move the drone)::
 
@@ -101,7 +101,12 @@ class FcNamespace:
 
     @property
     def events(self) -> tuple[types.FcEvent, ...]:
-        """The recent `fc.event` messages, newest last (a copy: at most 50 are kept)."""
+        """The recent `fc.event` messages, newest last (a copy: at most 50 are kept).
+
+        The first entry may be the last event the service had when this program started (`from_snapshot` True), so a
+        program that starts after "PreArm: ..." still sees it; judge its age with `age_s`. Callbacks stay live-only:
+        the seed is never delivered to one. A live event with the same `ts_ms` and text is not added twice.
+        """
         return self._drone._events_snapshot()
 
     def control(self, ttl_s: float = 1.0) -> Control:

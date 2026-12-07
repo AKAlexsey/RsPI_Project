@@ -92,6 +92,67 @@ def test_events_are_a_bounded_copy_newest_last(run_dir, make_drone):
         assert isinstance(events, tuple) and len(events) == 50 and events[-1].text == "event 59"
 
 
+def test_the_snapshot_event_seeds_fc_events_marked_and_aged_by_its_ts(run_dir, make_drone, clock):
+    with FakeFc() as fc:
+        payload = fc_payloads()["fc.event"]
+        fc.publish("fc.event", payload)
+        clock.advance(2.5)
+        drone = make_drone()
+        (seed,) = drone.fc.events
+        assert seed.from_snapshot is True and seed.text == payload["text"] and seed.ts_ms == payload["ts_ms"]
+        assert seed.age_s == pytest.approx(2.5) and not seed.stale
+
+
+def test_no_fc_event_in_the_snapshot_means_no_seed(run_dir, make_drone):
+    with FakeFc() as fc:
+        fc.publish("fc.status", fc_payloads()["fc.status"])
+        drone = make_drone()
+        assert drone.fc.status is not None and drone.fc.events == ()
+
+
+def test_a_live_copy_of_the_seed_is_not_added_twice_and_live_events_follow_it(run_dir, make_drone):
+    with FakeFc() as fc:
+        seed_payload = fc_payloads()["fc.event"]
+        fc.publish("fc.event", seed_payload)
+        drone = make_drone()
+        live = {**fc_payloads()["fc.event"], "text": "live one", "ts_ms": seed_payload["ts_ms"] + 5}
+
+        def publish():
+            fc.publish("fc.event", seed_payload)  # the same ts_ms and text as the seed
+            fc.publish("fc.event", live)
+
+        settle(publish, lambda: len(drone.fc.events) >= 2 and drone.fc.events[-1].text == "live one")
+        time.sleep(0.2)  # let any further copies arrive
+        events = drone.fc.events
+        assert [(e.text, e.from_snapshot) for e in events[:2]] == [(seed_payload["text"], True), ("live one", False)]
+        assert [e.text for e in events].count(seed_payload["text"]) == 1
+
+
+def test_callbacks_stay_live_only_the_seed_is_never_delivered(run_dir, make_drone):
+    with FakeFc() as fc:
+        fc.publish("fc.event", fc_payloads()["fc.event"])
+        drone = make_drone()
+        got = []
+        drone.on("fc.event", got.append)
+        live = {**fc_payloads()["fc.event"], "text": "live one"}
+        settle(lambda: fc.publish("fc.event", live), lambda: got)
+        assert {e.text for e in got} == {"live one"} and all(not e.from_snapshot for e in got)
+
+
+def test_the_bounded_deque_still_holds_with_a_seed(run_dir, make_drone):
+    with FakeFc() as fc:
+        fc.publish("fc.event", fc_payloads()["fc.event"])
+        drone = make_drone()
+
+        def publish_events():
+            for i in range(60):
+                fc.publish("fc.event", {**fc_payloads()["fc.event"], "text": f"event {i}"})
+
+        settle(publish_events, lambda: drone.fc.events and drone.fc.events[-1].text == "event 59")
+        events = drone.fc.events
+        assert len(events) == 50 and events[-1].text == "event 59" and not any(e.from_snapshot for e in events)  # the seed was pushed out
+
+
 def test_unknown_fields_are_ignored_by_the_drone(run_dir, make_drone):
     with FakeTof() as tof:
         drone = make_drone()
@@ -157,7 +218,7 @@ def test_the_snapshot_fills_values_before_the_first_publish(run_dir, make_drone)
         drone = make_drone()
         assert drone.fc.status.mode == "GUIDED" and drone.fc.battery.voltage_v == 15.8
         assert drone.tof.obstacles.sectors and len(drone.tof.health.sensors) == 5
-        assert drone.fc.events == ()  # events are not state: the snapshot doesn't replay them
+        assert [(e.text, e.from_snapshot) for e in drone.fc.events] == [("EKF3 IMU0 is using GPS", True)]  # seeded, marked
         assert drone.tof.frames == {}  # frames are not in the snapshot (contract §6)
 
 

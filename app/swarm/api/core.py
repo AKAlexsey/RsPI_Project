@@ -20,6 +20,7 @@ No hardware access: this module needs only `swarm.bus` (and `swarm.tof.geometry`
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import threading
 import time
@@ -237,7 +238,7 @@ class Drone:
             self._ingest(topic, payload, live=False)
 
     def _ingest(self, topic: str, payload: Any, *, live: bool) -> None:
-        """Parse and store one message. `live` is False for the start-up snapshot (no callbacks, no events: old news)."""
+        """Parse and store one message. `live` is False for the start-up snapshot (no callbacks; its `fc.event` only seeds `fc.events`, marked `from_snapshot`)."""
         try:
             value = types.parse(topic, payload)
         except types.ParseError as exc:
@@ -249,8 +250,12 @@ class Drone:
             return  # a topic this version doesn't know: ignored (contract §2)
         with self._cond:
             if isinstance(value, types.FcEvent):
-                if live:
-                    self._events.append(value)
+                if not live:
+                    self._events.append(dataclasses.replace(value, from_snapshot=True))  # the seed: marked, first, no callbacks
+                else:
+                    seed = self._events[0] if self._events else None
+                    if seed is None or not (seed.from_snapshot and (seed.ts_ms, seed.text) == (value.ts_ms, value.text)):
+                        self._events.append(value)
             elif isinstance(value, types.Message):
                 pass  # a received message is delivered to the callbacks only: it is not a state to keep
             elif isinstance(value, types.TxResult):

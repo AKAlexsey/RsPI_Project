@@ -20,8 +20,9 @@ def test_prints_mode_armed_guided_yaw_and_ages(run_dir, capsys):
     with FakeFc() as fc:
         fc.publish_all()
         assert load().main(["--wait-s", "1"]) == 0
-    out = capsys.readouterr().out.strip()
-    assert "\n" not in out
+    lines = capsys.readouterr().out.strip().splitlines()
+    out = lines[0]
+    assert len(lines) == 2 and re.fullmatch(r"last event: \[info\] EKF3 IMU0 is using GPS \[snapshot\] \(age_s=\d+\.\d\)", lines[1]), lines
     assert re.fullmatch(
         r"mode=\S+ armed=(True|False) guided=(True|False) connected=True yaw=-?\d+\.\d deg \| status age_s=\d+\.\d\d stale=False \| attitude age_s=\d+\.\d\d stale=False",
         out,

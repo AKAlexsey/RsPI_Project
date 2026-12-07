@@ -6,7 +6,9 @@ fc.lidar_altitude and fc.flow were not in the snapshot (the FC doesn't send them
 
 import pytest
 
+from fake_services import FakeFc, run_dir  # noqa: F401
 from swarm import bus
+from swarm.api import Drone
 from swarm.api import types
 
 REAL = {
@@ -43,3 +45,13 @@ def test_real_status_attitude_battery_gps_values():
     assert types.parse("fc.battery", REAL["fc.battery"]).remaining_pct == 67
     gps = types.parse("fc.gps", REAL["fc.gps"])
     assert (gps.fix_type, gps.satellites) == (0, 0)
+
+
+def test_the_real_prearm_event_seeds_fc_events_from_the_snapshot(run_dir):
+    """A program that starts after "PreArm: Compass 1 not healthy" still sees it, marked as from the snapshot."""
+    with FakeFc() as fc:
+        fc.publish("fc.event", REAL["fc.event"])
+        with Drone(client="pytest", snapshot_timeout_s=0.2) as drone:
+            (event,) = drone.fc.events
+            assert (event.severity, event.text, event.from_snapshot) == ("critical", "PreArm: Compass 1 not healthy", True)
+            assert event.age_s == pytest.approx((2618400 - 2603557) / 1000.0) and not event.stale

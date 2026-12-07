@@ -339,12 +339,17 @@ class Gps(Value):
 
 @dataclass(frozen=True, kw_only=True)
 class FcEvent(Value):
-    """`fc.event` (a STATUSTEXT). Events never go stale."""
+    """`fc.event` (a STATUSTEXT). Events never go stale.
+
+    `from_snapshot` is True for the one event seeded from the start-up `snapshot` (it happened before this program
+    started: use `age_s` to judge how old); False for every live event.
+    """
 
     TOPIC: ClassVar[str] = "fc.event"
     STALE_AFTER_S: ClassVar[float | None] = None
     severity: str
     text: str
+    from_snapshot: bool = False
 
     @classmethod
     def _fields(cls, p: dict[str, Any]) -> dict[str, Any]:

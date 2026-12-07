@@ -43,6 +43,7 @@ def test_prints_every_value_with_age_and_staleness_and_exits_0(run_dir, capsys):
     for label in ("fc.service", "fc.status", "fc.attitude", "fc.position", "fc.lidar_altitude", "fc.flow", "fc.battery", "fc.gps", "tof.service", "tof.obstacles", "tof.health"):
         assert label in out
     assert "mode=GUIDED armed=True guided=True" in out
+    assert re.search(r"^fc\.events +1 recent, last: \[info\] EKF3 IMU0 is using GPS \[snapshot\]$", out, re.M)  # seeded from the snapshot
     assert "age" in out and "ok " in out and "STALE" not in out
     assert "up_min_m=2.000" in out and "sector yaw    90.0" in out
     assert "5 sensors" in out and "sensor 4 ch4" in out

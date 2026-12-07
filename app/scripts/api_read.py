@@ -102,7 +102,8 @@ def render(drone: Drone) -> str:
         value = drone.value(topic)
         lines.append(_prefix(label, value) + (f"  {fmt(value)}" if value is not None else ""))
     events = drone.fc.events
-    lines.append(f"{'fc.events':<18} {len(events)} recent" + (f", last: [{events[-1].severity}] {events[-1].text}" if events else ""))
+    mark = " [snapshot]" if events and events[-1].from_snapshot else ""
+    lines.append(f"{'fc.events':<18} {len(events)} recent" + (f", last: [{events[-1].severity}] {events[-1].text}{mark}" if events else ""))
     tof_service = drone.service("tof")
     lines.append(_prefix("tof.service", tof_service) + (f"  {_service(tof_service)}" if tof_service else ""))
     obstacles = drone.tof.obstacles
