@@ -1,6 +1,6 @@
 # swarm-pi iteration 2: status
 
-Last updated: **2026-12-07** (U1 approved; UWB contract amendments). Branch `automate-setup`. Iteration 1 handover: [STATUS.md](STATUS.md).
+Last updated: **2026-12-07 evening** (U2 and U5 merged; work parked). **Start with [HANDOVER_2026-12-07.md](HANDOVER_2026-12-07.md).** Iteration 1 handover: [STATUS.md](STATUS.md).
 
 - Binding plan: [02_Iteration2_plan.md](Development_tasks/02_Iteration2_plan.md). It holds the goal, the decisions
   D1–D9 and every milestone's acceptance.
@@ -17,7 +17,7 @@ Integrate all systems and build the basic functions:
 
 | Item | Owner | Status |
 |---|---|---|
-| M7 stage 2 on drone1 + spec §1.3.9 identity (task B4) | B | **Running** |
+| M7 stage 2 on drone1 + spec §1.3.9 identity (task B4) | B | **Done, merged** (2026-12-04) |
 | M7 stage 3: `enforce` test (user at the drone, propellers off) | B + user | After B4 |
 | A6: mavlink-router restart backoff + start on FC plug-in | A | Queued (after B4's drone runs) |
 | Docs update after M7 (spec §8, README, architecture, configuration, port and id registry) | architect | After M7 |
@@ -37,9 +37,9 @@ Integrate all systems and build the basic functions:
 | N8 | API library `swarm.api` (`fc`, `tof`, `esp32`) | E | N1 (+ N3, N4, N7) | **N8a done, merged** (2026-12-05): `f01f323`. `Drone()` with `fc` (typed reads, `control()` lease) and `tof` (obstacles, health, frames, body-frame points); `api_read.py`; `tests/fake_services.FakeFc` (contract §4.2, reusable by Track D). drone1: deploy pair 2/0, live ToF reads, `kill -9 swarm-tof` → stale → recovered. **N8b done, merged** (2026-12-05, laptop): `066c92e`, `drone.esp32` (link, peers with state v1, send/broadcast/wait_tx, callbacks), `FakeEsp32`; 1184 tests. **Open:** fc writes on drone1 after D4, `drone.esp32` hardware acceptance with N7. [N8a plan](Development_tasks/iteration2/N8a_api_core_fc_tof.md) |
 | N9 | Servo/gripper through the API | D | N2, N3, N8 | Not started |
 | N10 | First velocity program (indoor: 0.5 m/s, 1.5 m) | D | N3, N5, N8 | Not started |
-| N11 | Integration, verify, docs | all | all | Not started |
+| N11 | Integration, verify, docs | all | all | **Docs done** (2026-12-07); end-to-end check waits for mounted sensors, D4 and U6 |
 | U0 | UWB contract + pin decision G-P1 | architect + user | – | **Done** (user, 2026-12-06): [uwb_ranging.md](contracts/uwb_ranging.md) v1 approved, merged as UART v2.1 §12 and bus §8. G-P1: CS GPIO4, IRQ GPIO34. Drones only, pairwise slots, 5 Hz, information only |
-| U1 | UWB ranging core, pure C + simulator (the only 3–5-node proof for now) | G | U0 | **APPROVED 2026-12-07** on `track/G` `d77f891`, merge into firmware `main` waits for the user's OK. S1–S6 pass (S1 max 5.2 mm, S2/S5 RMS 33 mm, S3/S4 0 collisions); coverage ≥ 99 %; pio 0 warnings. [G1_U1_ranging_core.md](Development_tasks/iteration2/G1_U1_ranging_core.md) §9 |
+| U1 | UWB ranging core, pure C + simulator (the only 3–5-node proof for now) | G | U0 | **APPROVED 2026-12-07** on `track/G` `d77f891`, merged into firmware `main`. S1–S6 pass (S1 max 5.2 mm, S2/S5 RMS 33 mm, S3/S4 0 collisions); coverage ≥ 99 %; pio 0 warnings. [G1_U1_ranging_core.md](Development_tasks/iteration2/G1_U1_ranging_core.md) §9 |
 | U2 | DW3000 driver + HAL; boards without a module behave like `edad59c` | G | U1 | **APPROVED 2026-12-07** on `track/G` `292b134` (boards A/B and drone1, no module; drone1 restored to `edad59c`). Merged into firmware `main` 2026-12-07 (user OK), not pushed. [Results](Development_tasks/iteration2/G2_U2_dw3000_driver.md) §8–§12 |
 | UH | Solder the 2 modules to laptop boards A/B | **user** | – | Whenever ready; blocks only U3. Board B is N7's peer: post before taking it |
 | U3 | Bring-up + calibration (1/3/5 m) | G + user | U2, UH | Waiting for UH |
