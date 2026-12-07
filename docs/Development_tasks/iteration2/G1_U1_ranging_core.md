@@ -54,7 +54,9 @@ Two frames that overlap in air time at one receiver = **collision**: both are lo
 1. `sw_twr`:
    - hand-computed vectors;
    - wrap-around at 2⁴⁰ for each of the four intervals;
-   - ±20 ppm offsets give an error < 1 mm for distances from 0.1 m to 60 m;
+   - ±20 ppm offsets give an error < 1 mm for distances from 0.1 m to 60 m, plus the common-clock scale term
+     (both clocks fast or slow by the same ppm stretch every interval: ≤ 20 ppm × d, 1.2 mm at 60 m; not correctable
+     by the formula; architect 2026-12-07, G1a Q1);
    - negative and over-range distances are rejected.
 2. Frame codec:
    - round trip of every type;
@@ -94,3 +96,15 @@ Two frames that overlap in air time at one receiver = **collision**: both are lo
 - the UART commands and events (contract §6, after U0);
 - the Pi side;
 - calibration.
+
+## 7. Architect decisions during G1 (2026-12-07, G1a review)
+- **Q1:** the ±20 ppm requirement is "< 1 mm + 20 ppm × d" (common-clock scale term), see §4 item 1.
+- **Q2:** every multi-byte field in the UWB frame, `RANGE_SCHED` and `RANGE_REPORT` is **little endian** (as in
+  IEEE 802.15.4 and the air frame). Contract clarification proposed to the user.
+- **Q3:** "newest" = later `epoch_ms` (signed 32-bit difference) with the lowest-MAC tie-break: accepted. A new
+  schedule's epoch comes from `sw_uwb_follow_next_epoch`. The **switch-over** must be collision-free (G1b).
+- **Q4:** filter resync after 5 consecutive outliers: accepted (otherwise a real jump, or `filter_n = 1`, locks a
+  peer out). README documents it.
+- **Q5:** `RANGE_REPORT` carries uint16 mm, so ≥ 65.535 m is sent as invalid. Contract clarification proposed:
+  `max_range_m` range 5–65.
+- **Q6:** extra decoder rejections (non-ascending MACs, slot index ≥ 8, src == dst): accepted.
