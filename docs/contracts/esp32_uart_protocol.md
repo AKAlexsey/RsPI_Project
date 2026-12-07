@@ -224,7 +224,7 @@ them. The reply is therefore split into parts:
 | `rx` | `from` (peer id), `to` (`"*"` = a broadcast, or our own id = sent only to us; the same meaning as `send.to`), `mac`, `rssi`, `seq`, `data` | each message received from a peer (unicast to us, or broadcast) |
 | `peer_state` | `from`, `mac`, `rssi`, `age_ms` (time since the peer sent it), `data` | each state broadcast received, **at most `state_hz` per peer** (the newest wins; older ones are dropped) |
 | `peer` | `from`, `mac`, `state` (`"joined"`\|`"lost"`) | a peer appears, or isn't heard for `peer_timeout_ms` |
-| `status` | `peers` (count), `tx_ok`, `tx_fail`, `rx`, `uart_drops`, `state_stale`, `channel`, `tx_power_dbm`, `uptime_ms` | every 5 s |
+| `status` | `peers` (count), `tx_ok`, `tx_fail`, `rx`, `uart_drops`, `state_stale`, `channel`, `tx_power_dbm`, `uptime_ms`; optional `time_offset_ms` (the mesh time base, once implemented); v2.1: `uwb` (§12) | every 5 s |
 | `range` | **not used.** v2.1 sends the batched `ranges` instead (§12) | – |
 
 - Every field in §8 uses the v1 framing rules (§2): one JSON object per line, ≤ 512 bytes, `snake_case`.
@@ -275,7 +275,7 @@ them. The reply is therefore split into parts:
 - **A time base:** the peers share a clock (beacon or announce based). It's needed later for scheduled ranging and is
   reported in `status` once implemented (an optional `time_offset_ms`).
 - **Separate modules:** the UART link, the mesh, the peer table, the time base, and `ranging` (an empty implementation in
-  v2). The future `range` event (§8.2) is the only UART change UWB needs: proposed fields `peer`, `distance_m`,
+  v2). *(Superseded by v2.1, §12: UWB uses `uwb_config`, `uwb_status`, the batched `ranges` event and `status.uwb`; `range` stays unused.)* The original proposal was a `range` event (§8.2) with proposed fields `peer`, `distance_m`,
   `quality`, `ts_ms`.
 - **ESP32 pins for the UWB module** (final since 2026-12-06: UWB contract §2, decision G-P1; the registry is
   `docs/architecture/PORTS_AND_IDS.md`):

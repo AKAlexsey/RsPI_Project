@@ -120,7 +120,7 @@ Don't touch Track D files (`app/swarm/fc*`, `roles/services`, `roles/fc_*`). The
      status.
 4. **ESP32 reset while `swarm-comm` runs:**
    - pulse EN (GPIO23) without stopping the service, for example a `gpioset`/libgpiod pulse through Ansible ad hoc
-     `-b`. `esp32ctl reset` opens the port, so it is refused while the service runs;
+     `-b`. `esp32ctl reset --wait-hello` opens the port, so it is refused while the service runs. *(Correction 2026-12-07: a plain `esp32ctl reset` only pulses EN and works while the service runs; that is what the acceptance used.)*;
    - the service logs the reset, reconfigures, and `esp32.link`/`peers` come back;
    - no crash: `NRestarts` doesn't change.
 5. `kill -9 swarm-comm` → restarted. On the laptop board, the `peer_state` from `DRONE_1` stops while the service is down, and
