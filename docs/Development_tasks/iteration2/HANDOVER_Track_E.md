@@ -6,8 +6,11 @@
 - `drone.fc` reads work against the real `swarm-fc`: status, attitude, battery and gps are fresh. This FC sends no
   local_position, lidar or flow (no Matek yet). The new read example is `api_fc_check.py`. That closes the read half of
   open item 3; the writes still wait for D4.
-- **Next (user go, 2026-12-07): E2** (laptop only): seed `drone.fc.events` with the snapshot's last `fc.event`, marked as
-  from the snapshot, and find the intermittent test failure (1 of 3 full runs on the merged tree, test not identified).
+- **E2 DONE and merged (`ab34203`, 2026-12-07):** `drone.fc.events` is seeded from the snapshot (`from_snapshot=True`, no
+  callbacks, deduplicated). Two flaky tests are fixed at the root (the `settle()` race and the mesh-peer drain race).
+  The merged tree passes 1630 tests, 2 skipped.
+- **Next without the user:** U5 laptop part (UWB Pi side, [uwb_ranging.md](../../contracts/uwb_ranging.md) §6/§7),
+  and the N11 docs (architect).
 
 ## Current state (2026-12-06 evening): N7 DONE and merged (`3bddee9`). Track E is idle.
 
