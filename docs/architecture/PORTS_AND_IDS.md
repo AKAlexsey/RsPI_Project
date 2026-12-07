@@ -37,15 +37,17 @@ State: 2026-12-04. Entries marked **(planned)** come with iteration 2 milestones
 | Path | Pattern | Owner | Notes |
 |---|---|---|---|
 | `/run/swarm/fc.sock` | PUB | `swarm-fc` | Namespace `fc` ([swarm_bus.md](../contracts/swarm_bus.md) §4) |
-| `/run/swarm/fc.cmd.sock` | ROUTER | `swarm-fc` | `fc` commands **(planned, N3)** |
+| `/run/swarm/fc.cmd.sock` | ROUTER | `swarm-fc` | Common commands (`ping`, `version`, `snapshot`) and the `fc` commands (§4.2; the write commands come with D4) |
 | `/run/swarm/tof.sock` | PUB | `swarm-tof` | Namespace `tof` (§5) |
-| `/run/swarm/tof.cmd.sock` | ROUTER | `swarm-tof` | Common commands **(planned, N4)** |
-| `/run/swarm/esp32.sock` | PUB | `swarm-comm` | Namespace `esp32` (§8). Replaces the stub's `comm.sock` **(planned, N7)** |
-| `/run/swarm/esp32.cmd.sock` | ROUTER | `swarm-comm` | `esp32` commands **(planned, N7)** |
+| `/run/swarm/tof.cmd.sock` | ROUTER | `swarm-tof` | Common commands (N4) |
+| `/run/swarm/esp32.sock` | PUB | `swarm-comm` | Namespace `esp32` (§8, plus `esp32.ranges` from [uwb_ranging.md](../contracts/uwb_ranging.md) §7). Replaced the stub's `comm.sock` (N7) |
+| `/run/swarm/esp32.cmd.sock` | ROUTER | `swarm-comm` | Common commands plus `send` and `peers` (§8, N7) |
 | `/run/swarm/logic.sock` | PUB | `swarm-logic` (stub, disabled) | Reserved for the logic namespace |
 | `/run/swarm/comm.sock` | PUB | `swarm-comm` stub | **Retired with N7**; don't reuse |
 | `/run/swarm-wifi-guard/state.json` | file | `swarm-wifi-guard` | Read by `wifi-guard status` (M7) |
 | `/run/swarm-linkmon/` | dir | `swarm-linkmon` | avahi self-heal state |
+
+**Every `<ns>.cmd.sock` speaks the command channel of [swarm_bus.md](../contracts/swarm_bus.md) §6** (ROUTER on the service, DEALER on the client). Use `swarm-run bus_cmd.py <ns> <cmd>` by hand. Seen on drone1 on 2026-12-07: `fc`, `tof` and `esp32`, each with `.sock` and `.cmd.sock`. `logic.sock` appears only when that stub is enabled.
 
 `/run/swarm` is created by systemd (`RuntimeDirectory=swarm`, kept until reboot), owned by `swarm_user`.
 
