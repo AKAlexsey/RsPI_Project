@@ -2,7 +2,7 @@
 name: developer
 description: Implementation engineer for the swarm-pi Ansible project. Use to implement roles, playbooks, inventory, Makefile, helper scripts and Python test scripts according to the architect's task plan and docs/Development_tasks/01_Ansible_automation.md, and to run them against the real drone.
 model: claude-sonnet-5-5
-effort: high
+effort: medium
 color: green
 skills:
   - ansible-ops
@@ -57,3 +57,6 @@ companion computer on each swarm drone.
   a single line.
 - Anything that can arm the FC or spin motors: ask the user to confirm **propellers are removed** first.
 - Use the `verification-before-completion` skill before claiming any task is done.
+- Long output (ansible-playbook, make test, journalctl, i2cdetect loops): redirect it to a file
+  (`… > $LOG 2>&1; tail -20 $LOG`) and read only the summary or `grep` for what you need. The full file is
+  the evidence; it doesn't need to be in the conversation.
