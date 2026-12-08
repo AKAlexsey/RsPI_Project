@@ -244,3 +244,11 @@ Delivery: phase 1 in three developer passes, each reviewed by the architect:
 6. Developer: evidence + `INDEX.txt`, `DRONE1 FREE`, `READY: track/D <sha> (D4 N3 commands)`. Architect review →
    merge `--ff-only` into `RON_GEHECNC` with the user's OK. Then the user does H2.
 
+## 10. Result (2026-12-08): DONE, merged
+- Phase 2b on drone1: `fc_cmd_check.py` 16 PASS / 0 FAIL (exit 0); `--restart-check` 5 PASS / 0 FAIL (systemd restart
+  about 2 s, `Restart=always`, `RestartUSec=2s`; old token `lease_required`); `make verify` 118 PASS 3 WARN 0 FAIL;
+  `fc.status` STABILIZE / disarmed throughout; `fc.service.sent` 0 setpoints, 0 COMMAND_LONG 211.
+- Architect review: APPROVED. Merged `--ff-only` into `RON_GEHECNC` at **`8c639f2`** with the user's OK (not pushed).
+- Open for later: the GUIDED path on a real FC (N10), the gripper on hardware (N9), the known issues in `README.md`.
+- Questions for D5/N10: `swarm-control` must not touch the lease or the stream; N10 needs the Matek for `LOCAL_POSITION_NED`.
+
