@@ -91,7 +91,7 @@ drone1 is shared through the lock. Track F needs no drone until `FW READY`.
 | 2× UWB3000F00 + AMS1117 #2 on laptop boards A/B (step UH) | U3, U4 | **2 modules available**, not soldered. CS GPIO4, IRQ GPIO34 |
 | A module on drone1 | U6 | Board B moved into drone1, or a 3rd module (user's choice) |
 | More modules (drones 2–5) | U7 / later | Not needed for iteration 2 |
-| Board U: ESP32-DevKitC (WROOM-32U/32UE) + 2.4 GHz antenna | N12 | Available. H1: antenna on, then to the laptop USB. H2: into drone1 + Pi GPIO24 → 1 kΩ → IO0 |
+| 3× board U (U1–U3): ESP32-DevKitC (WROOM-32U/32UE) + 2.4 GHz antenna | N12 | Available (user, 2026-12-08). H1: antennas on, U1 + U2 to the laptop USB (with board A). H2: U1 into drone1 + Pi GPIO24 → 1 kΩ → IO0. U3 spare (second Pi or UWB) |
 
 ## Open questions
 - Gripper servo output on the FC (N2b, N9). Open.

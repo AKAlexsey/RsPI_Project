@@ -25,15 +25,20 @@ Architect plan, 2026-12-08. Binding:
 But `esp32ctl bootloader`, and `flash`/`mac` with this method, stop with "bootloader method not implemented yet"
 (`app/swarm/esp32/cli.py:35, 203-206`). The `esp32` role doesn't write it either.
 
-**Name:** the new board is called **board U** in tests and on the board (the external antenna is on a u.FL
-connector). The old drone1 board becomes laptop **board C** after the swap.
+**Names:** the user has **3 new boards** (2026-12-08): **U1, U2, U3** ("board U" below means any of them).
+- **U1** goes into drone1 (H2).
+- **U2** stays on the laptop as the external-antenna mesh peer.
+- **U3** is a spare: for the second Pi (drone2), or a UWB board.
+
+Mark each board physically with its name and record its MAC in F4a. The old drone1 board becomes laptop **board C**
+after the swap.
 
 ## 2. Parts, owners and when they can run
 
 | Part | Owner | Needs | Can start |
 |---|---|---|---|
 | **E3 phase 1:** bootloader method in `esp32ctl` + role, tests | Track E (`swarm-wt-E`, `track/E`) | laptop only | **now** |
-| **F4a:** board U acceptance on the laptop | Track F (`swarm-esp32-fw`, `main`) | **H1** (user) + board A | after H1 |
+| **F4a:** U1 and U2 acceptance on the laptop | Track F (`swarm-esp32-fw`, `main`) | **H1** (user) | after H1 |
 | **F4b:** RF survey: external antenna against PCB antenna | Track F | H1, board A, a power bank or a long USB cable | after F4a; any time later |
 | **H1:** antenna on board U, then board U to laptop USB | **user** | – | whenever you like |
 | **H2:** swap drone1's ESP32 for board U + the IO0 wire | **user** | F4a passed, E3 phase 1 approved, drone1 lock free | after both |
@@ -49,12 +54,12 @@ connector). The old drone1 board becomes laptop **board C** after the swap.
 
 ## 3. User steps
 
-### H1: board U on the laptop (any time)
-1. **Screw the antenna on first.** Never power board U without the antenna: transmitting into an open u.FL
+### H1: U1 and U2 on the laptop (any time before F4a; no track needs them before that)
+1. **Screw the antennas on first.** Never power a board U without its antenna: transmitting into an open u.FL
    connector can damage the radio.
-2. Plug board U into the laptop USB. Board A also stays plugged in (F4a needs a peer).
-3. Tell the architect, or post on the board: `H1 done`, with the board's printed model (e.g. "ESP32-DevKitC-32UE")
-   and how many such boards you have.
+2. Plug **U1 and U2** into the laptop USB (a hub is fine), plus **board A** (a PCB-antenna reference for F4b). U3
+   stays in the box.
+3. Tell the architect, or post on the board: `H1 done`, with the printed model (e.g. "ESP32-DevKitC-32UE").
 
 ### H2: swap drone1's ESP32 (only after F4a passed and E3 phase 1 is approved; not during D4 phase 2)
 1. Power drone1 **off**: battery and any supply.
@@ -168,12 +173,16 @@ modify `smoke*.py`/`pair_v2.py`: Track G changes them on `track/G`.
 2. **Flash** the release `edad59c` over USB as in `docs/INSTALL.md` §1: `erase-flash`, then `firmware-merged.bin` at
    `0x0`, then `set-id SMOKE_U`.
 3. **Run** `smoke.py` and `smoke_v2.py` on U; `pair_v2.py` between U and board A. All pass.
-4. **Hand it over:** board U stays on `edad59c` and goes to the user for H2. Post `F4a PASS` with the evidence
-   (`swarm-coord/handover/F4_<date>/`).
+4. **Do steps 1–3 for both U1 and U2.** `pair_v2.py` runs U1 ↔ U2 and U1 ↔ A. Set the ids `SMOKE_U1` and
+   `SMOKE_U2`.
+5. **Hand over:** U1 stays on `edad59c` and goes to the user for H2; U2 stays on the laptop. Post `F4a PASS`
+   with the evidence (`swarm-coord/handover/F4_<date>/`).
 
 **F4b (any time after F4a, before or after H2):**
-- **Setup:** board U and a PCB-antenna board (A or C) at 1, 5 and 10 m and through one wall, both directions; then
-  the same with two PCB boards as the reference. drone1's ESP32 must be off the air, or it *is* board U once H2 is
+- **Setup:** three pairings at 1, 5 and 10 m and through one wall, both directions:
+  - U2 ↔ a PCB board (A or C);
+  - U1 ↔ U2 (before H2);
+  - two PCB boards, as the reference. drone1's ESP32 must be off the air, or it *is* board U once H2 is
   done.
 - **Output:** a table, plus a **proposal** (on the board, not a contract edit) for the default `tx_power_dbm` and
   `channel` with external antennas. The architect and the user decide; a change of default is a contract amendment.
