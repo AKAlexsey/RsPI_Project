@@ -290,8 +290,8 @@ def _code_tokens(path):
 
 def test_the_package_source_has_no_forbidden_message_or_command():
     files = sorted(PACKAGE.glob("*.py"))
-    assert {f.name for f in files} == {"__init__.py", "__main__.py", "altitude.py", "lease.py", "link.py", "safety.py", "service.py",
-                                       "settings.py", "setpoint.py", "telemetry.py"}
+    assert {f.name for f in files} == {"__init__.py", "__main__.py", "altitude.py", "commands.py", "gripper.py", "lease.py", "link.py",
+                                       "safety.py", "service.py", "settings.py", "setpoint.py", "telemetry.py"}
     for path in files:
         for token in _code_tokens(path):
             lowered = token.lower()

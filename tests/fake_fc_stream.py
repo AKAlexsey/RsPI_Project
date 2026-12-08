@@ -129,6 +129,7 @@ class SimFC:
         self.next_beat = clock.t
         self.commands: list[tuple[int, float, float]] = []
         self.ack_result: dict[int, int] = {}     # command -> MAV_RESULT (default 0)
+        self.ack_script: dict[int, list[int]] = {}   # command -> the results to answer with, in order ([] = no answer at all)
         self.sensors: set[str] = {"ATTITUDE", "LOCAL_POSITION_NED", "SYS_STATUS", "EKF_STATUS_REPORT", "AUTOPILOT_VERSION"}
         self.down_lidar = False
         self.attitude = (0.0, 0.0, 0.0)          # rad
@@ -163,7 +164,8 @@ class SimFC:
         elif command == 512 and int(p1) == ID["AUTOPILOT_VERSION"] and self.alive:
             self.queue.append(self.msg("AUTOPILOT_VERSION", flight_sw_version=(4 << 24) | (7 << 16) | (3 << 8) | 255))
         if self.alive:
-            self.queue.append(self.msg("COMMAND_ACK", command=command, result=self.ack_result.get(int(command), 0)))
+            for result in self.ack_script.get(int(command), [self.ack_result.get(int(command), 0)]):
+                self.queue.append(self.msg("COMMAND_ACK", command=command, result=result))
 
     def msg(self, kind: str, **fields: Any) -> FakeMsg:
         return FakeMsg(kind, self.sysid, 1, fields)

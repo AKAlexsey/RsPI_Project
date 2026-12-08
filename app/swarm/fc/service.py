@@ -23,9 +23,12 @@ from collections.abc import Callable
 from typing import Any
 
 from swarm import __version__, bus, mavlink_link
+from swarm.bus import FcUnavailable
 from swarm.fc import telemetry
-from swarm.fc.lease import Lease
-from swarm.fc.link import AUTOPILOT_COMPONENT, Link, open_link
+from swarm.fc.commands import Commands
+from swarm.fc.gripper import MAV_RESULT, Gripper
+from swarm.fc.lease import EXPIRED, Lease
+from swarm.fc.link import AUTOPILOT_COMPONENT, COUNT_KEYS, Link, open_link
 from swarm.fc.settings import Settings, SettingsError, resolve
 from swarm.fc.setpoint import FcState, Stream
 
@@ -47,7 +50,8 @@ TOPIC_OF = {                      # the MAVLink message type behind each rate-li
     "ATTITUDE": "attitude", "LOCAL_POSITION_NED": "local_position", "SYS_STATUS": "battery", "DISTANCE_SENSOR": "lidar_altitude",
     "OPTICAL_FLOW": "flow", "GPS_RAW_INT": "gps",
 }
-MAV_RESULT = {0: "ACCEPTED", 1: "TEMPORARILY_REJECTED", 2: "DENIED", 3: "UNSUPPORTED", 4: "FAILED", 5: "IN_PROGRESS", 6: "CANCELLED"}
+GRIPPER_COMMAND = 211
+CLAMP_LOG_INTERVAL_S = 5.0       # clamp journal lines: at most one per this long, with a count
 OUR_COMMANDS = {511: "SET_MESSAGE_INTERVAL", 512: "REQUEST_MESSAGE"}
 
 
@@ -74,6 +78,9 @@ class FcService:
         self.lease = Lease(st.lease_ttl_default_s, clock)
         self.stream = Stream(self._send_setpoint, timeout_s=st.setpoint_timeout_s, rate_hz=st.setpoint_rate_hz, kp=st.alt_kp,
                              max_alt_m=st.max_alt_m)
+        self.gripper = Gripper(st.gripper_ack_timeout_s, clock, self.log)
+        self._clamps = 0
+        self._clamp_logged = -1e9
         self._link_retry_at = 0.0
         self._link_error = ""
         self._error_logged: dict[str, float] = {}
@@ -296,6 +303,9 @@ class FcService:
 
     def _on_ack(self, msg: Any) -> None:
         command, result = int(msg.command), int(msg.result)
+        if command == GRIPPER_COMMAND:
+            self.gripper.on_ack(result)
+            return
         if command not in OUR_COMMANDS or (command, result) in self._acks_logged:
             return
         self._acks_logged.add((command, result))
@@ -333,9 +343,45 @@ class FcService:
         """The lease events first (rule 4), then the stream's own tick, on the state of the last heartbeat."""
         state = self.fc_state(now)
         self.stream.observe(state)
-        for _event in self.lease.poll():                 # expired or released: hold once, clear the targets
+        for event in self.lease.poll():                  # expired or released: hold once, clear the targets
             self.stream.lease_ended(now)
+            self._status_dirty = True
+            self._log_lease(event)
         self.stream.tick(now, state)
+        self.gripper.poll(state.connected)
+
+    def _log_lease(self, event: Any) -> None:
+        if event.kind == EXPIRED:
+            self.log.warning("lease expired (%s)", event.client)
+        else:
+            self.log.info("lease released (%s)", event.client)
+
+    def acquire_lease(self, client: Any, ttl_s: Any = None) -> dict[str, Any]:
+        """`Lease.acquire` plus its journal line and an immediate `fc.status`."""
+        result = self.lease.acquire(client, ttl_s)
+        self._status_dirty = True
+        self.log.info("lease acquired by %s (ttl %g s)", client, result["ttl_s"])
+        return result
+
+    def note_clamp(self, cmd: str, clamped: bool) -> None:
+        """Count a clamped movement command; one journal line per CLAMP_LOG_INTERVAL_S, with the count since the last line."""
+        if not clamped:
+            return
+        self._clamps += 1
+        now = self.clock()
+        if now - self._clamp_logged >= CLAMP_LOG_INTERVAL_S:
+            self._clamp_logged = now
+            self.log.info("%s was clamped to the limits (%d clamped since the last line)", cmd, self._clamps)
+            self._clamps = 0
+
+    def link_send_gripper(self, action: str) -> None:
+        if self.link is None:
+            raise FcUnavailable(msg="no MAVLink link")
+        try:
+            self.link.send_gripper(action)
+        except Exception as exc:  # noqa: BLE001
+            self._link_failed(self.clock(), f"MAVLink send failed: {exc}")
+            raise FcUnavailable(msg="MAVLink send failed") from exc
 
     def _request_streams(self) -> None:
         """SET_MESSAGE_INTERVAL for every stream whose rate is on, plus one REQUEST_MESSAGE for the firmware version."""
@@ -377,7 +423,8 @@ class FcService:
             self._next_service = now + SERVICE_PERIOD_S
             self._seq += 1
             state, detail = self.health()
-            self._emit("fc.service", {"state": state, "detail": detail, "uptime_s": round(now - self.started, 1), "seq": self._seq})
+            self._emit("fc.service", {"state": state, "detail": detail, "uptime_s": round(now - self.started, 1), "seq": self._seq,
+                                       "sent": {key: self.sent[key] for key in COUNT_KEYS}})
 
     def _body(self, topic: str, msg: Any, now: float) -> dict[str, Any]:
         if topic == "attitude":
@@ -398,10 +445,14 @@ class FcService:
         return (now - self._pos_time <= POSITION_MAX_AGE_S and now - self._ekf_time <= ekf_max_age
                 and telemetry.ekf_position_ok(self._ekf_flags))
 
+    def _lease_status(self) -> dict[str, Any] | None:
+        status = self.lease.status()
+        return None if status is None else {"client": status["client"], "expires_in_s": round(status["expires_in_s"], 3)}
+
     def status_body(self) -> dict[str, Any]:
         return telemetry.status_payload(
             connected=self.connected, armed=self.armed, mode=self.mode, system_status=self.system_status,
-            control_mode=self.st.control_mode, limits=self.st.limits(),
+            control_mode=self.st.control_mode, limits=self.st.limits(), lease=self._lease_status(),
         )
 
     def health(self) -> tuple[str, str]:
@@ -444,8 +495,10 @@ def main() -> int:
     server = None
     service = None
     try:
-        server = bus.CommandServer(NAME, {}, service=SERVICE_NAME, version=__version__, snapshot=publisher.snapshot, log=log)
         service = FcService(st, publisher.publish, log=log)
+        commands = Commands(service)
+        server = bus.CommandServer(NAME, commands.handlers(), service=SERVICE_NAME, version=__version__, snapshot=publisher.snapshot, log=log)
+        commands.attach(server)
         log.info("started: drone sysid=%d control_mode=%s rates=%s", st.sysid, st.control_mode,
                  " ".join(f"{k}={v:g}" for k, v in st.rates_hz.items()))
         service.run(stop, server.poll)
