@@ -20,6 +20,13 @@ fc_control_heartbeat_timeout_s: 3          # no FC heartbeat for this long -> fc
 fc_control_ekf_rate_hz: 2                  # EKF_STATUS_REPORT: only feeds fc.local_position.valid
 fc_control_flow_min_quality: 1              # fc.flow valid = quality >= this (0-255)
 
+# ---- D4: setpoint stream, lease, altitude controller, gripper (checked ranges in tasks/main.yml) ----
+fc_control_setpoint_timeout_s: 0.5         # no set_velocity/set_altitude refresh for this long -> hold once, then silence (0.2-1.0)
+fc_control_setpoint_rate_hz: 10            # rate of the setpoint stream to the FC (2-50)
+fc_control_lease_ttl_default_s: 1.0        # lease TTL when `acquire` gives no ttl_s (0.2-2.0)
+fc_control_alt_kp: 0.8                     # gain of the Pi-side altitude controller, 1/s (> 0 and <= 5)
+fc_control_gripper_ack_timeout_s: 2.0      # wait for the gripper COMMAND_ACK, s (0.1-2.0)
+
 # ---- verify ----
 fc_control_verify_bus_namespace: fc
 fc_control_verify_python: "{{ swarm_venv }}/bin/python"

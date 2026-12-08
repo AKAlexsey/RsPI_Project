@@ -51,6 +51,11 @@ class Settings:
     max_climb_mps: float
     max_alt_m: float
     max_yaw_rate_dps: float
+    setpoint_timeout_s: float           # no set_velocity/set_altitude refresh for this long -> hold once, then silence
+    setpoint_rate_hz: float             # rate of the SET_POSITION_TARGET_LOCAL_NED stream
+    lease_ttl_default_s: float          # lease TTL when `acquire` has no ttl_s
+    alt_kp: float                       # gain of the Pi-side altitude controller (1/s)
+    gripper_ack_timeout_s: float        # wait for the gripper COMMAND_ACK
 
     def limits(self) -> dict[str, float]:
         """The `limits` object of `fc.status` (contract §4.1)."""
@@ -74,7 +79,22 @@ SCALARS: tuple[tuple[str, str, object], ...] = (
     ("max_climb_mps", "FC_MAX_CLIMB_MPS", 0.3),
     ("max_alt_m", "FC_MAX_ALT_M", 1.5),
     ("max_yaw_rate_dps", "FC_MAX_YAW_RATE_DPS", 45.0),
+    ("setpoint_timeout_s", "FC_SETPOINT_TIMEOUT_S", 0.5),
+    ("setpoint_rate_hz", "FC_SETPOINT_RATE_HZ", 10.0),
+    ("lease_ttl_default_s", "FC_LEASE_TTL_DEFAULT_S", 1.0),
+    ("alt_kp", "FC_ALT_KP", 0.8),
+    ("gripper_ack_timeout_s", "FC_GRIPPER_ACK_TIMEOUT_S", 2.0),
 )
+
+# Checked ranges of the D4 knobs, inclusive: attribute -> (low, high). Same numbers as the asserts of the `fc_control` role.
+# `alt_kp` is the exception: it must be > 0 (see `resolve`), the low bound here is only used for the message.
+RANGES = MappingProxyType({
+    "setpoint_timeout_s": (0.2, 1.0),
+    "setpoint_rate_hz": (2.0, 50.0),
+    "lease_ttl_default_s": (0.2, 2.0),
+    "alt_kp": (0.0, 5.0),
+    "gripper_ack_timeout_s": (0.1, 2.0),
+})
 
 
 def resolve(environ: Mapping[str, str] | None = None) -> Settings:
@@ -124,6 +144,11 @@ def resolve(environ: Mapping[str, str] | None = None) -> Settings:
     for attr in ("max_speed_mps", "max_climb_mps", "max_alt_m", "max_yaw_rate_dps", "heartbeat_timeout_s"):
         if not math.isfinite(float(values[attr])) or float(values[attr]) <= 0:  # type: ignore[arg-type]
             raise SettingsError(f"{attr} must be > 0")
+    for attr, (low, high) in RANGES.items():
+        value, name = float(values[attr]), next(n for a, n, _ in SCALARS if a == attr)  # type: ignore[arg-type]
+        if not math.isfinite(value) or value > high or (value <= low if attr == "alt_kp" else value < low):
+            bound = f"> {low:g}" if attr == "alt_kp" else f">= {low:g}"
+            raise SettingsError(f"{name}: {values[attr]!r} must be finite, {bound} and <= {high:g}")
     if not math.isfinite(float(values["ekf_rate_hz"])) or not 0 < float(values["ekf_rate_hz"]) <= RATE_MAX_HZ:  # type: ignore[arg-type]
         raise SettingsError(f"FC_EKF_RATE_HZ must be in (0, {RATE_MAX_HZ:g}]")
     if not 0 <= int(values["flow_min_quality"]) <= 255:  # type: ignore[call-overload]

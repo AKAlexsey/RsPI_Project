@@ -84,6 +84,8 @@ def test_fc_env_carries_the_inventory_values(tmp_path):
         "FC_MAX_YAW_RATE_DPS": "45", "FC_HEARTBEAT_TIMEOUT_S": "3", "FC_EKF_RATE_HZ": "2", "FC_FLOW_MIN_QUALITY": "1",
         "FC_RATE_STATUS_HZ": "2", "FC_RATE_ATTITUDE_HZ": "10", "FC_RATE_LOCAL_POSITION_HZ": "10", "FC_RATE_LIDAR_ALTITUDE_HZ": "10",
         "FC_RATE_FLOW_HZ": "5", "FC_RATE_BATTERY_HZ": "1", "FC_RATE_GPS_HZ": "1",
+        "FC_SETPOINT_TIMEOUT_S": "0.5", "FC_SETPOINT_RATE_HZ": "10", "FC_LEASE_TTL_DEFAULT_S": "1.0", "FC_ALT_KP": "0.8",
+        "FC_GRIPPER_ACK_TIMEOUT_S": "2.0",
     }
 
 
@@ -127,6 +129,9 @@ def test_the_built_in_defaults_equal_the_inventory_and_the_role_defaults():
     assert st.heartbeat_timeout_s == role["fc_control_heartbeat_timeout_s"]
     assert st.ekf_rate_hz == role["fc_control_ekf_rate_hz"]
     assert st.flow_min_quality == role["fc_control_flow_min_quality"]
+    assert (st.setpoint_timeout_s, st.setpoint_rate_hz, st.lease_ttl_default_s, st.alt_kp, st.gripper_ack_timeout_s) == (
+        role["fc_control_setpoint_timeout_s"], role["fc_control_setpoint_rate_hz"], role["fc_control_lease_ttl_default_s"],
+        role["fc_control_alt_kp"], role["fc_control_gripper_ack_timeout_s"])
     assert list(role["fc_control_rate_topics"]) == list(settings.RATE_TOPICS) and set(inventory["fc_telemetry_rates_hz"]) == set(settings.RATE_TOPICS)
     assert role["fc_control_modes"] == list(settings.CONTROL_MODES) and role["fc_control_rate_max_hz"] == settings.RATE_MAX_HZ
     # the contract defaults of §4.1
@@ -138,7 +143,8 @@ def test_the_built_in_defaults_equal_the_inventory_and_the_role_defaults():
 # ---- the checks --------------------------------------------------------------------------------------------------------------------------
 
 
-CHECKS = ["Check the control mode", "Check the flight limits and timeouts", "Check the EKF rate and flow quality", "Check the telemetry rates"]
+CHECKS = ["Check the control mode", "Check the flight limits and timeouts", "Check the EKF rate and flow quality",
+          "Check the setpoint, lease and gripper knobs", "Check the altitude gain", "Check the telemetry rates"]
 
 
 def _checks(tmp_path, variables, expect_ok=True):
@@ -172,6 +178,38 @@ def test_the_inventory_values_pass_the_checks(tmp_path):
 def test_a_bad_value_fails_the_checks_with_a_message(tmp_path, variables, message):
     result = _checks(tmp_path, variables, expect_ok=False)
     assert result.returncode != 0 and message in result.stdout.replace("\n", " ")
+
+
+@pytest.mark.parametrize("variables,message", [
+    ({"fc_control_setpoint_timeout_s": 0.19}, "fc_control_setpoint_timeout_s must be a number in 0.2..1.0"),
+    ({"fc_control_setpoint_timeout_s": 1.01}, "fc_control_setpoint_timeout_s must be a number in 0.2..1.0"),
+    ({"fc_control_setpoint_rate_hz": 1}, "fc_control_setpoint_rate_hz must be a number in 2..50"),
+    ({"fc_control_setpoint_rate_hz": 51}, "fc_control_setpoint_rate_hz must be a number in 2..50"),
+    ({"fc_control_lease_ttl_default_s": 0.19}, "fc_control_lease_ttl_default_s must be a number in 0.2..2.0"),
+    ({"fc_control_lease_ttl_default_s": 2.01}, "fc_control_lease_ttl_default_s must be a number in 0.2..2.0"),
+    ({"fc_control_gripper_ack_timeout_s": 0.05}, "fc_control_gripper_ack_timeout_s must be a number in 0.1..2.0"),
+    ({"fc_control_gripper_ack_timeout_s": 2.5}, "fc_control_gripper_ack_timeout_s must be a number in 0.1..2.0"),
+    ({"fc_control_setpoint_rate_hz": True}, "fc_control_setpoint_rate_hz must be a number"),
+    ({"fc_control_lease_ttl_default_s": "1s"}, "fc_control_lease_ttl_default_s must be a number"),
+    ({"fc_control_setpoint_timeout_s": None}, "fc_control_setpoint_timeout_s must be a number"),
+    ({"fc_control_alt_kp": 0}, "fc_control_alt_kp must be a number > 0 and <= 5"),
+    ({"fc_control_alt_kp": -1}, "fc_control_alt_kp must be a number > 0 and <= 5"),
+    ({"fc_control_alt_kp": 5.1}, "fc_control_alt_kp must be a number > 0 and <= 5"),
+    ({"fc_control_alt_kp": True}, "fc_control_alt_kp must be a number > 0 and <= 5"),
+])
+def test_a_bad_d4_knob_fails_the_checks(tmp_path, variables, message):
+    result = _checks(tmp_path, variables, expect_ok=False)
+    assert result.returncode != 0 and message in result.stdout.replace("\n", " ")
+
+
+@pytest.mark.parametrize("variables", [
+    {"fc_control_setpoint_timeout_s": 0.2}, {"fc_control_setpoint_timeout_s": 1.0}, {"fc_control_setpoint_rate_hz": 2},
+    {"fc_control_setpoint_rate_hz": 50}, {"fc_control_lease_ttl_default_s": 0.2}, {"fc_control_lease_ttl_default_s": 2.0},
+    {"fc_control_gripper_ack_timeout_s": 0.1}, {"fc_control_gripper_ack_timeout_s": 2.0}, {"fc_control_alt_kp": 5},
+    {"fc_control_alt_kp": 0.01},
+])
+def test_the_d4_knob_bounds_are_accepted(tmp_path, variables):
+    assert _recap(_checks(tmp_path, variables))["failed"] == 0
 
 
 @pytest.mark.parametrize("topic", ["status", "attitude"])

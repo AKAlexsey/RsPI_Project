@@ -37,6 +37,35 @@
     fail_msg: "EKF rate must be at most {{ fc_control_rate_max_hz }} Hz; flow quality must be an integer in 0..255."
     quiet: true
 
+# D4 knobs: finite numbers (not booleans) inside the ranges that swarm.fc.settings enforces (a bad value would stop swarm-fc).
+- name: Check the setpoint, lease and gripper knobs
+  ansible.builtin.assert:
+    that:
+      - lookup('vars', item.name) is number
+      - lookup('vars', item.name) is not boolean
+      - lookup('vars', item.name) | float < 'inf' | float
+      - lookup('vars', item.name) >= item.min
+      - lookup('vars', item.name) <= item.max
+    fail_msg: "{{ item.name }} must be a number in {{ item.min }}..{{ item.max }}, got {{ lookup('vars', item.name, default='undefined') | to_json }}."
+    quiet: true
+  loop:
+    - {name: fc_control_setpoint_timeout_s, min: 0.2, max: 1.0}
+    - {name: fc_control_setpoint_rate_hz, min: 2, max: 50}
+    - {name: fc_control_lease_ttl_default_s, min: 0.2, max: 2.0}
+    - {name: fc_control_gripper_ack_timeout_s, min: 0.1, max: 2.0}
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Check the altitude gain
+  ansible.builtin.assert:
+    that:
+      - fc_control_alt_kp is number
+      - fc_control_alt_kp is not boolean
+      - fc_control_alt_kp > 0
+      - fc_control_alt_kp <= 5
+    fail_msg: "fc_control_alt_kp must be a number > 0 and <= 5, got {{ fc_control_alt_kp | default('undefined') | to_json }}."
+    quiet: true
+
 - name: Check the telemetry rates
   ansible.builtin.assert:
     that:
