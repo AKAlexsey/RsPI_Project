@@ -37,6 +37,7 @@ Integrate all systems and build the basic functions:
 | N8 | API library `swarm.api` (`fc`, `tof`, `esp32`) | E | N1 (+ N3, N4, N7) | **N8a done, merged** (2026-12-05): `f01f323`. `Drone()` with `fc` (typed reads, `control()` lease) and `tof` (obstacles, health, frames, body-frame points); `api_read.py`; `tests/fake_services.FakeFc` (contract §4.2, reusable by Track D). drone1: deploy pair 2/0, live ToF reads, `kill -9 swarm-tof` → stale → recovered. **N8b done, merged** (2026-12-05, laptop): `066c92e`, `drone.esp32` (link, peers with state v1, send/broadcast/wait_tx, callbacks), `FakeEsp32`; 1184 tests. **Open:** fc writes on drone1 after D4, `drone.esp32` hardware acceptance with N7. [N8a plan](Development_tasks/iteration2/N8a_api_core_fc_tof.md) |
 | N9 | Servo/gripper through the API | D | N2, N3, N8 | Not started |
 | N10 | First velocity program (indoor: 0.5 m/s, 1.5 m) | D | N3, N5, N8 | Not started |
+| N12 | ESP32-DevKitC + external antenna on drone1, bootloader flashing | E (E3), F (F4), user (H1, H2) | N6, N7 | **Planned 2026-12-08:** [N12_esp32_devkitc_antenna.md](Development_tasks/iteration2/N12_esp32_devkitc_antenna.md). E3 phase 1 and F4 part 0 can start now (laptop). H1 any time; H2 after F4a + E3 phase 1 |
 | N11 | Integration, verify, docs | all | all | **Docs done** (2026-12-07); end-to-end check waits for mounted sensors, D4 and U6 |
 | U0 | UWB contract + pin decision G-P1 | architect + user | – | **Done** (user, 2026-12-06): [uwb_ranging.md](contracts/uwb_ranging.md) v1 approved, merged as UART v2.1 §12 and bus §8. G-P1: CS GPIO4, IRQ GPIO34. Drones only, pairwise slots, 5 Hz, information only |
 | U1 | UWB ranging core, pure C + simulator (the only 3–5-node proof for now) | G | U0 | **APPROVED 2026-12-07** on `track/G` `d77f891`, merged into firmware `main`. S1–S6 pass (S1 max 5.2 mm, S2/S5 RMS 33 mm, S3/S4 0 collisions); coverage ≥ 99 %; pio 0 warnings. [G1_U1_ranging_core.md](Development_tasks/iteration2/G1_U1_ranging_core.md) §9 |
@@ -90,6 +91,7 @@ drone1 is shared through the lock. Track F needs no drone until `FW READY`.
 | 2× UWB3000F00 + AMS1117 #2 on laptop boards A/B (step UH) | U3, U4 | **2 modules available**, not soldered. CS GPIO4, IRQ GPIO34 |
 | A module on drone1 | U6 | Board B moved into drone1, or a 3rd module (user's choice) |
 | More modules (drones 2–5) | U7 / later | Not needed for iteration 2 |
+| Board U: ESP32-DevKitC (WROOM-32U/32UE) + 2.4 GHz antenna | N12 | Available. H1: antenna on, then to the laptop USB. H2: into drone1 + Pi GPIO24 → 1 kΩ → IO0 |
 
 ## Open questions
 - Gripper servo output on the FC (N2b, N9). Open.

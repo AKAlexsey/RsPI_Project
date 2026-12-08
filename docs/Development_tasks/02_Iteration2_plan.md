@@ -75,6 +75,7 @@ Anything that can **arm the FC or move a servo or motor** needs the **propellers
 | N9 | Servo/gripper through the API | D | N2, N3, N8 (fc namespace) |
 | N10 | First velocity program (speed, direction, altitude) | D | N3, N5, N8 |
 | N11 | Integration, verification, documentation | all | everything |
+| N12 | ESP32-DevKitC with external antenna on drone1 + flashing through the ROM bootloader | E (E3) + F (F4) + user | N6, N7 |
 | U0–U6 | UWB ranging (§4b) | G (+ E for U5, architect for U0) | N6; hardware per milestone |
 
 E0 is a small first task of Track E: the bus command channel code (§4.1).
@@ -241,6 +242,29 @@ Track D's N3 command part uses it.
   - the API reads all three namespaces;
   - the velocity program on the bench.
 - The architect updates the spec, the configuration reference, the architecture docs and the port registry.
+
+### N12: ESP32-DevKitC with external antenna + bootloader flashing (E, F, user; added 2026-12-08)
+Full plan and the two developer prompts: [iteration2/N12_esp32_devkitc_antenna.md](iteration2/N12_esp32_devkitc_antenna.md).
+- **Board U** (DevKitC, WROOM-32U/32UE, u.FL 2.4 GHz antenna, IO0 on the header) replaces drone1's DOIT board. The
+  firmware is unchanged.
+- **E3 (Track E):** the `bootloader` flash method:
+  - Pi GPIO24 → IO0 and EN → ROM → `esptool` (spec §4.8);
+  - erase-and-recover from the Pi;
+  - the id is set on a blank board.
+  Phase 1 is laptop only (now). Phase 2 runs on drone1 after the swap.
+- **F4 (Track F):**
+  - F4a: board U accepted on the laptop (identify, flash the release over USB, smoke/pair);
+  - F4b: an RF survey of the external antenna against the PCB antenna, and a proposal for the default
+    `tx_power_dbm`/`channel`. This closes Track F's deferred RSSI measurement.
+- **User:** H1 (antenna on, board U to the laptop USB; any time), then H2 (swap on drone1 + the IO0 wire; after F4a
+  and E3 phase 1, and not during D4 phase 2).
+- **Acceptance:**
+  - both flash methods work on board U on drone1;
+  - a recovery from an erased flash works through the Pi;
+  - after a Pi reboot, the ESP32 runs its app;
+  - two idempotent setup runs, `verify` 0 FAIL;
+  - the F4b table and the default decision are recorded.
+  This closes spec §12 M4's "repeat with the bootloader method".
 
 ## 4b. UWB ranging milestones (Track G, decision D10)
 
@@ -421,8 +445,8 @@ finish their iteration 1 items (§3), then stop. New worktrees and branches: `sw
 | Track | Milestones | Worktree / branch | Owns |
 |---|---|---|---|
 | D: FC | N2, N3, N5, N9, N10 | `swarm-wt-D` / `track/D` | `roles/{fc_params,fc_control,mavlink_router,fc_usb,services}/`, `playbooks/services.yml`, `app/swarm/fc/` (package; replaces `fc.py`), `app/swarm/fcparams/`, `app/swarm/mavlink_link.py`, `app/programs/`, `app/scripts/fc_*.py`, `app/scripts/gripper_test.py`, `inventory/group_vars/drones/fc_params.yml`, their tests |
-| E: ToF, comm, API | E0, N4, N8, N7, U5 (UWB Pi side) | `swarm-wt-E` / `track/E` | `app/swarm/{bus,runtime}.py`, `app/swarm/tof/` (replaces `tof.py`), `app/swarm/comm/` (replaces `comm.py`), `app/swarm/api/`, `app/swarm/esp32/`, `app/scripts/{tof_*,i2c_scan,esp32_*}.py`, `roles/{i2c,esp32,wifi_guard,verify}/`, `playbooks/{verify,esp32_flash}.yml`, their tests |
-| F: ESP32 firmware | N6 | `/home/akalexsey/AI_Projects/swarm-esp32-fw` / `main` | everything in that repo, except Track G's files |
+| E: ToF, comm, API | E0, N4, N8, N7, U5 (UWB Pi side), E3 (N12) | `swarm-wt-E` / `track/E` | `app/swarm/{bus,runtime}.py`, `app/swarm/tof/` (replaces `tof.py`), `app/swarm/comm/` (replaces `comm.py`), `app/swarm/api/`, `app/swarm/esp32/`, `app/scripts/{tof_*,i2c_scan,esp32_*}.py`, `roles/{i2c,esp32,wifi_guard,verify}/`, `playbooks/{verify,esp32_flash}.yml`, their tests |
+| F: ESP32 firmware | N6, F4 (N12: board U acceptance, `tools/rf_survey.py`) | `/home/akalexsey/AI_Projects/swarm-esp32-fw` / `main` | everything in that repo, except Track G's files |
 | G: UWB ranging | U1–U4, U6 (with E) | `/home/akalexsey/AI_Projects/swarm-esp32-fw-wt-G` / `track/G` (a worktree of the firmware repo) | `components/uwb/`, `components/uwb_esp/`, `components/mesh/sw_ranging.{c,h}`, `test/test_uwb_*.c`, `test/uwb_sim.{c,h}`, `tools/uwb_*.py`, their tests, the README section "UWB ranging". **Shared with F** (small marked blocks `/* track G: Un */`): `components/mesh/sw_air.{c,h}` (only if the air frame itself must change; the SCHED/REPORT payload codecs live in `components/uwb/`, architect 2026-12-07: the UWB core never depends on the mesh, and `sw_air` carries 0x13/0x14 as opaque payloads), `components/link/` (UART v2.1 commands and events), `components/mesh/sw_mesh.{c,h}` and `sw_peers.*` (only what the `sw_ranging` bridge needs: peers with caps, own MAC, time-base reference, broadcast of 0x13/0x14; architect 2026-12-07), `src/main` wiring, `CMakeLists.txt`, `Makefile`, `platformio.ini`, `sdkconfig.defaults`, `test/mesh_sim.*`, `test/Makefile` |
 | architect | N1, U0, reviews, merges, N11 docs | main tree / `automate-setup` | `docs/**`, `README.md`, `CLAUDE.md`, the contracts |
 
@@ -449,6 +473,8 @@ A change to a contract goes through the architect (a proposal on the board), nev
 now        (iteration 1) B: M7 stage 2 (B4) ─► stage 3 (user)    A: A6 (after B4's drone runs)    architect: N1 contracts
 after N1   D: N2 ─► N3 ─► N5 ─► N9 ─► N10              E: E0 ─► N4 ─► N8 ─► N7             F: N6 ─► FW READY
 now        G: U1 (laptop, no hardware) ─► U2 (boards A/B, no module)        architect: U0 contract + G-P1 (user)
+now        D: D4 phase 1   G: G3a   E: E3 phase 1 (N12)   F: F4 part 0 (N12)        (all laptop only, in parallel)
+any time   user: H1 (board U to the laptop) ─► F: F4a ─► user: H2 (board U into drone1; not during D4 phase 2) ─► E: E3 phase 2
 any time   user: UH (solder 2 modules to A/B)
 after UH   G: U3 ─► U4 ─► FW READY        E: U5 (after N7; fakes first) ─► U6 with G and the user        later: U7
 end        N11 (all)
@@ -474,6 +500,7 @@ end        N11 (all)
 | Propeller guards (recommended indoors) | N5/N10 flights | |
 | ToF sensor 6 (mux channel 5) | optional | Missing or miswired today |
 | **2× UWB3000F00 (available) + 2× AMS1117 (3.3 V) + 10 µF/100 nF**, soldered to laptop boards A/B (step UH) | U3, U4 | CS GPIO4, IRQ GPIO34 (G-P1). Measure 3.3 V before attaching the module |
+| **Board U: ESP32-DevKitC (WROOM-32U/32UE) + 2.4 GHz antenna** | N12 | **Available** (user, 2026-12-08). H1: to the laptop; H2: into drone1 with Pi GPIO24 → 1 kΩ → IO0. Antenna on before power, always |
 | A module for drone1 | U6 | Option (a), board B moved into drone1, needs none; option (b) needs a 3rd module |
 | More modules (one per drone, drones 2–5) | U7, later stages | Not needed for iteration 2 |
 | Tape measure, plastic stands (≥ 5 mm from metal) | U3 calibration | 1, 3 and 5 m, line of sight |
