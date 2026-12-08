@@ -6,7 +6,7 @@ Time is fake: `rig.run(seconds)` advances a fake clock in 10 ms steps, so the te
 import logging
 
 import pytest
-from fake_fc_stream import ID, FakeClock, Rig, SimFC, make_settings, rad
+from fake_fc_stream import ID, FakeClock, Rig, SimFC, make_settings, rad, write_mode
 
 from swarm.fc import settings as fc_settings
 
@@ -471,8 +471,8 @@ def test_wait_time_is_bounded_so_commands_and_sigterm_are_answered_quickly():
 # ---- settings are really used -----------------------------------------------------------------------------------------------------------------
 
 
-def test_the_control_mode_and_limits_from_the_settings_are_reported():
-    st = make_settings(FC_CONTROL_MODE="follower", FC_MAX_SPEED_MPS="0.8", FC_MAX_CLIMB_MPS="0.2", FC_MAX_ALT_M="2", FC_MAX_YAW_RATE_DPS="30")
+def test_the_control_mode_from_its_file_and_the_limits_from_the_settings_are_reported(tmp_path):
+    st = make_settings(FC_CONTROL_MODE_FILE=write_mode(tmp_path / "mode", "follower"), FC_MAX_SPEED_MPS="0.8", FC_MAX_CLIMB_MPS="0.2", FC_MAX_ALT_M="2", FC_MAX_YAW_RATE_DPS="30")
     rig = rig_with(st)
     rig.run(2)
     status = rig.pub.last("fc.status")
@@ -490,4 +490,4 @@ def test_the_heartbeat_timeout_is_a_setting():
 
 def test_settings_rejects_a_bad_value():
     with pytest.raises(fc_settings.SettingsError):
-        make_settings(FC_CONTROL_MODE="auto")
+        make_settings(FC_MAX_SPEED_MPS="fast")

@@ -25,6 +25,7 @@ from typing import Any
 from swarm import __version__, bus, mavlink_link
 from swarm.bus import FcUnavailable
 from swarm.fc import telemetry
+from swarm.fc.control_mode import ModeWatcher
 from swarm.fc.commands import Commands
 from swarm.fc.gripper import MAV_RESULT, Gripper
 from swarm.fc.lease import EXPIRED, Lease
@@ -79,6 +80,7 @@ class FcService:
         self.stream = Stream(self._send_setpoint, timeout_s=st.setpoint_timeout_s, rate_hz=st.setpoint_rate_hz, kp=st.alt_kp,
                              max_alt_m=st.max_alt_m)
         self.gripper = Gripper(st.gripper_ack_timeout_s, clock, self.log)
+        self.modes = ModeWatcher(st.control_mode_file, clock)      # D5: the control mode, re-read while running (no restart)
         self._clamps = 0
         self._clamp_logged = -1e9
         self._link_retry_at = 0.0
@@ -143,6 +145,7 @@ class FcService:
                 message = self._recv(0.0)
         now = self.clock()
         self._check_connection(now)
+        self._check_control_mode(now)
         self._drive_stream(now)
         self._publish_due(now)
 
@@ -322,6 +325,21 @@ class FcService:
         if self.connected and now - self._last_hb >= self.st.heartbeat_timeout_s:
             self._set_disconnected(now, f"FC heartbeat lost (none for {self.st.heartbeat_timeout_s:g} s, last mode {self.mode})")
 
+    # ---- control mode ----------------------------------------------------------------------------------------------
+
+    @property
+    def control_mode(self) -> str:
+        return self.modes.mode
+
+    def _check_control_mode(self, now: float) -> None:
+        """At most one stat per second. A change is one journal line and an immediate `fc.status`; lease and stream are not touched."""
+        previous = self.modes.mode
+        if self.modes.poll(now) is not None:
+            self.log.info("control mode %s -> %s", previous, self.modes.mode)
+            self._status_dirty = True
+        if self.modes.problem:
+            self._log_limited(now, "control_mode", logging.WARNING, f"control mode file: {self.modes.problem}; using {self.modes.mode}")
+
     def _set_disconnected(self, now: float, why: str) -> None:
         self.connected = False
         self._latest.clear()                 # no old sample is published after the link came back
@@ -452,11 +470,19 @@ class FcService:
     def status_body(self) -> dict[str, Any]:
         return telemetry.status_payload(
             connected=self.connected, armed=self.armed, mode=self.mode, system_status=self.system_status,
-            control_mode=self.st.control_mode, limits=self.st.limits(), lease=self._lease_status(),
+            control_mode=self.control_mode, limits=self.st.limits(), lease=self._lease_status(),
         )
 
     def health(self) -> tuple[str, str]:
-        """The `fc.service` state and detail: `degraded` while the FC is not connected, with the reason."""
+        """The `fc.service` state and detail: `degraded` while the FC is not connected, with the reason.
+
+        An unusable control mode file does not change the state; it adds a note to the detail while it lasts."""
+        state, detail = self._fc_health()
+        if self.modes.problem:
+            detail += f"; control mode file: {self.modes.problem}, using {self.modes.mode}"
+        return state, detail
+
+    def _fc_health(self) -> tuple[str, str]:
         if self._link_error:
             return "degraded", self._link_error
         if self.connected:
@@ -499,7 +525,7 @@ def main() -> int:
         commands = Commands(service)
         server = bus.CommandServer(NAME, commands.handlers(), service=SERVICE_NAME, version=__version__, snapshot=publisher.snapshot, log=log)
         commands.attach(server)
-        log.info("started: drone sysid=%d control_mode=%s rates=%s", st.sysid, st.control_mode,
+        log.info("started: drone sysid=%d control_mode=%s rates=%s", st.sysid, service.control_mode,
                  " ".join(f"{k}={v:g}" for k, v in st.rates_hz.items()))
         service.run(stop, server.poll)
     finally:

@@ -2,7 +2,7 @@
 
 The systemd unit loads `drone.env` and `fc.env` (EnvironmentFile), so the process environment normally has everything. The two
 files are read as a fallback for a manual run with the venv Python. `fc.env` is rendered by the `fc_control` role from the
-inventory; its defaults are the inventory defaults (`fc_telemetry_rates_hz`, `fc_control_mode`, the limits), and a test keeps the
+inventory; its defaults are the inventory defaults (`fc_telemetry_rates_hz`, the limits), and a test keeps the
 built-in defaults below equal to them.
 """
 
@@ -17,6 +17,7 @@ from types import MappingProxyType
 from swarm import config, mavlink_link
 
 DEFAULT_ENV_FILE = "/etc/swarm/fc.env"
+DEFAULT_CONTROL_MODE_FILE = "/etc/swarm/fc_control.mode"   # the control mode itself lives there (D5), not in fc.env
 ENV_FILE_VAR = "FC_ENV_FILE"
 
 CONTROL_MODES = ("pilot", "follower")
@@ -46,7 +47,7 @@ class Settings:
     ekf_rate_hz: float                  # EKF_STATUS_REPORT, only used for `fc.local_position.valid`
     heartbeat_timeout_s: float          # no autopilot heartbeat for this long -> connected = false
     flow_min_quality: int               # `fc.flow.valid` = quality >= this
-    control_mode: str                   # pilot | follower (reported in fc.status; D4 acts on it)
+    control_mode_file: str              # one line, pilot | follower; re-read while running (swarm.fc.control_mode), reported in fc.status
     max_speed_mps: float
     max_climb_mps: float
     max_alt_m: float
@@ -74,7 +75,7 @@ SCALARS: tuple[tuple[str, str, object], ...] = (
     ("ekf_rate_hz", "FC_EKF_RATE_HZ", 2.0),
     ("heartbeat_timeout_s", "FC_HEARTBEAT_TIMEOUT_S", 3.0),
     ("flow_min_quality", "FC_FLOW_MIN_QUALITY", 1),
-    ("control_mode", "FC_CONTROL_MODE", "pilot"),
+    ("control_mode_file", "FC_CONTROL_MODE_FILE", DEFAULT_CONTROL_MODE_FILE),
     ("max_speed_mps", "FC_MAX_SPEED_MPS", 0.5),
     ("max_climb_mps", "FC_MAX_CLIMB_MPS", 0.3),
     ("max_alt_m", "FC_MAX_ALT_M", 1.5),
@@ -139,8 +140,6 @@ def resolve(environ: Mapping[str, str] | None = None) -> Settings:
     port = int(values["port"])  # type: ignore[call-overload]
     if not 1 <= port <= 65535:
         raise SettingsError(f"FC_UDP_PORT: {port} is outside 1..65535")
-    if values["control_mode"] not in CONTROL_MODES:
-        raise SettingsError(f"FC_CONTROL_MODE: {values['control_mode']!r} is not one of {', '.join(CONTROL_MODES)}")
     for attr in ("max_speed_mps", "max_climb_mps", "max_alt_m", "max_yaw_rate_dps", "heartbeat_timeout_s"):
         if not math.isfinite(float(values[attr])) or float(values[attr]) <= 0:  # type: ignore[arg-type]
             raise SettingsError(f"{attr} must be > 0")

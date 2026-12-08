@@ -13,7 +13,7 @@ import logging
 from pathlib import Path
 
 import pytest
-from fake_fc_stream import ID, FakeClock, FakeConn, Rig, SimFC, make_settings, rad
+from fake_fc_stream import ID, FakeClock, FakeConn, Rig, SimFC, make_settings, rad, write_mode
 
 from swarm.fc import link as fc_link
 from swarm.fc import telemetry
@@ -246,19 +246,30 @@ def test_only_the_allowed_messages_leave_the_service(scenario, caplog):
 def test_only_the_allowed_messages_leave_the_service_with_every_topic_off_or_fast():
     for env in ({"FC_RATE_ATTITUDE_HZ": "0", "FC_RATE_LOCAL_POSITION_HZ": "0", "FC_RATE_BATTERY_HZ": "0", "FC_RATE_FLOW_HZ": "0",
                  "FC_RATE_LIDAR_ALTITUDE_HZ": "0", "FC_RATE_GPS_HZ": "0"},
-                {"FC_RATE_ATTITUDE_HZ": "50", "FC_RATE_STATUS_HZ": "50", "FC_CONTROL_MODE": "follower"}):
+                {"FC_RATE_ATTITUDE_HZ": "50", "FC_RATE_STATUS_HZ": "50", }):
         clock = FakeClock()
         rig = Rig(clock, SimFC(clock), make_settings(**env))
         rig.run(10)
         assert_only_allowed(rig)
 
 
-def test_the_follower_control_mode_does_not_add_any_command():
+def test_the_follower_control_mode_does_not_add_any_command(tmp_path):
     clock = FakeClock()
-    rig = Rig(clock, SimFC(clock), make_settings(FC_CONTROL_MODE="follower"))
+    rig = Rig(clock, SimFC(clock), make_settings(FC_CONTROL_MODE_FILE=write_mode(tmp_path / "mode", "follower")))
     rig.sim.custom_mode = 4
     rig.run(10)
     assert rig.pub.last("fc.status")["control_mode"] == "follower"
+    assert_only_allowed(rig)
+
+
+def test_switching_the_control_mode_back_and_forth_does_not_add_any_command(tmp_path):
+    clock = FakeClock()
+    path = write_mode(tmp_path / "mode", "pilot")
+    rig = Rig(clock, SimFC(clock), make_settings(FC_CONTROL_MODE_FILE=path))
+    scenario_stream_running(rig)
+    for mode in ("follower", "pilot", "garbage", "follower"):
+        write_mode(path, mode)
+        rig.run(2)
     assert_only_allowed(rig)
 
 
@@ -366,7 +377,7 @@ def _code_tokens(path):
 
 def test_the_package_source_has_no_forbidden_message_or_command():
     files = sorted(PACKAGE.glob("*.py"))
-    assert {f.name for f in files} == {"__init__.py", "__main__.py", "altitude.py", "commands.py", "gripper.py", "lease.py", "link.py",
+    assert {f.name for f in files} == {"__init__.py", "__main__.py", "altitude.py", "commands.py", "control_cli.py", "control_mode.py", "gripper.py", "lease.py", "link.py",
                                        "safety.py", "service.py", "settings.py", "setpoint.py", "telemetry.py"}
     for path in files:
         for token in _code_tokens(path):

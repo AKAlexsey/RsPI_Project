@@ -171,6 +171,9 @@ def test_a_bus_command_never_reaches_the_fc(running_service):
 
 
 def start_service(tmp_path, **env_extra):
+    if tmp_path.is_dir() and "FC_CONTROL_MODE_FILE" not in env_extra:
+        (tmp_path / "fc_control.mode").write_text("pilot\n")
+        env_extra["FC_CONTROL_MODE_FILE"] = str(tmp_path / "fc_control.mode")
     env = {**os.environ, "PYTHONPATH": str(APP), bus.RUN_DIR_ENV: str(tmp_path), "SWARM_ENV_FILE": str(tmp_path / "none.env"),
            "FC_ENV_FILE": str(tmp_path / "none-fc.env"), "FC_UDP_PORT": "14599", "PYTHONUNBUFFERED": "1", **env_extra}
     return subprocess.Popen([sys.executable, "-B", "-m", "swarm.fc"], env=env, cwd=APP, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -204,9 +207,27 @@ def _try(fn):
 
 
 def test_an_invalid_setting_stops_the_service_with_exit_2_and_a_message(tmp_path):
-    proc = start_service(tmp_path, FC_CONTROL_MODE="autonomous")
+    proc = start_service(tmp_path, FC_UDP_PORT="70000")
     out, _ = proc.communicate(timeout=15)
-    assert proc.returncode == 2 and "invalid settings: FC_CONTROL_MODE" in out
+    assert proc.returncode == 2 and "invalid settings: FC_UDP_PORT" in out
+
+
+def test_an_invalid_mode_file_does_not_stop_the_service_it_reports_pilot_and_says_why(tmp_path):
+    (tmp_path / "bad.mode").write_text("autonomous\n")
+    proc = start_service(tmp_path, FC_CONTROL_MODE_FILE=str(tmp_path / "bad.mode"))
+    try:
+        with bus.CommandClient("fc", "pytest", timeout_s=0.5) as client:
+            wait_for(lambda: _try(lambda: client.call("ping")), timeout=15)
+            status = wait_for(lambda: client.call("snapshot")["topics"].get("fc.status"))
+            service = wait_for(lambda: client.call("snapshot")["topics"].get("fc.service"))
+        assert status["control_mode"] == "pilot" and "control mode file" in service["detail"] and "autonomous" in service["detail"]
+        proc.send_signal(signal.SIGTERM)
+        assert proc.wait(10) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    out = proc.stdout.read()
+    assert "WARNING control mode file" in out and "started: drone sysid=1 control_mode=pilot" in out
 
 
 def test_without_a_bus_directory_the_service_exits_1(tmp_path):
@@ -296,20 +317,21 @@ def test_message_ids_of_the_streams_are_the_mavlink_ones():
 
 def test_settings_precedence_is_environment_then_fc_env_then_drone_env_then_default(tmp_path):
     drone, fc = tmp_path / "drone.env", tmp_path / "fc.env"
-    drone.write_text("FC_SYSID=4\nFC_UDP_PORT=14999\nFC_MAX_ALT_M=9\nFC_CONTROL_MODE=follower\n")
-    fc.write_text("FC_MAX_ALT_M=2.5\nFC_RATE_ATTITUDE_HZ=7\n# comment\nFC_CONTROL_MODE=pilot\n")
+    drone.write_text("FC_SYSID=4\nFC_UDP_PORT=14999\nFC_MAX_ALT_M=9\nFC_CONTROL_MODE_FILE=/from/drone.env\n")
+    fc.write_text("FC_MAX_ALT_M=2.5\nFC_RATE_ATTITUDE_HZ=7\n# comment\nFC_CONTROL_MODE_FILE=/from/fc.env\n")
     base = {"SWARM_ENV_FILE": str(drone), "FC_ENV_FILE": str(fc)}
     st = fc_settings.resolve({**base, "FC_RATE_ATTITUDE_HZ": "3"})
-    assert (st.sysid, st.port, st.max_alt_m, st.control_mode, st.rates_hz["attitude"]) == (4, 14999, 2.5, "pilot", 3.0)
+    assert (st.sysid, st.port, st.max_alt_m, st.control_mode_file, st.rates_hz["attitude"]) == (4, 14999, 2.5, "/from/fc.env", 3.0)
+    assert fc_settings.resolve({**base, "FC_CONTROL_MODE_FILE": "/from/env"}).control_mode_file == "/from/env"
     st = fc_settings.resolve(base)
     assert st.rates_hz["attitude"] == 7.0 and st.rates_hz["gps"] == 1.0 and st.host == "127.0.0.1"
     st = fc_settings.resolve({"SWARM_ENV_FILE": str(tmp_path / "x"), "FC_ENV_FILE": str(tmp_path / "y")})
-    assert (st.sysid, st.port, st.max_alt_m) == (1, 14551, 1.5)
+    assert (st.sysid, st.port, st.max_alt_m, st.control_mode_file) == (1, 14551, 1.5, "/etc/swarm/fc_control.mode")
 
 
 @pytest.mark.parametrize("env", [
     {"FC_SYSID": "0"}, {"FC_SYSID": "255"}, {"FC_SYSID": "x"}, {"FC_UDP_PORT": "0"}, {"FC_UDP_PORT": "70000"}, {"FC_UDP_PORT": "abc"},
-    {"FC_CONTROL_MODE": "Pilot"}, {"FC_MAX_SPEED_MPS": "0"}, {"FC_MAX_CLIMB_MPS": "-1"}, {"FC_MAX_ALT_M": "high"},
+    {"FC_MAX_SPEED_MPS": "0"}, {"FC_MAX_CLIMB_MPS": "-1"}, {"FC_MAX_ALT_M": "high"},
     {"FC_MAX_YAW_RATE_DPS": "0"}, {"FC_HEARTBEAT_TIMEOUT_S": "0"}, {"FC_EKF_RATE_HZ": "0"}, {"FC_FLOW_MIN_QUALITY": "-1"},
     {"FC_RATE_STATUS_HZ": "0"}, {"FC_RATE_ATTITUDE_HZ": "51"}, {"FC_RATE_GPS_HZ": "-1"}, {"FC_RATE_FLOW_HZ": "fast"},
 ])

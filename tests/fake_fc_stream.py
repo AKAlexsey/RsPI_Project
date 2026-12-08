@@ -17,8 +17,11 @@ from __future__ import annotations
 
 import logging
 import math
+import os
+import tempfile
 from collections import deque
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from swarm.fc import settings as fc_settings
@@ -262,8 +265,23 @@ class Recorder:
         self.items.clear()
 
 
+_MODE_DIR = tempfile.mkdtemp(prefix="fc-mode-")      # one valid `pilot` mode file for every test that does not care about the mode
+PILOT_MODE_FILE = os.path.join(_MODE_DIR, "fc_control.mode")
+Path(PILOT_MODE_FILE).write_text("pilot\n")
+
+
+def write_mode(path, mode: str) -> str:
+    """Write a mode file the way swarm-control does (tmp + rename), so the inode changes; returns the path."""
+    target = Path(path)
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_text(mode if mode.endswith("\n") or mode == "" else mode + "\n")
+    os.replace(tmp, target)
+    return str(target)
+
+
 def make_settings(**env: str) -> fc_settings.Settings:
-    base = {"SWARM_ENV_FILE": "/nonexistent/drone.env", "FC_ENV_FILE": "/nonexistent/fc.env", "FC_SYSID": "1"}
+    base = {"SWARM_ENV_FILE": "/nonexistent/drone.env", "FC_ENV_FILE": "/nonexistent/fc.env", "FC_SYSID": "1",
+            "FC_CONTROL_MODE_FILE": PILOT_MODE_FILE}
     return fc_settings.resolve({**base, **env})
 
 
