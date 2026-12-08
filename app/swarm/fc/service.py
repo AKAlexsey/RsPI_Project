@@ -4,7 +4,8 @@ One process, one thread: a MAVLink receive with a short timeout, a publish sched
 message (journald volume matters on the Zero 2W): one line per state change (FC connected/lost, mode, armed), one per distinct
 COMMAND_ACK result, and the rate-limited errors.
 
-What goes to the FC is only the onboard-computer heartbeat (1 Hz) and SET_MESSAGE_INTERVAL / REQUEST_MESSAGE (see `swarm.fc.link`).
+What goes to the FC is the onboard-computer heartbeat (1 Hz), SET_MESSAGE_INTERVAL / REQUEST_MESSAGE, and (D4) the setpoint stream of
+`swarm.fc.setpoint`, only while the FC is GUIDED and armed (see `swarm.fc.link`). All sends are counted in `self.sent`.
 
 **Publishing rule:** a topic is published at most at its rate and only when a new message arrived since the last publication,
 so a silent FC makes its topics go quiet (a subscriber sees them stale) instead of repeating old values with a fresh `ts_ms`.
@@ -17,13 +18,16 @@ import logging
 import signal
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable
 from typing import Any
 
 from swarm import __version__, bus, mavlink_link
 from swarm.fc import telemetry
+from swarm.fc.lease import Lease
 from swarm.fc.link import AUTOPILOT_COMPONENT, Link, open_link
 from swarm.fc.settings import Settings, SettingsError, resolve
+from swarm.fc.setpoint import FcState, Stream
 
 NAME = "fc"
 SERVICE_NAME = "swarm-fc"
@@ -66,6 +70,10 @@ class FcService:
         self.log = log or logging.getLogger("swarm.fc")
 
         self.link: Link | None = None
+        self.sent: Counter[str] = Counter()          # outgoing messages per type; it outlives every Link (a new Link shares it)
+        self.lease = Lease(st.lease_ttl_default_s, clock)
+        self.stream = Stream(self._send_setpoint, timeout_s=st.setpoint_timeout_s, rate_hz=st.setpoint_rate_hz, kp=st.alt_kp,
+                             max_alt_m=st.max_alt_m)
         self._link_retry_at = 0.0
         self._link_error = ""
         self._error_logged: dict[str, float] = {}
@@ -92,6 +100,7 @@ class FcService:
         self._latest: dict[str, Any] = {}            # topic -> the newest unpublished message
         self._last_pub: dict[str, float] = {}
         self._pos_time = -1e9
+        self._alt_m = 0.0                            # -z of the newest LOCAL_POSITION_NED
         self._ekf_flags = 0
         self._ekf_time = -1e9
         self._event_times: dict[str, float] = {}
@@ -107,6 +116,9 @@ class FcService:
             due.append(self._last_pub.get(topic, -1e9) + self._period(topic) * RATE_TOLERANCE)
         if self.connected:
             due.append(self._last_hb + self.st.heartbeat_timeout_s)
+        stream_due = self.stream.next_due(now)
+        if stream_due is not None:
+            due.append(stream_due)
         return max(0.0, min(MAX_WAIT_S, min(due) - now))
 
     def step(self, wait_s: float = 0.0) -> None:
@@ -124,6 +136,7 @@ class FcService:
                 message = self._recv(0.0)
         now = self.clock()
         self._check_connection(now)
+        self._drive_stream(now)
         self._publish_due(now)
 
     def run(self, stop: threading.Event, poll: Callable[[int], object] | None = None) -> None:
@@ -150,6 +163,7 @@ class FcService:
             self._link_failed(now, f"cannot open the MAVLink link: {exc}")
             return
         self._link_error = ""
+        self.link.counters = self.sent
         self._next_beat = now
         self.log.info("MAVLink link open (udp %s:%d, sysid %d, component %d)", self.st.host, self.st.port, self.st.sysid,
                       mavlink_link.COMPONENT_SWARM_FC)
@@ -179,6 +193,14 @@ class FcService:
         except Exception as exc:  # noqa: BLE001 - e.g. ECONNREFUSED when mavlink-router restarts
             self._link_failed(self.clock(), f"MAVLink receive failed: {exc}")
             return None
+
+    def _send_setpoint(self, forward: float, right: float, up: float, yaw_rate_dps: float) -> None:
+        if self.link is None:
+            return
+        try:
+            self.link.send_setpoint(forward, right, up, yaw_rate_dps)
+        except Exception as exc:  # noqa: BLE001
+            self._link_failed(self.clock(), f"MAVLink send failed: {exc}")
 
     def _send_heartbeat(self, now: float) -> None:
         if now < self._next_beat or self.link is None:
@@ -221,6 +243,7 @@ class FcService:
                 return
             if kind == "LOCAL_POSITION_NED":
                 self._pos_time = now
+                self._alt_m = -float(msg.z)
             if self.st.rates_hz[TOPIC_OF[kind]] > 0:
                 self._latest[TOPIC_OF[kind]] = msg
         elif kind == "EKF_STATUS_REPORT":
@@ -297,6 +320,22 @@ class FcService:
         self.firmware = ""
         self._status_dirty = True
         self.log.warning("%s", why)
+
+    def altitude_m(self, now: float | None = None) -> float | None:
+        """The altitude above the EKF origin from a valid position (D3's `_position_valid`), else None."""
+        now = self.clock() if now is None else now
+        return self._alt_m if self._position_valid(now) else None
+
+    def fc_state(self, now: float | None = None) -> FcState:
+        return FcState(self.connected, self.mode, self.armed, self.altitude_m(now))
+
+    def _drive_stream(self, now: float) -> None:
+        """The lease events first (rule 4), then the stream's own tick, on the state of the last heartbeat."""
+        state = self.fc_state(now)
+        self.stream.observe(state)
+        for _event in self.lease.poll():                 # expired or released: hold once, clear the targets
+            self.stream.lease_ended(now)
+        self.stream.tick(now, state)
 
     def _request_streams(self) -> None:
         """SET_MESSAGE_INTERVAL for every stream whose rate is on, plus one REQUEST_MESSAGE for the firmware version."""
