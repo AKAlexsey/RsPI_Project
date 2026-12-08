@@ -21,3 +21,7 @@ inventory/group_vars/*/vault.yml
 inventory/host_vars/*/vault.yml
 # track D: N2 - ArduPilot parameter backups fetched from the drones by the fc_params role
 backups/
+
+# track D: N3
+.coverage
+.coverage.*
