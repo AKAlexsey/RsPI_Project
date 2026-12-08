@@ -28,6 +28,7 @@ from swarm.fc.service import FcService
 MAV_TYPE_QUADROTOR, MAV_AUTOPILOT_ARDUPILOTMEGA = 2, 3
 MAV_TYPE_ONBOARD_CONTROLLER, MAV_AUTOPILOT_INVALID, MAV_TYPE_GCS = 18, 8, 6
 ARMED_BIT = 128
+GUIDED_MODE, STABILIZE_MODE = 4, 0               # ArduCopter custom_mode numbers
 ID = {"SYS_STATUS": 1, "GPS_RAW_INT": 24, "ATTITUDE": 30, "LOCAL_POSITION_NED": 32, "OPTICAL_FLOW": 100, "DISTANCE_SENSOR": 132,
       "AUTOPILOT_VERSION": 148, "EKF_STATUS_REPORT": 193}
 NAME = {number: name for name, number in ID.items()}
@@ -133,10 +134,21 @@ class SimFC:
         self.attitude = (0.0, 0.0, 0.0)          # rad
         self.ekf_flags = 128 | 32                # constant-position mode, baro altitude: what an indoor FC without GPS or flow says
         self.position = (0.0, 0.0, 0.0)
+        self.last_hb: tuple[int, bool] = (0, False)   # (custom_mode, armed) of the last HEARTBEAT this FC emitted
+        self.setpoints: list[dict[str, Any]] = []     # every SET_POSITION_TARGET_LOCAL_NED received
+        self.vel_ned = (0.0, 0.0, 0.0)                # the last velocity setpoint (body frame, vz positive = down)
+        self._last_tick = clock.t
         self.extra_heartbeats: list[tuple[int, int, int, int]] = []   # (sysid, compid, type, autopilot) heard besides the FC
 
     # ---- the wire ----
     def on_sent(self, name: str, args: tuple) -> None:
+        if name == "set_position_target_local_ned_send":
+            _time, target, comp, frame, mask, x, y, z, vx, vy, vz, afx, afy, afz, yaw, yaw_rate = args
+            self.setpoints.append({"t": self.clock.t, "target": (target, comp), "frame": frame, "mask": mask, "pos": (x, y, z),
+                                   "vel": (vx, vy, vz), "acc": (afx, afy, afz), "yaw": yaw, "yaw_rate": yaw_rate,
+                                   "hb_mode": self.last_hb[0], "hb_armed": self.last_hb[1]})
+            self.vel_ned = (vx, vy, vz)
+            return
         if name != "command_long_send":
             return
         _target, _comp, command, _conf, p1, p2 = args[:6]
@@ -164,6 +176,12 @@ class SimFC:
     # ---- time ----
     def tick(self) -> None:
         now = self.clock.t
+        dt, self._last_tick = now - self._last_tick, now
+        if self.custom_mode == GUIDED_MODE and self.armed:      # the fake FC flies the velocity it was given (z is down)
+            x, y, z = self.position
+            self.position = (x, y, z + self.vel_ned[2] * dt)
+        else:
+            self.vel_ned = (0.0, 0.0, 0.0)
         if not self.alive:
             return
         if self.heartbeats and now >= self.next_beat:
@@ -186,7 +204,17 @@ class SimFC:
         return {"type": mtype, "autopilot": autopilot, "base_mode": 81 | (ARMED_BIT if self.armed else 0),
                 "custom_mode": self.custom_mode, "system_status": self.system_status, "mavlink_version": 3}
 
+    def give_position(self, alt_m: float) -> None:
+        """The EKF has a position: valid flags, and the altitude `alt_m` (LOCAL_POSITION_NED z = -alt)."""
+        self.ekf_flags = 8 | 32
+        self.position = (self.position[0], self.position[1], -alt_m)
+
+    @property
+    def alt_m(self) -> float:
+        return -self.position[2]
+
     def heartbeat(self) -> FakeMsg:
+        self.last_hb = (self.custom_mode, self.armed)
         return self.msg("HEARTBEAT", **self._hb_fields(MAV_TYPE_QUADROTOR, MAV_AUTOPILOT_ARDUPILOTMEGA))
 
     def make(self, kind: str) -> FakeMsg:

@@ -1,9 +1,11 @@
-"""swarm-fc must never act on the FC (D3 hard limit).
+"""swarm-fc must never act on the FC beyond the D4 allow-list.
 
-Only three things may leave the process: the onboard-computer HEARTBEAT, COMMAND_LONG MAV_CMD_SET_MESSAGE_INTERVAL (511) and
-COMMAND_LONG MAV_CMD_REQUEST_MESSAGE (512). No arm/disarm, no mode change, no RC override, no parameter write, no motor test, no
-reboot, no setpoint. The proof has three parts: every send of every simulated scenario is on the allowed list; the link class offers
-no other way to send; the package source contains no trace of any forbidden message or command.
+Only these may leave the process: the onboard-computer HEARTBEAT; COMMAND_LONG 511 (SET_MESSAGE_INTERVAL), 512 (REQUEST_MESSAGE) and
+211 (DO_GRIPPER); and SET_POSITION_TARGET_LOCAL_NED, only while the last FC HEARTBEAT said GUIDED and armed. Never: arm/disarm (400),
+a mode change (SET_MODE, DO_SET_MODE 176), RC_CHANNELS_OVERRIDE, MANUAL_CONTROL, PARAM_SET, a motor test (209), a reboot (246),
+SET_POSITION_TARGET_GLOBAL_INT, SET_ATTITUDE_TARGET. The proof has parts: every send of every simulated scenario is on the allowed
+list (and the checker is shown to fail on each forbidden one); the link class offers no other way to send; the package source contains
+no trace of any forbidden message or command.
 """
 
 import ast
@@ -21,21 +23,35 @@ STREAM_IDS = {number for number, _name, _topic in telemetry.STREAMS}
 HEARTBEAT = ("heartbeat_send", (18, 8, 0, 0, 4))             # MAV_TYPE_ONBOARD_CONTROLLER, MAV_AUTOPILOT_INVALID, no flags, no mode, ACTIVE
 
 
+SETPOINT = "set_position_target_local_ned_send"
+GUIDED_MODE = 4
+
+
 def assert_only_allowed(rig):
     sent = rig.sent()
     assert sent, "the scenario sent nothing at all: the test would prove nothing"
     for name, args in sent:
         if (name, args) == HEARTBEAT:
             continue
+        if name == SETPOINT:
+            _time, target, component, frame, mask, *rest = args
+            assert (target, component, frame, mask) == (rig.settings.sysid, 1, 9, 0x05C7)
+            assert rest[:3] == [0.0, 0.0, 0.0] and rest[6:9] == [0.0, 0.0, 0.0] and rest[9] == 0.0     # no position, accel or yaw
+            continue
         assert name == "command_long_send", f"{name} must never be sent"
         target_system, target_component, command, confirmation, p1, p2, *rest = args
         assert (target_system, target_component, confirmation) == (rig.settings.sysid, 1, 0) and rest == [0, 0, 0, 0, 0]
-        assert command in (511, 512), f"COMMAND_LONG {command} must never be sent"
+        assert command in (511, 512, 211), f"COMMAND_LONG {command} must never be sent"
         if command == 511:
             assert int(p1) in STREAM_IDS and p2 > 0                # a stream we publish, switched on (never -1 = off, never 0 = default)
-        else:
+        elif command == 512:
             assert int(p1) == ID["AUTOPILOT_VERSION"]
+        else:
+            assert p1 == 1.0 and p2 in (0.0, 1.0)                  # gripper 1: open or close
     assert all(conn.unexpected == [] for conn in rig.opened), [conn.unexpected for conn in rig.opened]
+    # every setpoint was sent while the last HEARTBEAT the FC had emitted said GUIDED and armed
+    assert all(sp["hb_mode"] == GUIDED_MODE and sp["hb_armed"] for sp in rig.sim.setpoints), rig.sim.setpoints
+    assert len(rig.sim.setpoints) == sum(1 for name, _ in sent if name == SETPOINT)
 
 
 def scenario_normal(rig):
@@ -100,12 +116,50 @@ def scenario_other_systems_and_garbage(rig):
     rig.run(3)
 
 
+def scenario_stream_running(rig):
+    """The setpoint stream flies, then the FC leaves GUIDED, is disarmed, comes back, and the FC goes silent."""
+    stream = rig.service.stream
+    rig.sim.custom_mode, rig.sim.armed, rig.sim.system_status = GUIDED_MODE, True, 4
+    rig.sim.give_position(0.5)
+    rig.sim.next_beat = rig.clock.t
+    rig.run(2)
+
+    def refresh(seconds, **kw):
+        for _ in range(round(seconds / 0.1)):
+            stream.set_velocity({"forward": 0.2, "right": 0.0, "up": 0.0, "yaw_rate": 10.0, **kw}, rig.clock.t)
+            stream.set_altitude({"alt_m": 1.0, "climb_mps": 0.3}, rig.clock.t)
+            rig.run(0.1)
+
+    refresh(2)                                                  # climbing and moving
+    stream.hold(rig.clock.t)
+    refresh(1)
+    lease = rig.service.lease.acquire("t", 2.0)["lease"]        # released while the stream runs
+    refresh(0.5)
+    rig.service.lease.release(lease)
+    rig.run(1)
+    rig.service.lease.acquire("t", 0.3)                         # expires while the stream runs
+    refresh(1)
+    rig.sim.custom_mode = 0                                     # the pilot leaves GUIDED
+    rig.sim.next_beat = rig.clock.t
+    refresh(1)
+    rig.sim.custom_mode, rig.sim.armed = GUIDED_MODE, False     # GUIDED but disarmed
+    rig.sim.next_beat = rig.clock.t
+    refresh(1)
+    rig.sim.armed = True
+    rig.sim.next_beat = rig.clock.t
+    refresh(1)
+    rig.sim.alive = False                                       # the FC goes silent
+    refresh(5)
+    assert rig.sim.setpoints, "the scenario must really send setpoints"
+    rig.service.link.send_gripper("open")                       # the allowed gripper command (the handlers come in Pass C)
+
+
 SCENARIOS = [scenario_normal, scenario_armed_in_guided, scenario_every_mode_and_unknown_modes, scenario_fc_loss_and_reboot,
-             scenario_refused_acks, scenario_statustext_flood, scenario_link_failure, scenario_other_systems_and_garbage]
+             scenario_refused_acks, scenario_statustext_flood, scenario_link_failure, scenario_other_systems_and_garbage, scenario_stream_running]
 
 
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda f: f.__name__.removeprefix("scenario_"))
-def test_only_heartbeat_and_stream_requests_leave_the_service(scenario, caplog):
+def test_only_the_allowed_messages_leave_the_service(scenario, caplog):
     caplog.set_level(logging.INFO, logger="test.fc")
     clock = FakeClock()
     rig = Rig(clock, SimFC(clock))
@@ -113,7 +167,7 @@ def test_only_heartbeat_and_stream_requests_leave_the_service(scenario, caplog):
     assert_only_allowed(rig)
 
 
-def test_only_heartbeat_and_stream_requests_leave_the_service_with_every_topic_off_or_fast():
+def test_only_the_allowed_messages_leave_the_service_with_every_topic_off_or_fast():
     for env in ({"FC_RATE_ATTITUDE_HZ": "0", "FC_RATE_LOCAL_POSITION_HZ": "0", "FC_RATE_BATTERY_HZ": "0", "FC_RATE_FLOW_HZ": "0",
                  "FC_RATE_LIDAR_ALTITUDE_HZ": "0", "FC_RATE_GPS_HZ": "0"},
                 {"FC_RATE_ATTITUDE_HZ": "50", "FC_RATE_STATUS_HZ": "50", "FC_CONTROL_MODE": "follower"}):
@@ -132,6 +186,54 @@ def test_the_follower_control_mode_does_not_add_any_command():
     assert_only_allowed(rig)
 
 
+# ---- the checker itself fails on every forbidden message --------------------------------------------------------------------------
+
+FORBIDDEN_SENDS = [
+    ("command_long_send", (1, 1, 400, 0, 1.0, 0.0, 0, 0, 0, 0, 0)),         # arm / disarm
+    ("command_long_send", (1, 1, 176, 0, 1.0, 4.0, 0, 0, 0, 0, 0)),         # DO_SET_MODE
+    ("command_long_send", (1, 1, 209, 0, 1.0, 0.0, 0, 0, 0, 0, 0)),         # motor test
+    ("command_long_send", (1, 1, 246, 0, 1.0, 0.0, 0, 0, 0, 0, 0)),         # reboot
+    ("set_mode_send", (1, 1, 4)),
+    ("rc_channels_override_send", (1, 1, 1500, 1500, 1000, 1500, 0, 0, 0, 0)),
+    ("manual_control_send", (1, 0, 0, 500, 0, 0)),
+    ("param_set_send", (1, 1, b"ARMING_CHECK", 0.0, 9)),
+    ("set_position_target_global_int_send", (0, 1, 1, 6, 0x05C7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)),
+    ("set_attitude_target_send", (0, 1, 1, 0, [1, 0, 0, 0], 0, 0, 0, 0.5)),
+]
+
+
+@pytest.mark.parametrize("send", FORBIDDEN_SENDS, ids=lambda item: f"{item[0]}-{item[1][2] if item[0] == 'command_long_send' else ''}")
+def test_the_checker_fails_on_every_forbidden_message(send):
+    clock = FakeClock()
+    rig = Rig(clock, SimFC(clock))
+    rig.run(3)
+    assert_only_allowed(rig)                                    # clean so far
+    rig.conn.sent.append(send)
+    with pytest.raises(AssertionError):
+        assert_only_allowed(rig)
+
+
+def test_the_checker_fails_on_a_setpoint_sent_when_the_last_heartbeat_was_not_guided_and_armed():
+    clock = FakeClock()
+    rig = Rig(clock, SimFC(clock))
+    scenario_stream_running(rig)
+    assert_only_allowed(rig)
+    rig.sim.setpoints[0]["hb_mode"] = 0
+    with pytest.raises(AssertionError):
+        assert_only_allowed(rig)
+    rig.sim.setpoints[0]["hb_mode"], rig.sim.setpoints[0]["hb_armed"] = GUIDED_MODE, False
+    with pytest.raises(AssertionError):
+        assert_only_allowed(rig)
+
+
+def test_the_stream_scenario_really_exercises_setpoints_and_the_gripper():
+    clock = FakeClock()
+    rig = Rig(clock, SimFC(clock))
+    scenario_stream_running(rig)
+    assert len(rig.sim.setpoints) > 40
+    assert (211, 1.0, 0.0) in rig.sim.commands
+
+
 def test_the_requested_streams_are_exactly_the_telemetry_ones():
     clock = FakeClock()
     rig = Rig(clock, SimFC(clock))
@@ -145,8 +247,8 @@ def test_the_requested_streams_are_exactly_the_telemetry_ones():
 
 def test_the_link_class_has_no_method_that_could_send_anything_else():
     public = {name for name in vars(fc_link.Link) if not name.startswith("_")}
-    assert public == {"recv", "send_heartbeat", "set_message_interval", "request_message", "close"}
-    assert fc_link.ALLOWED_COMMANDS == {511, 512}
+    assert public == {"recv", "send_heartbeat", "set_message_interval", "request_message", "send_gripper", "send_setpoint", "close"}
+    assert fc_link.ALLOWED_COMMANDS == {511, 512, 211}
 
 
 @pytest.mark.parametrize("command", [400, 176, 21, 22, 246, 209, 183, 31010, 0, 510, 513])
@@ -162,8 +264,8 @@ def test_the_link_refuses_every_other_command_id(command):
 
 FORBIDDEN = (
     "arm_disarm", "component_arm", "do_set_mode", "set_mode", "rc_channels_override", "rc_channel", "manual_control", "param_set",
-    "param_request", "set_position_target", "set_attitude_target", "motor_test", "do_motor", "preflight", "reboot", "command_int",
-    "mission", "takeoff", "waypoint", "do_gripper", "servo", "mavutil.mavlink.mav_cmd", "send_mavlink", "msg_send",
+    "param_request", "set_position_target_global", "set_attitude_target", "motor_test", "do_motor", "preflight", "reboot", "command_int",
+    "mission", "takeoff", "waypoint", "servo", "mavutil.mavlink.mav_cmd", "send_mavlink", "msg_send",
 )
 
 
@@ -188,7 +290,8 @@ def _code_tokens(path):
 
 def test_the_package_source_has_no_forbidden_message_or_command():
     files = sorted(PACKAGE.glob("*.py"))
-    assert {f.name for f in files} == {"__init__.py", "__main__.py", "lease.py", "link.py", "safety.py", "service.py", "settings.py", "telemetry.py"}
+    assert {f.name for f in files} == {"__init__.py", "__main__.py", "altitude.py", "lease.py", "link.py", "safety.py", "service.py",
+                                       "settings.py", "setpoint.py", "telemetry.py"}
     for path in files:
         for token in _code_tokens(path):
             lowered = token.lower()
@@ -196,13 +299,13 @@ def test_the_package_source_has_no_forbidden_message_or_command():
                 assert word not in lowered, f"{path.name}: {token!r} contains {word!r}"
 
 
-def test_the_only_mavlink_send_in_the_package_is_command_long_in_link_py():
+def test_the_only_mavlink_sends_in_the_package_are_command_long_and_the_local_setpoint_in_link_py():
     sends = {}
     for path in sorted(PACKAGE.glob("*.py")):
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.Attribute) and (node.attr.endswith("_send") or node.attr in ("send", "write")):
                 sends.setdefault(path.name, set()).add(node.attr)
-    assert sends == {"link.py": {"command_long_send"}}
+    assert sends == {"link.py": {"command_long_send", "set_position_target_local_ned_send"}}
 
 
 def test_the_heartbeat_comes_from_the_shared_onboard_helper_not_from_this_package():
