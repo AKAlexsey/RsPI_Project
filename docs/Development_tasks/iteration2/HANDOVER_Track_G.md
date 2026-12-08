@@ -1,4 +1,45 @@
-# Handover: Track G (UWB), task G2 / U2, in progress
+# Handover: Track G (UWB), task G3a / U3 preparation, in progress
+
+Written 2026-12-08 13:30 by the architect (Track G session), as a backup before the usage limit runs out.
+Everything below the line "Earlier handover (G2)" is history.
+
+## 1. State at 13:26
+- Firmware `main` `f313575` (U1 + U2 merged, not pushed). Worktree `/home/akalexsey/AI_Projects/swarm-esp32-fw-wt-G`,
+  branch `track/G`, rebased on `f313575`.
+- Task: [G3_U3_bringup_calibration.md](G3_U3_bringup_calibration.md), part A (G3a), split in two passes:
+  - **G3a-1** (firmware): A2, A3, A4. **G3a-2** (tools, docs, READY): A1, A5, A6, A7, A8.
+- **Committed on `track/G`:**
+  - `8a9fb00` A2: TX gate `SW_UWB_TX_VALUES_CONFIRMED` (default n) and the source of the TX values;
+  - `11255a9` A3: a dead module (any DEV_ID other than all-ones or `0xDECA0302`, incl. zeros) is `error`.
+- **Not committed:** A4 (meshtest-only `dbg_uwb_*` commands): 17 modified files and 3 new ones
+  (`components/uwb_esp/{include/sw_uwb_dbg.h,sw_uwb_dbg.c}`, `test/test_uwb_dbg.c`). Unreviewed, may not build.
+- **Not reviewed by the architect:** `8a9fb00`, `11255a9`.
+
+## 2. Backup (`swarm-coord/handover/U3_prep_20261208/`)
+- `backup_uncommitted_1326.patch`: `git diff HEAD` of the worktree at 13:26 (817 lines).
+- `backup_untracked_1326.tgz`: the 3 new files.
+- `g3a1_*`: the developer's logs (baseline checks on `f313575` before any change).
+- Restore on `track/G` at `11255a9`: `git apply <patch>` and `tar -xzf <tgz>` from the worktree root.
+
+## 3. A2: TX values source (open question on the board, line 694)
+- The DW3000 User Manual needs an NDA and the SDK needs a login, so neither was fetched.
+- Found instead: Qorvo's **DW3xxx/QM33xxx Device Driver API Guide v4.9** (public, on forum.qorvo.com), §5.2.7,
+  Table 6 (PG delay 0x34 for ch 5 and 9) and Table 7 (TX power 0xFDFDFDFD ch 5, 0xFEFEFEFE ch 9), PDF p. 43. All three
+  match `sw_dw_drv.h`. The PDF is in `swarm-coord/handover/G3_sources/`.
+- **Decision pending (architect, then the user):** does this Qorvo document close the TX gate? Check the commit
+  `8a9fb00`: what is `SW_UWB_TX_VALUES_CONFIRMED` set to, and is the gate tested on the host?
+
+## 4. Resume
+1. Read the board from line 690 (Track G), then this file.
+2. If a developer pass is still running in the worktree, wait for it; otherwise restore A4 from the backup if needed.
+3. Finish A4 (G3a-1), run the full checks (task A8 list), architect review of A2/A3/A4.
+4. G3a-2: A1, A5, A6, A7, A8, then `READY: track/G <sha> (G3a)`.
+5. G3b waits for the user's soldering (UH). Needs no FC; drone1's ESP32 only has to be off the air.
+
+---
+
+## Earlier handover (G2)
+
 
 > **Superseded 2026-12-07:** G2a was resumed, finished (`track/G` `292b134`) and reviewed. Current state:
 > [G2_U2_dw3000_driver.md](G2_U2_dw3000_driver.md) §8–§9. The text below describes the earlier interruption.
