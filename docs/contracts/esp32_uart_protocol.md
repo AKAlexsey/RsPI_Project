@@ -3,7 +3,7 @@
 **Status:** v1 (§1–§7) is implemented and verified (firmware `a92b660`). **v2 (§8–§11) was approved by the user on
 2026-12-04** (N1). v2 = v1 + mesh; every v1 message stays as it is.
 **Amended 2026-12-04 (user decisions, before any `proto` 2 firmware was released, so `proto` stays 2):** `peers` is
-split into numbered parts (§8.1, §8.1a), and `rx` has `to` (§8.2). 2026-12-06: the TX power note (§8.1), wording only.
+split into numbered parts (§8.1, §8.1a), and `rx` has `to` (§8.2). 2026-12-06: the TX power note (§8.1), wording only. 2026-12-08: the TX power mapping is board-specific (§8.1), wording only.
 **v2.1 (user, 2026-12-06):** UWB ranging, §12. It is additive and gated by `caps` `"uwb"`, so `proto` stays 2.
 **Binding for:** iteration 2 Track E (Pi side: `esp32ctl`, `swarm-comm`) and Track F (ESP32 firmware). In iteration 1
 these were Tracks B and C.
@@ -199,12 +199,17 @@ frame seq=1 ...
 **TX power is quantised by the radio driver (user decision, 2026-12-06).**
 - `tx_power_dbm` 2–20 is the accepted *request*. The `mesh_config` reply and `status.tx_power_dbm` report the
   **effective** value, read back from the driver as whole dBm.
-- On ESP32 with ESP-IDF 5.5.3 the measured mapping is:
-  - 2–3 → 0;
-  - 8 → 7;
-  - 16 → 15;
-  - 19–20 → 18.
-  The firmware README has the full table.
+- **The mapping depends on the board** (module and RF calibration), not only on the firmware. Measured with ESP-IDF
+  5.5.3, request → effective in dBm:
+
+  | Request | DOIT DevKit V1, WROOM-32, PCB antenna (boards A/B, 2026-12-05) | ESP32-DevKitC, WROOM-32U(E), external antenna (boards U1/U2, 2026-12-08) |
+  |---|---|---|
+  | 2 | 0 | 2 |
+  | 8 (default) | 7 | 7 |
+  | 16 | 15 | 15 |
+  | 20 | 18 | 19 |
+
+  The firmware README and the F4a evidence have the full tables. Other boards may round differently again.
 - The Pi uses the reported value, never the requested one.
 
 ### 8.1a `peers` in several lines (user decision, 2026-12-04)
