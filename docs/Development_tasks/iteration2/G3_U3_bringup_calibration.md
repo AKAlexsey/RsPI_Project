@@ -12,7 +12,7 @@ Binding:
 - [Track_G_UWB.md](Track_G_UWB.md) §5 (rules);
 - the hardware doc [ESP32_DW3000_integration.md](../../hardware/ESP32_DW3000_integration.md).
 
-Base: firmware `main` `292b134` (U1 + U2 merged). Worktree `/home/akalexsey/AI_Projects/swarm-esp32-fw-wt-G`, branch
+Base: firmware `main` `f313575` or newer (U1 + U2 merged, plus Track F's board-tolerant `smoke_v2.py` TX-power check). Worktree `/home/akalexsey/AI_Projects/swarm-esp32-fw-wt-G`, branch
 `track/G`. Start with `git rebase main`.
 
 ---
