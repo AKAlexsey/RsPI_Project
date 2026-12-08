@@ -198,6 +198,15 @@ Decisions (they fill gaps of §2; contract §4.2 still wins):
    `setpoint_rate_hz` 2–50; `lease_ttl_default_s` 0.2–2.0; `alt_kp` > 0 and ≤ 5; `gripper_ack_timeout_s` 0.1–2.0.
 8. **GUIDED means the mode name `GUIDED` only** (not `GUIDED_NOGPS`, which takes attitude targets).
 
+9. **Combining `set_velocity` and `set_altitude`** (architect, after Pass A). `swarm.api` always sends `up`, so "setting
+   `up` cancels an altitude target" means **`up ≠ 0`**. `set_velocity` with `up == 0` keeps an active altitude target.
+   Each target has its own refresh time: horizontal = the last `set_velocity` while it is fresh, else 0; vertical = the
+   altitude controller while the altitude target is fresh, else the last `up` while fresh, else 0. When neither is fresh:
+   hold once, then silence (decision 1).
+10. **The ceiling is enforced on every streamed setpoint**, not only when the command arrives: each tick, a positive
+    vertical speed is cut to 0 at or above `max_alt_m` or without a valid altitude (the drone keeps climbing while one
+    setpoint is repeated).
+
 Scope discipline (user, 2026-12-08): implement what §2–§5 require; no polishing. Small bugs, edge cases and improvement
 ideas found on the way go into the final report under **"Improvements / known issues"** (one line each: what, impact,
 where). Don't fix them unless they block D4. The architect copies them to `README.md` "Known Issues".
