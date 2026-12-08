@@ -51,6 +51,25 @@ handover. A new LLM session, as architect or developer, can continue Track F fro
 
 ---
 
+## 0. Latest (2026-12-08): N12 F4a PASS
+- **The boards:**
+  - U1 is `90:15:06:94:C4:BC` (by-path `usb-0:2`, CP2102N `2080a152…`);
+  - U2 is `90:15:06:94:C0:C4` (`usb-0:3`, CP2102N `bcff3b28…`);
+  - both are ESP32-D0WD-V3 rev 3.1 with 4 MB flash, on release `edad59c`, ids `SMOKE_U1`/`SMOKE_U2`;
+  - the CP2102N serials are unique, so their by-id names work too.
+- **Results:** `smoke.py` 69/0 on each, `pair_v2` U1↔U2 326/0, `smoke_v2` all but 2 checks. Evidence:
+  `swarm-coord/handover/F4_20261208/`.
+- **Finding:** the TX-power readback mapping is board-specific. On U1/U2: 2→2, 4→2, 5→5, 9–10→8, 11→11, 13→13,
+  14→14, 20→19 dBm, which differs from the DOIT table in contract §8.1. The firmware reports the effective value
+  (the contract rule holds).
+- **Open:**
+  - (1) the contract example wording (the user decides);
+  - (2) make `smoke_v2.py`'s TX-power check tolerant of board-specific quantisation. `smoke*.py` belongs to Track G on
+    `track/G` (G3a), so coordinate;
+  - (3) F4b (the RF survey: external antenna against PCB) reports effective dBm and needs board A plugged in.
+    `tools/rf_survey.py` (F4 part 0) isn't written yet.
+- **Next:** U1 goes to the user for H2 once E3 phase 1 is approved (Track E). U2 stays on the laptop.
+
 ## 1. The project in 30 seconds
 - **swarm-pi** provisions a Raspberry Pi Zero 2W companion computer on each of 5 drones with Ansible. Each drone also
   carries an **ESP32**, wired to the Pi's UART, as the ESP-NOW mesh gateway between the drones.
