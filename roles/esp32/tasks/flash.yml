@@ -110,11 +110,14 @@
 # `esp32ctl flash` stops the services that own the UART, streams the image, confirms it and restarts the services (also on
 # failure). When the file's image already runs unconfirmed it only confirms it. A failing flash fails the play; in check mode
 # the command module skips it.
-- name: Flash the ESP32 over the UART
+# track E: N12 - method bootloader: the same command flashes the merged image through the ROM; `--set-id` stores drone_id in the
+# NVS of a new board (only when the ESP32 reports another id), inside the same stop/start of the services.
+- name: Flash the ESP32 (over the UART, or through the ROM bootloader)
   ansible.builtin.command:
     argv: >-
       {{ [esp32_wrapper_path, 'flash', esp32_state_dir ~ '/' ~ (esp32_artifact_by_method[esp32_flash_method] | basename), '--json'] +
-         (['--force'] if esp32_force_flash | bool else []) }}
+         (['--force'] if esp32_force_flash | bool else []) +
+         (['--set-id', drone_id] if esp32_flash_method == 'bootloader' else []) }}
   register: esp32_flash
   changed_when: esp32_flash.rc == 0 and (esp32_flash.stdout | from_json).result in ['flashed', 'confirmed']
   when: esp32_flash_needed | bool

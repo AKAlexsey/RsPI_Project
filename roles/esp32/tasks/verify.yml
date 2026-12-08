@@ -190,6 +190,10 @@
                   'no answer on the bus (is swarm-comm running?)'
       }] }}
 
+# track E: N12 - the control-line row (its own file so that a test can run it with a stub gpioinfo)
+- name: Check that the ESP32 control lines are released (row)
+  ansible.builtin.import_tasks: verify_gpio.yml
+
 # track E: U5 - the UWB rows (their own file so that a test can run them on their own with prepared facts)
 - name: Check the UWB module (rows)
   ansible.builtin.import_tasks: verify_uwb.yml

@@ -1,7 +1,7 @@
 ---
 # Shared with other roles and defined in inventory/group_vars/drones/main.yml (not repeated here): esp32_uart_device,
 # esp32_uart_baud, esp32_flash_method, esp32_gpio_chip, esp32_en_gpio, esp32_boot_gpio, esp32_force_flash,
-# esp32_ota_firmware_local, esp32_ota_baud, esp32_ota_chunk_size, esp32_merged_firmware_local, swarm_* paths.
+# esp32_ota_firmware_local, esp32_ota_baud, esp32_ota_chunk_size, esp32_flash_baud, esp32_merged_firmware_local, swarm_* paths.
 
 # ---- installed files ----
 esp32_env_path: "{{ swarm_etc }}/esp32.env"    # also read by swarm-comm itself (swarm.comm.settings), no unit EnvironmentFile needed
@@ -15,12 +15,14 @@ esp32_cli_module: swarm.esp32.cli
 esp32_cli_file: "{{ swarm_app_dir }}/swarm/esp32/cli.py"  # the deployed app must contain the CLI (app_deploy)
 
 # ---- local artifact by method (control-node path) ----
-# Only uart_ota is implemented; the bootloader method is wired in the settings but its flash/mac steps are not written yet.
+# uart_ota: app image over the UART (esp32_ota_firmware_local). bootloader (track E: N12): the merged image at 0x0 through the ROM, with
+# GPIO24 -> IO0 and GPIO23 -> EN, then `--set-id {{ drone_id }}` stores the id in the fresh NVS.
 esp32_artifact_by_method:
   uart_ota: "{{ esp32_ota_firmware_local }}"
   bootloader: "{{ esp32_merged_firmware_local }}"
 esp32_implemented_methods:
   - uart_ota
+  - bootloader
 
 # ---- MAC / firmware version collection (fetched to the control node, then merged into drone.yaml by `common`) ----
 # Must equal common_collected_dir (esp32_flash.yml runs without the common role).
@@ -83,5 +85,6 @@ esp32_verify_info_args:
 esp32_verify_python: "{{ swarm_venv }}/bin/python"
 esp32_verify_bus_cmd_script: "{{ swarm_app_dir }}/scripts/bus_cmd.py"
 esp32_verify_uwb_script: "{{ swarm_app_dir }}/scripts/uwb_ranges.py"    # track E: U5
+esp32_verify_gpioinfo_cmd: gpioinfo   # track E: N12: libgpiod v2 tool; the lines must not be requested by any process at rest
 esp32_verify_wait_retries: 5        # esp32.service is `starting` for a moment after a restart
 esp32_verify_wait_delay_s: 2

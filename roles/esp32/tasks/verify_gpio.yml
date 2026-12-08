@@ -1,0 +1,29 @@
+---
+# track E: N12 - at rest GPIO23 (EN) and, with the bootloader method, GPIO24 (IO0) are inputs that no process has requested. Read-only:
+# `gpioinfo` (libgpiod v2) shows `consumer=` / `used` for a requested line. A line held by esp32ctl (a crashed flash) or by anything
+# else would keep the ESP32 in reset or in the ROM. No gpioinfo or no access to the chip is a WARN, never a FAIL.
+- name: Read the state of the ESP32 control lines
+  ansible.builtin.command:
+    argv: >-
+      {{ [esp32_verify_gpioinfo_cmd, '-c', esp32_gpio_chip, esp32_en_gpio | string] +
+         ([esp32_boot_gpio | string] if esp32_flash_method == 'bootloader' else []) }}
+  register: esp32_verify_gpio
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Record the control lines check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'esp32',
+        'check': 'ESP32 control lines released at rest (GPIO' ~ esp32_en_gpio ~
+                 (' EN, GPIO' ~ esp32_boot_gpio ~ ' IO0' if esp32_flash_method == 'bootloader' else ' EN') ~ ')',
+        'status': ('WARN' if esp32_verify_gpio.rc | default(127) != 0 else
+                   ('FAIL' if esp32_verify_gpio.stdout_lines | select('search', '(consumer=|\\bused\\b)') | list | length > 0 else 'PASS')),
+        'detail': ('gpioinfo not usable: ' ~ (esp32_verify_gpio.stderr | default(esp32_verify_gpio.msg | default('?'))) | trim)
+                  if esp32_verify_gpio.rc | default(127) != 0 else
+                  (('requested by a process: ' ~ (esp32_verify_gpio.stdout_lines | select('search', '(consumer=|\\bused\\b)') | join('; ')))
+                   if esp32_verify_gpio.stdout_lines | select('search', '(consumer=|\\bused\\b)') | list | length > 0
+                   else 'not requested by any process (inputs)')
+      }] }}
