@@ -1,2 +1,5 @@
 ---
 drone_id: DRONE_1
+
+# track E: N12 (DevKitC-32U board with IO0 wired to Pi GPIO24)
+esp32_flash_method: bootloader
