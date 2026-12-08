@@ -51,6 +51,26 @@ handover. A new LLM session, as architect or developer, can continue Track F fro
 
 ---
 
+## PARKED 2026-12-08 at about 13:10 CET (user): resume here
+- **Track F state:**
+  - N6 is released (`FW READY edad59c`);
+  - N12 F4a PASS: U1/U2 accepted, and smoke_v2 is board-tolerant (`f313575`);
+  - no Track F agent is running;
+  - laptop boards U1/U2 are idle on release `edad59c`, ports free.
+- **Repos:**
+  - firmware `main` = `f313575` (not pushed: it holds Track G's unpublished UWB code with the vendored Qorvo driver;
+    pushing is the user's call);
+  - Swarm_Intelligence is on branch **`RON_GEHECNC`** (not `automate-setup`), docs committed, not pushed.
+- **Backup:** `swarm-coord/handover/F_20261208_park/`: git bundles of both repos (all refs), copies of the board and
+  this handover, SHA256SUMS.
+- **Next for N12, in order:**
+  1. **E3 phase 1** (Track E, laptop): the user's go is pending, and it isn't started. The prompt is in
+     `N12_esp32_devkitc_antenna.md` §4;
+  2. the architect reviews it, then tells the user to do **H2** (N12 §3 H2, U1 into drone1 plus GPIO24 → 1 kΩ → IO0);
+  3. **E3 phase 2** on drone1, including the GPIO24 boot-pull check (N12 §4 step 5);
+  4. **F4b**, the RF survey: board A plus `tools/rf_survey.py` (F4 part 0, not written yet).
+- **Track G** bases G3a on firmware `main` ≥ `f313575`.
+
 ## 0. Latest (2026-12-08): N12 F4a PASS
 - **The boards:**
   - U1 is `90:15:06:94:C4:BC` (by-path `usb-0:2`, CP2102N `2080a152…`);
