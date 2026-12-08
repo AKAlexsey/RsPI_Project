@@ -4,13 +4,18 @@ Written against swarm.mavlink_link (spec 1.3.9): the onboard-computer identity, 
 sysid as the source system, and the helpers `send_heartbeat` / `is_autopilot_heartbeat`. pymavlink is imported lazily: the laptop
 venv has none.
 
-**What may leave this process (D3, hard limit):** the onboard-computer HEARTBEAT, and COMMAND_LONG with
-MAV_CMD_SET_MESSAGE_INTERVAL (511) or MAV_CMD_REQUEST_MESSAGE (512). There is deliberately no other send method here: nothing
-that arms, changes the mode, overrides the RC, writes a parameter, tests a motor, reboots the FC or sends a setpoint.
+**What may leave this process (hard limit):** the onboard-computer HEARTBEAT; COMMAND_LONG with MAV_CMD_SET_MESSAGE_INTERVAL (511),
+MAV_CMD_REQUEST_MESSAGE (512) or MAV_CMD_DO_GRIPPER (211, D4); and SET_POSITION_TARGET_LOCAL_NED (D4, velocity + yaw rate only). There
+is deliberately no other send method here: nothing that arms, changes the mode, overrides the RC, writes a parameter, tests a motor
+or reboots the FC.
+
+Every send is counted in `Link.counters` (a `collections.Counter` the service owns, so the numbers survive a reconnect).
 """
 
 from __future__ import annotations
 
+import math
+from collections import Counter
 from typing import Any
 
 from swarm.fc.settings import Settings
@@ -18,7 +23,18 @@ from swarm.fc.settings import Settings
 AUTOPILOT_COMPONENT = 1                 # MAV_COMP_ID_AUTOPILOT1: the heartbeat and every answer must come from it
 MAV_CMD_SET_MESSAGE_INTERVAL = 511
 MAV_CMD_REQUEST_MESSAGE = 512
-ALLOWED_COMMANDS = frozenset({MAV_CMD_SET_MESSAGE_INTERVAL, MAV_CMD_REQUEST_MESSAGE})
+MAV_CMD_DO_GRIPPER = 211
+ALLOWED_COMMANDS = frozenset({MAV_CMD_SET_MESSAGE_INTERVAL, MAV_CMD_REQUEST_MESSAGE, MAV_CMD_DO_GRIPPER})
+GRIPPER_ACTIONS = {"open": 0.0, "close": 1.0}      # DO_GRIPPER param2: 0 = release, 1 = grab; param1 = gripper instance 1
+MAV_FRAME_BODY_OFFSET_NED = 9
+# SET_POSITION_TARGET_LOCAL_NED type_mask bits (MAVLink POSITION_TARGET_TYPEMASK): 1 X, 2 Y, 4 Z, 8 VX,
+# 16 VY, 32 VZ, 64 AX, 128 AY, 256 AZ, 512 FORCE_SET, 1024 YAW, 2048 YAW_RATE. A set bit means "ignore". Ignored here: position
+# (1+2+4), acceleration (64+128+256) and yaw (1024) = 0x05C7. Velocity stays used and so does yaw rate.
+# ArduCopter-4.7.3 ArduCopter/GCS_MAVLink_Copter.cpp, handle_message_set_position_target_local_ned (998): GUIDED only (1005), frame
+# BODY_OFFSET_NED accepted (1010-1013), type_mask groups tested with `&` (1019-1023: ONE ignore bit ignores its whole group), horizontal
+# velocity rotated by the heading (1066-1068), `pos_ignore && !vel_ignore` -> set_vel_accel_NED_m with the yaw rate (1097-1098).
+SETPOINT_TYPE_MASK = 0x05C7
+COUNT_KEYS = ("HEARTBEAT", "COMMAND_LONG/511", "COMMAND_LONG/512", "COMMAND_LONG/211", "SET_POSITION_TARGET_LOCAL_NED")
 INTERVAL_DISABLE_US = -1                # SET_MESSAGE_INTERVAL: -1 disables the message (never used by swarm-fc)
 
 # The message types the service reads; recv_match drops the rest.
@@ -29,10 +45,12 @@ RECV_TYPES = (
 
 
 class Link:
-    """A pymavlink connection (or the test fake) with the three things swarm-fc does on it."""
+    """A pymavlink connection (or the test fake) with the few things swarm-fc does on it."""
 
-    def __init__(self, conn: Any, sysid: int, *, send_heartbeat: Any, is_autopilot_heartbeat: Any) -> None:
+    def __init__(self, conn: Any, sysid: int, *, send_heartbeat: Any, is_autopilot_heartbeat: Any,
+                 counters: Counter[str] | None = None) -> None:
         self.conn = conn
+        self.counters: Counter[str] = counters if counters is not None else Counter()
         self.sysid = sysid                          # the FC's system id: the target of the two commands below
         self._send_heartbeat = send_heartbeat
         self.is_autopilot_heartbeat = is_autopilot_heartbeat
@@ -43,6 +61,7 @@ class Link:
 
     def send_heartbeat(self) -> None:
         self._send_heartbeat()
+        self.counters["HEARTBEAT"] += 1
 
     def set_message_interval(self, message_id: int, interval_us: int) -> None:
         """Ask the FC to send `message_id` every `interval_us` microseconds (COMMAND_LONG 511)."""
@@ -52,10 +71,24 @@ class Link:
         """Ask the FC to send `message_id` once (COMMAND_LONG 512)."""
         self._command(MAV_CMD_REQUEST_MESSAGE, float(message_id), 0.0)
 
+    def send_gripper(self, action: str) -> None:
+        """MAV_CMD_DO_GRIPPER (211) for gripper 1: `open` releases, `close` grabs."""
+        if action not in GRIPPER_ACTIONS:
+            raise ValueError(f"gripper action {action!r} is not open or close")
+        self._command(MAV_CMD_DO_GRIPPER, 1.0, GRIPPER_ACTIONS[action])
+
+    def send_setpoint(self, forward: float, right: float, up: float, yaw_rate_dps: float) -> None:
+        """SET_POSITION_TARGET_LOCAL_NED: a body-frame velocity (forward/right/up in m/s) and a yaw rate (deg/s), nothing else."""
+        self.conn.mav.set_position_target_local_ned_send(
+            0, self.sysid, AUTOPILOT_COMPONENT, MAV_FRAME_BODY_OFFSET_NED, SETPOINT_TYPE_MASK,
+            0.0, 0.0, 0.0, float(forward), float(right), -float(up), 0.0, 0.0, 0.0, 0.0, math.radians(yaw_rate_dps))
+        self.counters["SET_POSITION_TARGET_LOCAL_NED"] += 1
+
     def _command(self, command: int, param1: float, param2: float) -> None:
         if command not in ALLOWED_COMMANDS:  # a programming error, never reachable from the outside
             raise ValueError(f"command {command} is not allowed in swarm-fc")
         self.conn.mav.command_long_send(self.sysid, AUTOPILOT_COMPONENT, command, 0, param1, param2, 0, 0, 0, 0, 0)
+        self.counters[f"COMMAND_LONG/{command}"] += 1
 
     def close(self) -> None:
         close = getattr(self.conn, "close", None)
