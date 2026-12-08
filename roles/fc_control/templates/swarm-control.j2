@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+# swarm-control pilot|follower|status [--json]: switch or inspect the control mode of this drone (iteration 2, D5).
+# Thin wrapper: runs swarm.fc.control_cli with the venv Python. pilot|follower re-run themselves under sudo.
+set -euo pipefail
+
+SWARM_VENV="{{ swarm_venv }}"
+SWARM_APP_DIR="{{ swarm_app_dir }}"
+SELF="{{ fc_control_wrapper_path }}"
+: "${FC_CONTROL_MODE_FILE:={{ fc_control_mode_file }}}"
+: "${SWARM_CONTROL_UNIT:={{ fc_control_service }}}"
+: "${SWARM_CONTROL_CONFIRM_S:={{ fc_control_confirm_timeout_s }}}"
+
+if [ ! -x "${SWARM_VENV}/bin/python" ]; then
+    echo "swarm-control: ${SWARM_VENV} does not exist: run 'make setup' (python_env role)" >&2
+    exit 1
+fi
+if [ ! -f "${SWARM_APP_DIR}/swarm/fc/control_cli.py" ]; then
+    echo "swarm-control: ${SWARM_APP_DIR}/swarm/fc/control_cli.py not found: run 'make deploy'" >&2
+    exit 1
+fi
+
+export FC_CONTROL_MODE_FILE SWARM_CONTROL_UNIT SWARM_CONTROL_CONFIRM_S SWARM_CONTROL_WRAPPER="${SELF}"
+export PYTHONPATH="${SWARM_APP_DIR}${PYTHONPATH:+:${PYTHONPATH}}"
+# Runs as root under sudo: root-owned .pyc files in the app tree would break the next rsync --delete.
+export PYTHONDONTWRITEBYTECODE=1
+exec "${SWARM_VENV}/bin/python" -m {{ fc_control_cli_module }} "$@"

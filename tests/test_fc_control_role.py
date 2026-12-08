@@ -8,6 +8,7 @@
 * the shared files: feature flag, site.yml, services.yml, verify_roles.
 """
 
+import base64
 import copy
 import json
 import os
@@ -19,7 +20,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from swarm.fc import settings
+from swarm.fc import control_cli, control_mode, settings
 
 ROOT = Path(__file__).resolve().parents[1]
 ROLE = ROOT / "roles/fc_control"
@@ -80,7 +81,7 @@ def _env(path):
 def test_fc_env_carries_the_inventory_values(tmp_path):
     env = _env(_render_env(tmp_path))
     assert env == {
-        "FC_CONTROL_MODE": "pilot", "FC_MAX_SPEED_MPS": "0.5", "FC_MAX_CLIMB_MPS": "0.3", "FC_MAX_ALT_M": "1.5",
+        "FC_CONTROL_MODE_FILE": f"{tmp_path}/fc_control.mode", "FC_MAX_SPEED_MPS": "0.5", "FC_MAX_CLIMB_MPS": "0.3", "FC_MAX_ALT_M": "1.5",
         "FC_MAX_YAW_RATE_DPS": "45", "FC_HEARTBEAT_TIMEOUT_S": "3", "FC_EKF_RATE_HZ": "2", "FC_FLOW_MIN_QUALITY": "1",
         "FC_RATE_STATUS_HZ": "2", "FC_RATE_ATTITUDE_HZ": "10", "FC_RATE_LOCAL_POSITION_HZ": "10", "FC_RATE_LIDAR_ALTITUDE_HZ": "10",
         "FC_RATE_FLOW_HZ": "5", "FC_RATE_BATTERY_HZ": "1", "FC_RATE_GPS_HZ": "1",
@@ -99,13 +100,13 @@ def test_fc_env_is_byte_stable_and_starts_with_the_managed_comment(tmp_path):
 
 
 def test_every_line_of_fc_env_is_a_setting_the_service_reads_and_the_values_round_trip(tmp_path):
-    out = _render_env(tmp_path, {"fc_control_mode": "follower", "fc_max_speed_mps": 0.8, "fc_telemetry_rates_hz": {
+    out = _render_env(tmp_path, {"fc_max_speed_mps": 0.8, "fc_telemetry_rates_hz": {
         "status": 4, "attitude": 20, "local_position": 5, "lidar_altitude": 0, "flow": 2.5, "battery": 0.5, "gps": 1}})
     env = _env(out)
     known = {name for _, name, _ in settings.SCALARS} | {settings.rate_env_name(t) for t in settings.RATE_TOPICS}
     assert set(env) <= known and set(env) == known - {"FC_UDP_HOST", "FC_UDP_PORT"}
     st = settings.resolve({**env, "FC_SYSID": "1", "SWARM_ENV_FILE": "/nonexistent", "FC_ENV_FILE": "/nonexistent"})
-    assert st.control_mode == "follower" and st.max_speed_mps == 0.8
+    assert st.control_mode_file == f"{tmp_path}/fc_control.mode" and st.max_speed_mps == 0.8
     assert dict(st.rates_hz) == {"status": 4.0, "attitude": 20.0, "local_position": 5.0, "lidar_altitude": 0.0, "flow": 2.5,
                                  "battery": 0.5, "gps": 1.0}
 
@@ -113,16 +114,26 @@ def test_every_line_of_fc_env_is_a_setting_the_service_reads_and_the_values_roun
 def test_the_service_reads_the_rendered_file_when_started_by_hand(tmp_path):
     out = _render_env(tmp_path, {"fc_control_mode": "follower"})
     st = settings.resolve({"FC_ENV_FILE": str(out), "SWARM_ENV_FILE": "/nonexistent", "FC_SYSID": "3"})
-    assert st.control_mode == "follower" and st.sysid == 3 and st.rates_hz["attitude"] == 10.0
+    assert st.control_mode_file == f"{tmp_path}/fc_control.mode" and st.sysid == 3 and st.rates_hz["attitude"] == 10.0
 
 
 # ---- the built-in defaults equal the inventory and the role --------------------------------------------------------------------------
 
 
+def test_the_mode_is_not_in_fc_env_so_the_two_places_can_never_disagree(tmp_path):
+    for mode in ("pilot", "follower"):
+        env = _env(_render_env(tmp_path, {"fc_control_mode": mode}, name=f"{mode}.yml"))
+        assert "FC_CONTROL_MODE" not in env and env["FC_CONTROL_MODE_FILE"] == f"{tmp_path}/fc_control.mode"
+    assert "fc_control_mode" not in (ROLE / "templates/fc.env.j2").read_text().replace("fc_control_mode_file", "")
+
+
 def test_the_built_in_defaults_equal_the_inventory_and_the_role_defaults():
     inventory, role = _load(GROUP_VARS), _load(ROLE / "defaults/main.yml")
     st = settings.resolve({"SWARM_ENV_FILE": "/nonexistent", "FC_ENV_FILE": "/nonexistent"})
-    assert st.control_mode == inventory["fc_control_mode"]
+    assert control_mode.DEFAULT_MODE == inventory["fc_control_mode"]                      # the fallback of a bad file is the inventory default
+    assert st.control_mode_file == settings.DEFAULT_CONTROL_MODE_FILE == role["fc_control_mode_file"].replace("{{ swarm_etc }}", inventory["swarm_etc"])
+    assert role["fc_control_wrapper_path"] == "/usr/local/bin/swarm-control" and role["fc_control_cli_module"] == control_cli.__name__
+    assert role["fc_control_confirm_timeout_s"] == control_cli.DEFAULT_CONFIRM_S and role["fc_control_service"] == control_cli.DEFAULT_UNIT
     assert (st.max_speed_mps, st.max_climb_mps, st.max_alt_m, st.max_yaw_rate_dps) == (
         inventory["fc_max_speed_mps"], inventory["fc_max_climb_mps"], inventory["fc_max_alt_m"], inventory["fc_max_yaw_rate_dps"])
     assert dict(st.rates_hz) == {topic: float(rate) for topic, rate in inventory["fc_telemetry_rates_hz"].items()}
@@ -231,12 +242,19 @@ def test_a_rate_of_0_is_allowed_for_every_topic_but_status(tmp_path):
 # ---- the whole role, run twice ---------------------------------------------------------------------------------------------------------
 
 
+MODE_TASKS = ["Read the control mode file on the drone", "Notice a runtime control mode that differs from the inventory",
+              "Write the control mode file"]
+
+
 def _role_play(tmp_path, variables):
     """The real tasks of the role (checks + render) against a temp /etc/swarm, as a play with the handler."""
-    tasks = [_task(n) for n in CHECKS + ["Render the swarm-fc settings"]]
-    tasks[-1]["ansible.builtin.template"] = {**tasks[-1]["ansible.builtin.template"], "src": str(ROLE / "templates/fc.env.j2")}
-    for key in ("owner", "group"):                     # the tests do not run as root
-        tasks[-1]["ansible.builtin.template"].pop(key)
+    tasks = [_task(n) for n in CHECKS + ["Render the swarm-fc settings", "Install the swarm-control command"] + MODE_TASKS]
+    for task in tasks[-len(MODE_TASKS) - 2:]:
+        for module in ("ansible.builtin.template", "ansible.builtin.copy"):
+            if module in task:
+                task[module] = {**task[module], **({"src": str(ROLE / "templates" / task[module]["src"])} if module.endswith("template") else {})}
+                for key in ("owner", "group"):         # the tests do not run as root
+                    task[module].pop(key, None)
     play = [{"name": "case", "hosts": "localhost", "gather_facts": False,
              "vars_files": [str(f) for f in DEFAULT_FILES], "tasks": tasks,
              "handlers": [{"name": "Restart swarm-fc if it is active", "ansible.builtin.command": {"argv": ["true"]}, "changed_when": True}]}]
@@ -248,13 +266,64 @@ def _role_play(tmp_path, variables):
 
 
 def test_the_role_is_idempotent_and_restarts_swarm_fc_only_when_the_file_changed(tmp_path):
-    variables = {"fc_control_env_path": str(tmp_path / "fc.env"), "swarm_etc": str(tmp_path), "swarm_venv": "/v", "swarm_app_dir": "/a"}
+    variables = {"fc_control_env_path": str(tmp_path / "fc.env"), "swarm_etc": str(tmp_path), "swarm_venv": "/v", "swarm_app_dir": "/a",
+                 "fc_control_wrapper_path": str(tmp_path / "swarm-control")}
     first, second = _role_play(tmp_path, variables), _role_play(tmp_path, variables)
     assert first.returncode == 0 and second.returncode == 0, first.stdout + second.stdout
     assert "RUNNING HANDLER [Restart swarm-fc if it is active]" in first.stdout and _recap(first)["changed"] >= 2
     assert "RUNNING HANDLER" not in second.stdout and _recap(second)["changed"] == 0
     changed = _role_play(tmp_path, {**variables, "fc_max_climb_mps": 0.2})
     assert "RUNNING HANDLER [Restart swarm-fc if it is active]" in changed.stdout and "FC_MAX_CLIMB_MPS=0.2" in (tmp_path / "fc.env").read_text()
+
+
+def _mode_variables(tmp_path, **extra):
+    return {"fc_control_env_path": str(tmp_path / "fc.env"), "swarm_etc": str(tmp_path), "swarm_venv": "/v", "swarm_app_dir": "/a",
+            "fc_control_wrapper_path": str(tmp_path / "swarm-control"), **extra}
+
+
+def test_the_role_renders_the_mode_file_and_the_wrapper_and_is_idempotent(tmp_path):
+    variables = _mode_variables(tmp_path)
+    first, second = _role_play(tmp_path, variables), _role_play(tmp_path, variables)
+    assert first.returncode == 0 and second.returncode == 0, first.stdout + second.stdout
+    assert (tmp_path / "fc_control.mode").read_text() == "pilot\n" and oct((tmp_path / "fc_control.mode").stat().st_mode & 0o777) == "0o644"
+    wrapper = (tmp_path / "swarm-control").read_text()
+    assert oct((tmp_path / "swarm-control").stat().st_mode & 0o777) == "0o755" and wrapper.startswith("#!/usr/bin/env bash")
+    assert f'FC_CONTROL_MODE_FILE:={tmp_path}/fc_control.mode' in wrapper and "-m swarm.fc.control_cli" in wrapper
+    assert 'SWARM_CONTROL_CONFIRM_S:=3}' in wrapper and "SWARM_CONTROL_UNIT:=swarm-fc.service" in wrapper
+    assert "NOTICE" not in first.stdout and _recap(second)["changed"] == 0 and "RUNNING HANDLER" not in second.stdout
+    assert subprocess.run(["bash", "-n", str(tmp_path / "swarm-control")]).returncode == 0
+
+
+def test_a_mode_change_in_the_inventory_rewrites_the_file_without_any_handler(tmp_path):
+    variables = _mode_variables(tmp_path)
+    assert _role_play(tmp_path, variables).returncode == 0
+    result = _role_play(tmp_path, {**variables, "fc_control_mode": "follower"})
+    assert result.returncode == 0 and (tmp_path / "fc_control.mode").read_text() == "follower\n"
+    assert "RUNNING HANDLER" not in result.stdout and _recap(result)["changed"] == 1      # only the mode file: swarm-fc re-reads it itself
+
+
+def test_a_runtime_switch_gets_a_notice_and_is_overwritten_by_the_inventory(tmp_path):
+    variables = _mode_variables(tmp_path)
+    assert _role_play(tmp_path, variables).returncode == 0
+    (tmp_path / "fc_control.mode").write_text("follower\n")                                # swarm-control follower
+    result = _role_play(tmp_path, variables)
+    text = result.stdout.replace("\n", " ")
+    assert result.returncode == 0 and "NOTICE:" in text and "holds 'follower'" in text and "fc_control_mode='pilot'" in text
+    assert "The inventory wins" in text and (tmp_path / "fc_control.mode").read_text() == "pilot\n"
+    assert "NOTICE" not in _role_play(tmp_path, variables).stdout                         # and a clean second run
+
+
+def test_a_bad_fc_control_mode_fails_the_check_before_any_file_is_written(tmp_path):
+    result = _role_play(tmp_path, _mode_variables(tmp_path, fc_control_mode="auto"))
+    assert result.returncode != 0 and "fc_control_mode must be one of pilot, follower" in result.stdout.replace("\n", " ")
+    assert not (tmp_path / "fc.env").exists() and not (tmp_path / "fc_control.mode").exists() and not (tmp_path / "swarm-control").exists()
+
+
+def test_the_mode_file_and_the_wrapper_tasks_have_no_handler_and_no_shell():
+    tasks = {t["name"]: t for t in _load(ROLE / "tasks/main.yml")}
+    assert "notify" not in tasks["Write the control mode file"] and "notify" not in tasks["Install the swarm-control command"]
+    assert tasks["Write the control mode file"]["ansible.builtin.copy"]["mode"] == "0644"
+    assert tasks["Install the swarm-control command"]["ansible.builtin.template"]["mode"] == "0755"
 
 
 def test_the_handler_is_a_try_restart_of_the_unit():
@@ -345,8 +414,14 @@ def _snapshot(status=None, service=None):
     return _probe(0, json.dumps({"topics": topics}, sort_keys=True))
 
 
-def _verify_case(env=True, active="active", ping=None, snapshot=None):
+def _mode_file(text="pilot\n"):
+    """The registered result of the `slurp` of the mode file; None = the slurp failed (no `content`)."""
+    return {"failed": True, "msg": "file not found"} if text is None else {"content": base64.b64encode(text.encode()).decode()}
+
+
+def _verify_case(env=True, active="active", ping=None, snapshot=None, mode_file="pilot\n"):
     return {
+        "fc_control_verify_mode_file": _mode_file(mode_file),
         "fc_control_verify_env": {"stat": {"exists": env, "size": 411 if env else 0}},
         "fc_control_verify_unit": _probe(0, f"LoadState=loaded\nActiveState={active}\nNRestarts=1"),
         "fc_control_verify_ping": ping or _probe(0, '{"uptime_s": 12.5}'),
@@ -387,25 +462,41 @@ def test_verify_decisions(tmp_path):
         ("settings missing", _verify_case(env=False)),
         ("service error", _verify_case(snapshot=_snapshot(ok, {"state": "error", "detail": "boom"}))),
         ("service starting", _verify_case(snapshot=_snapshot(ok, {"state": "starting", "detail": "x"}))),
+        ("runtime switch, swarm-fc followed", _verify_case(mode_file="follower\n", snapshot=_snapshot({**ok, "control_mode": "follower"},
+                                                                                                         {"state": "ok", "detail": "x"}))),
+        ("runtime switch, swarm-fc did not follow", _verify_case(mode_file="follower\n")),
+        ("mode file missing", _verify_case(mode_file=None)),
+        ("mode file invalid", _verify_case(mode_file="auto\n")),
     ]
     rows = _verify(tmp_path, cases)
     statuses = [[r["status"] for r in group] for group in rows]
     assert statuses == [
-        ["PASS", "PASS", "PASS", "PASS", "PASS"],
-        ["PASS", "PASS", "PASS", "WARN", "WARN"],
-        ["PASS", "PASS", "PASS", "WARN", "WARN"],
-        ["PASS", "FAIL", "FAIL", "FAIL", "FAIL"],
-        ["FAIL", "PASS", "PASS", "PASS", "PASS"],
-        ["PASS", "PASS", "PASS", "PASS", "FAIL"],
-        ["PASS", "PASS", "PASS", "PASS", "WARN"],
+        ["PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS"],
+        ["PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "WARN", "WARN"],
+        ["PASS", "PASS", "WARN", "PASS", "PASS", "PASS", "WARN", "WARN"],
+        ["PASS", "PASS", "FAIL", "PASS", "FAIL", "FAIL", "FAIL", "FAIL"],
+        ["FAIL", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS"],
+        ["PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "FAIL"],
+        ["PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "WARN"],
+        ["PASS", "PASS", "PASS", "WARN", "PASS", "PASS", "PASS", "PASS"],
+        ["PASS", "PASS", "FAIL", "WARN", "PASS", "PASS", "PASS", "PASS"],
+        ["PASS", "FAIL", "FAIL", "WARN", "PASS", "PASS", "PASS", "PASS"],
+        ["PASS", "FAIL", "FAIL", "WARN", "PASS", "PASS", "PASS", "PASS"],
     ]
     assert {r["role"] for group in rows for r in group} == {"fc_control"}
     checks = [r["check"] for r in rows[0]]
-    assert checks == ["/etc/swarm/fc.env present", "swarm-fc.service active", "ping answers on the fc command channel",
+    assert checks == ["/etc/swarm/fc.env present", "/etc/swarm/fc_control.mode holds a valid control mode",
+                      "fc.status.control_mode equals the mode file", "mode file equals the inventory fc_control_mode",
+                      "swarm-fc.service active", "ping answers on the fc command channel",
                       "snapshot has fc.status with connected=true", "fc.service state is ok"]
-    assert "uptime_s" in rows[0][2]["detail"] and "mode=STABILIZE" in rows[0][3]["detail"]
-    assert "waiting for the FC heartbeat" in rows[1][4]["detail"] and "connected=false" in rows[1][3]["detail"]
-    assert "no reply from 'fc'" in rows[3][2]["detail"] and "missing - run make setup" in rows[4][0]["detail"]
+    assert "uptime_s" in rows[0][5]["detail"] and "mode=STABILIZE" in rows[0][6]["detail"]
+    assert "waiting for the FC heartbeat" in rows[1][7]["detail"] and "connected=false" in rows[1][6]["detail"]
+    assert "no reply from 'fc'" in rows[3][5]["detail"] and "missing - run make setup" in rows[4][0]["detail"]
+    # the three D5 rows: the file is valid, swarm-fc reports it, and a runtime switch is a WARN (not a FAIL) with the reason
+    assert rows[0][1]["detail"] == "pilot" and rows[0][2]["detail"] == "control_mode=pilot" and rows[0][3]["detail"] == "both pilot"
+    assert "runtime switch active (swarm-control): file follower, inventory pilot" in rows[7][3]["detail"]
+    assert "fc.status says pilot but the file says follower (swarm-fc did not pick it up)" in rows[8][2]["detail"]
+    assert "missing or unreadable" in rows[9][1]["detail"] and 'invalid value "auto"' in rows[10][1]["detail"]
 
 
 def test_verify_never_fails_the_play_and_runs_the_probes_read_only_and_unprivileged():
@@ -454,3 +545,26 @@ def test_the_role_writes_nothing_but_fc_env_and_touches_no_boot_file_or_package(
     text = "\n".join(p.read_text() for p in ROLE.rglob("*.yml"))
     for forbidden in ("config.txt", "cmdline.txt", "apt:", "pip:", "break-system-packages", "ansible.builtin.shell", "rfkill"):
         assert forbidden not in text, forbidden
+
+
+# ---- the Makefile: CONTROL= (D5) -------------------------------------------------------------------------------------------------------
+
+
+def _make_n(*args):
+    return subprocess.run(["make", "-n", "services", *args], cwd=ROOT, text=True, capture_output=True, timeout=60)
+
+
+def test_make_control_passes_fc_control_mode_to_the_services_run_only_when_given():
+    with_it = _make_n("CONTROL=follower")
+    assert with_it.returncode == 0 and "-e fc_control_mode=follower" in with_it.stdout, with_it.stdout + with_it.stderr
+    one_host = _make_n("HOST=drone1", "CONTROL=pilot")
+    assert "-l drone1" in one_host.stdout and "-e fc_control_mode=pilot" in one_host.stdout
+    without = _make_n()
+    assert without.returncode == 0 and "fc_control_mode" not in without.stdout and "-l " not in without.stdout
+    both = _make_n("WIFI_GUARD=off", "CONTROL=follower")
+    assert "-e wifi_guard_mode=off" in both.stdout and "-e fc_control_mode=follower" in both.stdout
+
+
+def test_make_help_lists_control():
+    result = subprocess.run(["make", "help"], cwd=ROOT, text=True, capture_output=True, timeout=60)
+    assert "CONTROL=pilot|follower (services)" in result.stdout

@@ -136,7 +136,7 @@ fc_max_alt_m: 1.5                   # m
 # ---- track D: N3 - swarm-fc settings (role fc_control renders them into /etc/swarm/fc.env) ----
 # fc_max_speed_mps and fc_max_alt_m are above (N2). The same limits are reported in fc.status (contract §4.1) and enforced by the
 # clamps of swarm-fc (D4).
-fc_control_mode: pilot              # pilot | follower. Reported in fc.status; follower drones act on it from D4 on
+fc_control_mode: pilot              # pilot | follower. Reported in fc.status; no behaviour in contract v1
 fc_max_climb_mps: 0.3               # m/s
 fc_max_yaw_rate_dps: 45             # deg/s
 fc_control_env_path: "{{ swarm_etc }}/fc.env"   # rendered by fc_control; loaded by the swarm-fc unit (env_files above)

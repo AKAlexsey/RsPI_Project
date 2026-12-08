@@ -71,7 +71,7 @@ def test_real_restart_handler_handles_active_inactive_and_uninstalled_units(tmp_
 def test_invalid_snapshot_records_failure_without_aborting_verify(tmp_path, snapshot):
     from test_fc_control_role import _verify, _verify_case
     rows = _verify(tmp_path, [("invalid snapshot", _verify_case(snapshot=snapshot))])[0]
-    assert rows[3]["status"] == "FAIL" and rows[4]["status"] == "FAIL"
+    assert rows[6]["status"] == "FAIL" and rows[7]["status"] == "FAIL"
 
 
 @pytest.mark.parametrize("variables", [

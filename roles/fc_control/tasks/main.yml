@@ -1,6 +1,7 @@
 ---
 # Iteration 2, N3 (D3): the settings of swarm-fc. Check the inventory values, render /etc/swarm/fc.env, restart swarm-fc when it changed.
 # The unit loads the file (EnvironmentFile=-, services role `env_files`); this role does not touch the unit.
+# D5: the control mode is a separate file that swarm-fc re-reads while running, plus the `swarm-control` command.
 - name: Check the control mode
   ansible.builtin.assert:
     that:
@@ -89,3 +90,39 @@
     group: root
     mode: "0644"
   notify: Restart swarm-fc if it is active
+
+- name: Install the swarm-control command
+  ansible.builtin.template:
+    src: swarm-control.j2
+    dest: "{{ fc_control_wrapper_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+    validate: bash -n %s
+
+# Spec 8.2: the inventory is the source of truth. A mode set at runtime with `swarm-control` survives only until this run.
+- name: Read the control mode file on the drone
+  ansible.builtin.slurp:
+    src: "{{ fc_control_mode_file }}"
+  register: fc_control_mode_probe
+  check_mode: false
+  failed_when: false
+
+- name: Notice a runtime control mode that differs from the inventory
+  ansible.builtin.debug:
+    msg: >-
+      NOTICE: {{ fc_control_mode_file }} holds '{{ fc_control_current_mode }}' (set on the drone with swarm-control) but the
+      inventory says fc_control_mode='{{ fc_control_mode }}'. The inventory wins: the file is overwritten with '{{ fc_control_mode }}'.
+  vars:
+    fc_control_current_mode: >-
+      {{ (fc_control_mode_probe.content | default('') | b64decode | trim) if fc_control_mode_probe.content is defined else '' }}
+  when: fc_control_current_mode | length > 0 and fc_control_current_mode != fc_control_mode
+
+# No handler: swarm-fc re-reads this file within a second. A restart would drop the lease and stop the setpoint stream.
+- name: Write the control mode file
+  ansible.builtin.copy:
+    content: "{{ fc_control_mode }}\n"
+    dest: "{{ fc_control_mode_file }}"
+    owner: root
+    group: root
+    mode: "0644"

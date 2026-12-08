@@ -1,12 +1,20 @@
 ---
 # Iteration 2, N3 (D3). Shared variables (not repeated here), from inventory/group_vars/drones/main.yml: swarm_user, swarm_etc,
 # swarm_venv, swarm_app_dir, fc_control_env_path (the file this role renders; the swarm-fc entry of swarm_services loads it),
-# fc_control_mode (pilot | follower), the flight limits fc_max_speed_mps, fc_max_climb_mps, fc_max_alt_m, fc_max_yaw_rate_dps,
+# fc_control_mode (pilot | follower; reported in fc.status), the flight limits fc_max_speed_mps, fc_max_climb_mps, fc_max_alt_m, fc_max_yaw_rate_dps,
 # and fc_telemetry_rates_hz (Hz per topic). The values below are this role's own knobs; swarm.fc.settings has the same defaults
 # (a test keeps them equal).
 
 # ---- the service this role configures ----
 fc_control_service: swarm-fc.service       # restarted (only when active) when fc.env changes
+
+# ---- the control mode (D5) ----
+# One source of truth on the drone: this file ({{ swarm_etc }}/fc_control.mode, one line). The role writes it from fc_control_mode
+# (the inventory wins; a runtime switch with swarm-control lasts until the next run); swarm-fc re-reads it while running, so no handler.
+fc_control_mode_file: "{{ swarm_etc }}/fc_control.mode"
+fc_control_wrapper_path: /usr/local/bin/swarm-control
+fc_control_cli_module: swarm.fc.control_cli
+fc_control_confirm_timeout_s: 3            # swarm-control waits this long for fc.status.control_mode to show the new value
 
 # ---- checked values ----
 fc_control_modes: [pilot, follower]

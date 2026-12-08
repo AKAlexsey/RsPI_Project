@@ -8,6 +8,13 @@
   register: fc_control_verify_env
   check_mode: false
 
+- name: Read the control mode file
+  ansible.builtin.slurp:
+    src: "{{ fc_control_mode_file }}"
+  register: fc_control_verify_mode_file
+  failed_when: false
+  check_mode: false
+
 - name: Read the state of the swarm-fc unit
   ansible.builtin.command:
     argv: [systemctl, show, "{{ fc_control_service }}", -p, LoadState, -p, ActiveState, -p, NRestarts]
@@ -102,6 +109,51 @@
         'status': 'PASS' if fc_control_verify_env.stat.exists else 'FAIL',
         'detail': (fc_control_verify_env.stat.size | string ~ ' bytes') if fc_control_verify_env.stat.exists else 'missing - run make setup'
       }] }}
+
+# The file is the source of truth on the drone (D5). A value that differs from the inventory is a runtime switch, not an error.
+- name: Record the control mode file check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'fc_control',
+        'check': fc_control_mode_file ~ ' holds a valid control mode',
+        'status': 'PASS' if file_mode in fc_control_modes else 'FAIL',
+        'detail': file_mode if file_mode in fc_control_modes else
+                  ('missing or unreadable - run make setup' if file_mode == '' else 'invalid value ' ~ (file_mode | to_json))
+      }] }}
+  vars:
+    file_mode: "{{ (fc_control_verify_mode_file.content | b64decode | trim) if fc_control_verify_mode_file.content is defined else '' }}"
+
+- name: Record the control mode reported by swarm-fc
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'fc_control',
+        'check': 'fc.status.control_mode equals the mode file',
+        'status': 'PASS' if reported == file_mode and file_mode in fc_control_modes else
+                  ('WARN' if reported == '' and fc_control_verify_ping_ok and fc_control_verify_snapshot_ok else 'FAIL'),
+        'detail': ('control_mode=' ~ reported) if reported == file_mode and file_mode in fc_control_modes else
+                  ('no fc.status published yet' if reported == '' and fc_control_verify_ping_ok and fc_control_verify_snapshot_ok else
+                   'fc.status says ' ~ (reported or 'nothing') ~ ' but the file says ' ~ (file_mode or 'nothing') ~
+                   ' (swarm-fc did not pick it up)')
+      }] }}
+  vars:
+    file_mode: "{{ (fc_control_verify_mode_file.content | b64decode | trim) if fc_control_verify_mode_file.content is defined else '' }}"
+    reported: "{{ fc_control_verify_topics['fc.status'].control_mode | default('') if fc_control_verify_topics['fc.status'] is defined else '' }}"
+
+- name: Record whether a runtime control mode switch is active
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'fc_control',
+        'check': 'mode file equals the inventory fc_control_mode',
+        'status': 'PASS' if file_mode == fc_control_mode | string else 'WARN',
+        'detail': ('both ' ~ file_mode) if file_mode == fc_control_mode | string else
+                  ('runtime switch active (swarm-control): file ' ~ (file_mode or 'missing') ~ ', inventory ' ~ fc_control_mode ~
+                   '; the next make setup/services restores the inventory value')
+      }] }}
+  vars:
+    file_mode: "{{ (fc_control_verify_mode_file.content | b64decode | trim) if fc_control_verify_mode_file.content is defined else '' }}"
 
 - name: Record the service check
   ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
