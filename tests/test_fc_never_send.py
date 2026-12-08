@@ -154,8 +154,84 @@ def scenario_stream_running(rig):
     rig.service.link.send_gripper("open")                       # the allowed gripper command (the handlers come in Pass C)
 
 
+def scenario_commands_and_gripper(rig):
+    """Every bus command through the real handlers: flying, refusals, all gripper outcomes, an FC loss while the gripper waits."""
+    from swarm import bus
+    from swarm.fc.commands import Commands
+
+    commands = Commands(rig.service)
+    rig.service.gripper.attach(lambda req, result: None, lambda req, code, msg, **details: None)
+    calls = iter(range(10_000))
+    token = [None]
+
+    def call(cmd, **args):
+        try:
+            return commands.handlers()[cmd](bus.Request(id=str(next(calls)), client="t", cmd=cmd, args=args, lease=token[0]))
+        except bus.CommandError:
+            return None
+
+    last = []
+
+    def new_lease():
+        for old in last:                                          # free the previous one first
+            try:
+                commands.handlers()["release"](bus.Request(id=str(next(calls)), client="t", cmd="release", lease=old))
+            except bus.CommandError:
+                pass
+        req = bus.Request(id=str(next(calls)), client="t", cmd="acquire", args={"client": "t", "ttl_s": 2.0})
+        last[:] = [commands.handlers()["acquire"](req)["lease"]]
+        return last[0]
+
+    rig.sim.custom_mode, rig.sim.armed, rig.sim.system_status = GUIDED_MODE, True, 4
+    rig.sim.give_position(0.5)
+    rig.sim.next_beat = rig.clock.t
+    rig.run(2)
+    token[0] = new_lease()
+    call("set_velocity", forward=2.0, right=0.0, up=0.0, yaw_rate=90.0)
+    call("set_altitude", alt_m=1.0)
+    rig.run(0.3)
+    call("hold")
+    for result in (0, 2, 5, 4):
+        rig.sim.ack_result[211] = result
+        call("gripper", action="open")
+        rig.run(0.2)
+    rig.sim.ack_script[211] = []                                  # no ack at all: the timeout
+    call("gripper", action="close")
+    call("gripper", action="open")                                # busy
+    call("gripper", action="nonsense")
+    call("renew")
+    rig.run(2.5)
+    token[0] = new_lease()
+    rig.sim.custom_mode = 0                                       # refusals: not guided, not armed, no lease, wrong token
+    rig.sim.next_beat = rig.clock.t
+    rig.run(0.3)
+    call("set_velocity", forward=0.1, right=0.0, up=0.0)
+    rig.sim.custom_mode, rig.sim.armed = GUIDED_MODE, False
+    rig.sim.next_beat = rig.clock.t
+    rig.run(0.3)
+    call("set_altitude", alt_m=1.0)
+    token[0] = "wrong"
+    call("set_velocity", forward=0.1, right=0.0, up=0.0)
+    token[0] = None
+    call("gripper", action="open")
+    rig.sim.ack_script.pop(211)
+    rig.sim.armed = True
+    rig.sim.next_beat = rig.clock.t
+    rig.run(0.3)
+    token[0] = new_lease()
+    call("gripper", action="open")
+    rig.sim.alive = False                                         # the FC is lost while the gripper waits and while commands arrive
+    rig.sim.ack_script[211] = []
+    rig.run(4)
+    call("set_velocity", forward=0.1, right=0.0, up=0.0)
+    call("hold")
+    call("release")
+    assert rig.sim.setpoints and any(c == 211 for c, *_ in rig.sim.commands), "the scenario must really fly and grip"
+
+
 SCENARIOS = [scenario_normal, scenario_armed_in_guided, scenario_every_mode_and_unknown_modes, scenario_fc_loss_and_reboot,
-             scenario_refused_acks, scenario_statustext_flood, scenario_link_failure, scenario_other_systems_and_garbage, scenario_stream_running]
+             scenario_refused_acks, scenario_statustext_flood, scenario_link_failure, scenario_other_systems_and_garbage, scenario_stream_running,
+             scenario_commands_and_gripper]
 
 
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda f: f.__name__.removeprefix("scenario_"))
