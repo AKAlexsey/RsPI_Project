@@ -1,5 +1,32 @@
 # Track E handover (ToF, ESP32 link, API)
 
+## Update 2026-12-08 17:10: E3 (N12, bootloader flash method)
+- **Phase 1** (laptop): DONE and approved. track/E `753bc61`, rebased on RON_GEHECNC (includes D4), plus `7deaa21` (host_vars
+  drone1 `esp32_flash_method: bootloader`). Dev full run 2077 passed / 2 skipped, lint 0. **Not merged** (merge after phase 2).
+- **H2** done by the user. drone1's ESP32 is a DevKitC-32U, most likely **U2** (90:15:06:94:C0:C4). The laptop board at
+  usb-0:2 is **U1** (90:15:06:94:C4:BC, id SMOKE_U1), the reverse of N12 §1 naming; record it that way.
+- **Phase 2 STOPPED at step 2: the drone ESP32 is silent.**
+  - Results:
+    - 0 bytes after an EN reset at 115200 and 74880;
+    - no ROM response to `esptool chip-id`;
+    - swarm-comm: "no answer to `info`".
+  - Pi side is correct: GPIO14/15 TXD0/RXD0, `serial0` → `ttyAMA0`, no console; GPIO23/24 released, high.
+  - The user swapped TX/RX (with power on) with no change.
+  - **Cause is physical:** power LED, GND, TX/RX pins (DevKitC TX/RX, not TX2/RX2), loose jumpers.
+  - Logs: `swarm-coord/handover/E3_20261208/` (INDEX.txt, 02_setup1.log, diag1_*, diag2_*).
+- **Drone state:** the new app and `esp32.env` are deployed (setup `changed=3`, failed at the flash task). `flashed.sha256`
+  is unchanged. swarm-comm/fc/tof are active; esp32.service is `degraded` (no answer). No flash happened, no reboot, no FC
+  writes.
+- **Resume:**
+  1. After the user fixes the wiring (drone off), a 2-min read-only UART check: the swarm-comm snapshot, or the diag2
+     procedure.
+  2. Then rerun phase 2 steps 2–7 (the developer prompt pattern is in this session's history and N12 §4).
+  3. Then step 5 (Pi reboot by the user), review, merge with the user's OK.
+- Known-issue candidates for README at merge:
+  - a first `make setup` with a silent ESP32 fails the play at the flash task;
+  - the id NOTICE right after boot;
+  - the bootloader NOTICE when `info` answers.
+
 ## Update 2026-12-07 (later): U5 DONE and merged (`7fe35c1`)
 - **Pi side of UWB.** Plan [U5_uwb_pi_side.md](U5_uwb_pi_side.md).
   - `swarm-comm` sends `uwb_config` only to firmware with the `"uwb"` cap, including the late-cap path.
