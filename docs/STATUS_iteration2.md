@@ -29,7 +29,7 @@ Integrate all systems and build the basic functions:
 | N1 | Data contracts: bus v1, ESP32 UART v2, port/id registry | architect | – | **Done** (user approved 2026-12-04): [swarm_bus.md](contracts/swarm_bus.md), [esp32_uart_protocol.md](contracts/esp32_uart_protocol.md) §8–§11, [PORTS_AND_IDS.md](architecture/PORTS_AND_IDS.md) |
 | E0 | Bus command channel (request/reply helper) | E | N1 | **Done, merged** (2026-12-04): `291ef4a` on `automate-setup` (rebased `2029b08`, code identical). `swarm.bus` `CommandServer`/`CommandClient`, typed errors, `<ns>.service` health, `bus_cmd.py`. Deploy pair changed=2/0, verify 94 PASS 0 FAIL, `kill -9` of `swarm-tof` → restarted, ping OK. Task: [E0_bus_command_channel.md](Development_tasks/iteration2/E0_bus_command_channel.md). **N3 is unblocked** |
 | N2 | ArduPilot parameter management (`fc-params` + role) | D | N1, Matek install | **N2a DONE on drone1 (2026-12-04 21:15)**, architect-approved on hardware evidence; **merged into `automate-setup` `10e6aef` (21:35, with track/B)**. FC now `FENCE_ALT_MAX` 1.5, `WP_SPD` 0.5 (ArduCopter 4.7.3). N2b waits for the fence semantics, the gripper output and the Matek |
-| N3 | `swarm-fc` real service + safety layer + control mode (`swarm-control`) | D | N1, N2, E0 | **D3 DONE, merged 2026-12-05** (`e561edb`). Telemetry, built-in bus commands, `fc_control` role and read-only acceptance are complete. Hardware evidence: `swarm-coord/handover/D3_after_N4_20261205/REPORT.txt`; review: `swarm-coord/handover/D3_review_20261205/REVIEW.txt`. **Next: D4 commands and safety layer, then D5 CLI/control-mode integration.** |
+| N3 | `swarm-fc` real service + safety layer + control mode (`swarm-control`) | D | N1, N2, E0 | **D3 DONE, merged 2026-12-05** (`e561edb`). Telemetry, built-in bus commands, `fc_control` role and read-only acceptance are complete. Hardware evidence: `swarm-coord/handover/D3_after_N4_20261205/REPORT.txt`; review: `swarm-coord/handover/D3_review_20261205/REVIEW.txt`. **Next: D4** commands and safety layer: [D4_N3_fc_commands.md](Development_tasks/iteration2/D4_N3_fc_commands.md) (2026-12-08). Phase 1 laptop only; phase 2 about 1 h on drone1 with the user (FC disarmed, propellers off). The GUIDED path is proven only with the fake FC until the Matek gives a position (N10). Then D5 |
 | N4 | `swarm-tof` real service (frames, sectors, health) | E | N1, E0 | **Done, merged** (2026-12-05): `9bed170`. Runtime config `/etc/swarm/tof.yaml` (role `tof`, pose per sensor, contract §5.1). drone1: setup pair changed=5/0, verify 108 PASS 0 FAIL, `kill -9` → restarted, `bottom` enabled → `missing`, no crash. Rates per sensor (5 sensors, 4×4@15): 9.9 Hz at 400 kHz, 15.1 Hz at 1 MHz (i2c stays 400 kHz for now). **Deferred (user):** hand, flat-wall and zone-order calibration until the sensors are mounted. [N4 plan](Development_tasks/iteration2/N4_tof_service.md) |
 | N5 | Collision avoidance (`OBSTACLE_DISTANCE`) | D | N2, N3, N4 | Not started |
 | N6 | ESP32 ESP-NOW mesh firmware, UWB-ready | F | N1 | **DONE 2026-12-05: `FW READY edad59c` (N6, proto 2)** in `swarm-coord/firmware/esp32/` (firmware.bin sha256 `6f4e0b71…1b56`, identical to the image tested on boards A/B). Evidence `swarm-coord/handover/F3b_20261205/`, `F3c_20261205/`. Board A handed to Track E for N7. Contract TX-power note done (`2e3de44`); RSSI/TX-power measurement deferred to the new ESP32-WROOM-32U boards (external antennas), next iteration |
@@ -42,7 +42,7 @@ Integrate all systems and build the basic functions:
 | U1 | UWB ranging core, pure C + simulator (the only 3–5-node proof for now) | G | U0 | **APPROVED 2026-12-07** on `track/G` `d77f891`, merged into firmware `main`. S1–S6 pass (S1 max 5.2 mm, S2/S5 RMS 33 mm, S3/S4 0 collisions); coverage ≥ 99 %; pio 0 warnings. [G1_U1_ranging_core.md](Development_tasks/iteration2/G1_U1_ranging_core.md) §9 |
 | U2 | DW3000 driver + HAL; boards without a module behave like `edad59c` | G | U1 | **APPROVED 2026-12-07** on `track/G` `292b134` (boards A/B and drone1, no module; drone1 restored to `edad59c`). Merged into firmware `main` 2026-12-07 (user OK), not pushed. [Results](Development_tasks/iteration2/G2_U2_dw3000_driver.md) §8–§12 |
 | UH | Solder the 2 modules to laptop boards A/B | **user** | – | Whenever ready; blocks only U3. Board B is N7's peer: post before taking it |
-| U3 | Bring-up + calibration (1/3/5 m) | G + user | U2, UH | Waiting for UH |
+| U3 | Bring-up + calibration (1/3/5 m) | G + user | U2, UH | **G3a (preparation) ready to start, laptop only**: [G3_U3_bringup_calibration.md](Development_tasks/iteration2/G3_U3_bringup_calibration.md). G3b waits for UH |
 | U4 | Two-node ranging + phantom-slot test, UART v2.1, `FW READY` | G | U3 | Waiting for UH |
 | U5 | Pi side: `esp32.ranges`, `drone.esp32.ranges`, `uwb_config`, verify | E | U0, N7 (U4 for hardware) | **Done** (merged `7fe35c1`, 2026-12-07): fakes + drone1 back-compat with `edad59c` (setup 2nd run changed=0, verify 0 FAIL / 3 UWB WARN). Real ranges are checked in U6 |
 | U6 | End to end on drone1 | G + E + user | U4, U5, a module on drone1 | Waiting: board swap (B → drone1) or a 3rd module, user's choice at U6 |
@@ -57,7 +57,7 @@ Integrate all systems and build the basic functions:
 | F: ESP32 firmware | [Track_F_ESP32_mesh.md](Development_tasks/iteration2/Track_F_ESP32_mesh.md) | `swarm-esp32-fw` / `main` | N6 = F1 → F2 → F3 |
 | G: UWB ranging | [Track_G_UWB.md](Development_tasks/iteration2/Track_G_UWB.md) | `swarm-esp32-fw-wt-G` / `track/G` (created 2026-12-07, local firmware `developer` agent) | U1 → U2 → U3 → U4 → U6 |
 | A, B (iteration 1) | `parallel/` prompts | `swarm-wt-A`, `swarm-wt-B` | B: M7 (B4, stage 3); A: A6. Then retired |
-| architect | (this session) | main tree / `automate-setup` | N1 → reviews, merges → N11 docs |
+| architect | (this session) | main tree / `RON_GEHECNC` (working branch since 2026-12-08, user) | N1 → reviews, merges → N11 docs |
 
 drone1 is shared through the lock. Track F needs no drone until `FW READY`.
 
@@ -93,7 +93,9 @@ drone1 is shared through the lock. Track F needs no drone until `FW READY`.
 
 ## Open questions
 - Gripper servo output on the FC (N2b, N9). Open.
-- Altitude fence (user 2026-12-04: enforce it, keep the altitude, 50 cm, smooth start below the minimum): what the 50 cm is (ceiling or floor) and how it works without a rangefinder. Under discussion with the architect.
+- Altitude fence. **Decided 2026-12-08 (user):** the rangefinder is fitted before a drone is installed. If it is missing, the drone **must refuse to fly with a clear alert**. Described only; implemented with N2b when the rangefinder is installed. What the 50 cm is (ceiling or floor) stays open until then.
+- Gripper on the FC or on the Pi (user's question 2026-12-08): the architect recommends the FC (decision D7). Waiting for the user.
+- Push of the firmware repo with the vendored Qorvo driver: depends on whether the GitHub repo is public. Waiting for the user.
 
 ## How to start a track agent
 1. Check the milestone is unblocked in the table above. The architect also posts it on the board.

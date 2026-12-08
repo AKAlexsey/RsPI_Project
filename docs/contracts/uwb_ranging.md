@@ -31,7 +31,7 @@
 |---|---|
 | Module | UWB3000F00 (DW3000), 3.3 V from its **own AMS1117 #2**, about 100 mA peak, 10 µF + 100 nF at VCC |
 | SPI | VSPI, mode 0. **≤ 2 MHz until DEV_ID reads correctly**, then the fast rate (default 8 MHz, maximum 16 MHz) |
-| DEV_ID | `0xDECA0302` (DW3000, non-PDoA). Any other value → state `absent` (§6.3) |
+| DEV_ID | `0xDECA0302` (DW3000, non-PDoA). All ones (`0xFFFFFFFF`, MISO pulled up: nothing there) → state `absent`. **Any other value, including all zeros** (something drives MISO but doesn't answer) → state `error`, `dev_id` = the value read (§6.3; amendment 2026-12-08, G2 review item 4) |
 | SCK / MISO / MOSI | ESP32 GPIO18 / 19 / 23. **ESP32** GPIO23, not to be confused with **Pi** GPIO23 (ESP32 EN) |
 | CS | ESP32 **GPIO4**, active low (decision G-P1, §2.1) |
 | IRQ | ESP32 **GPIO34**, input-only, active high, rising edge. The module's 100 kΩ pull-down holds it low (no internal pull on GPIO34) |
@@ -39,6 +39,7 @@
 | WAKEUP / EXTON | WAKEUP tied to GND, EXTON not connected. The firmware never uses DW3000 sleep in iteration 2 |
 | UWB channel | **9** (≈ 7.99 GHz, 499 MHz bandwidth). Channel 5 is allowed through config |
 | Preamble / data rate | 64 symbols, PRF 64 MHz, 6.8 Mbit/s, preamble code 9. Same on every drone; changeable only by a contract change |
+| SFD | **Decawave 8-symbol SFD** (`DWT_SFD_DW_8`, as in Qorvo's examples), PAC 8, no STS. Same on every drone; changeable only by a contract change (added 2026-12-08, user OK: the code already used it, G2 review item 3) |
 | TX power | The Qorvo reference value for the channel. **No boost** (EU limits for generic UWB, indoor use) |
 
 ### 2.1 Decision G-P1: CS and IRQ pins (**decided 2026-12-06 by the user: option A**, CS GPIO4, IRQ GPIO34)

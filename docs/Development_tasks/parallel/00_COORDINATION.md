@@ -10,7 +10,7 @@ Keep it simple: **own branch, own folder, one drone lock, one board file.**
 | A | Ansible on drone1: **M6 services** now, **M5 FC** when the FC is connected | `/home/akalexsey/AI_Projects/swarm-wt-A` (git worktree) | `track/A` | yes (lock) |
 | B | **M4 Pi side**, **M8 `verify`** (done), **M7 `wifi_guard`** | `/home/akalexsey/AI_Projects/swarm-wt-B` (git worktree) | `track/B` | yes (lock) |
 | C | **ESP32 firmware** (JSON lines + UART OTA with rollback) | `/home/akalexsey/AI_Projects/swarm-esp32-fw` (separate git repo) | its own `main` | no (ESP32 on laptop USB) |
-| main tree | user's own work + architect (docs, reviews, merges) | `/home/akalexsey/AI_Projects/Swarm_Intelligence` | `automate-setup` | as needed (lock) |
+| main tree | user's own work + architect (docs, reviews, merges) | `/home/akalexsey/AI_Projects/Swarm_Intelligence` | `RON_GEHECNC` | as needed (lock) |
 
 **Iteration 2 uses tracks D (FC), E (ToF, comm, API) and F (ESP32 firmware)**, with worktrees `swarm-wt-D`/`swarm-wt-E`. See
 [02_Iteration2_plan.md](../02_Iteration2_plan.md) §5 and [iteration2/](../iteration2/). Tracks A and B only finish their
@@ -93,17 +93,20 @@ Don't touch another track's files. If you need a change there, ask on the board.
 | `{{ swarm_etc }}/services.yaml` | A → B | Rendered by the `services` role: `services: [{name, devices: [..], enabled: bool}]`, from `swarm_services`. `esp32ctl flash` reads it to stop/start the services whose `devices` contain `esp32_uart`. Missing file = no services to stop. In use since M6 + M4 (verified on drone1 2026-12-03). |
 | Firmware artifacts | C → B | `swarm-coord/firmware/esp32/` with `firmware.bin` (app image), `firmware-merged.bin`, `VERSION`, `SHA256SUMS`. B copies them into its tree's `firmware/esp32/` (gitignored). |
 
-## 6. Merge flow (target branch: `automate-setup`)
+## 6. Merge flow (target branch: `RON_GEHECNC`)
+
+**Since 2026-12-08 (user): the working and merge branch is `RON_GEHECNC`.** `automate-setup` and `master` stay as
+history at `86d4edc`; nothing new is merged into them.
 
 1. Commit on your track branch (conventional commits, `Co-Authored-By` trailer, never push).
 2. When the task's acceptance passes:
-   - `git fetch . automate-setup:automate-setup 2>/dev/null; git rebase automate-setup`
+   - `git fetch . RON_GEHECNC:RON_GEHECNC 2>/dev/null; git rebase RON_GEHECNC`
    - Then `make lint && make test` again.
    - Then post `READY: track/X <sha>` and the evidence summary on the board.
-3. The user tells the architect. The architect reviews `git diff automate-setup...track/X`.
+3. The user tells the architect. The architect reviews `git diff RON_GEHECNC...track/X`.
    - It posts `APPROVED` or numbered findings on the board.
    - If APPROVED, it merges from the main tree: `git merge --ff-only track/X`.
-4. The other tracks rebase onto the new `automate-setup` at their next convenient point.
+4. The other tracks rebase onto the new `RON_GEHECNC` at their next convenient point.
 
 ## 7. Physical hardware ownership
 

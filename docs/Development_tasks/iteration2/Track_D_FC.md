@@ -11,8 +11,8 @@ You are the developer on **Track D (flight controller)** of the swarm-pi project
 - Worktree `/home/akalexsey/AI_Projects/swarm-wt-D`, branch `track/D`. (Iteration 2 tracks are D, E, F; A, B, C were
   iteration 1.)
 - If the worktree doesn't exist yet, create it from the main tree:
-  `git -C /home/akalexsey/AI_Projects/Swarm_Intelligence worktree add /home/akalexsey/AI_Projects/swarm-wt-D -b track/D automate-setup`.
-- Before each milestone: `git fetch . automate-setup:automate-setup 2>/dev/null; git rebase automate-setup`.
+  `git -C /home/akalexsey/AI_Projects/Swarm_Intelligence worktree add /home/akalexsey/AI_Projects/swarm-wt-D -b track/D RON_GEHECNC`.
+- Before each milestone: `git fetch . RON_GEHECNC:RON_GEHECNC 2>/dev/null; git rebase RON_GEHECNC`.
 - The untracked `inventory/group_vars/drones/vault.yml` and the `firmware/esp32/*` artifacts must be present in the
   worktree. Copy them from the main tree `/home/akalexsey/AI_Projects/Swarm_Intelligence` if they're missing.
   **Never commit, print or decrypt `vault.yml`.**
@@ -133,7 +133,7 @@ on the board.
    your own `ANSIBLE_SSH_CONTROL_PATH_DIR`. Run the setup pair under ONE lock; the second run must show `changed=0`.
 2. Run `make lint && make test` clean, plus `make verify HOST=drone1` with 0 FAIL.
 3. Commit in conventional commits, with the trailer `Co-Authored-By: Claude Sonnet <noreply@anthropic.com>`. Never push or merge.
-4. Rebase onto `automate-setup`, then run lint and test again.
+4. Rebase onto `RON_GEHECNC`, then run lint and test again.
 5. Post `READY: track/D <sha> (<milestone>)` and a 3-line evidence summary at the end of
    `/home/akalexsey/AI_Projects/swarm-coord/BOARD.md`.
 6. Report to the architect:
