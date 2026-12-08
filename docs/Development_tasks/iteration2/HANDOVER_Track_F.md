@@ -68,7 +68,13 @@ handover. A new LLM session, as architect or developer, can continue Track F fro
     `track/G` (G3a), so coordinate;
   - (3) F4b (the RF survey: external antenna against PCB) reports effective dBm and needs board A plugged in.
     `tools/rf_survey.py` (F4 part 0) isn't written yet.
-- **Next:** U1 goes to the user for H2 once E3 phase 1 is approved (Track E). U2 stays on the laptop.
+- **Done after F4a:**
+  - contract §8.1 now has the two boards' TX-power tables (`306dd30`, user OK);
+  - `smoke_v2.py` is board-tolerant (`f313575` on firmware `main`, not pushed: max(0, R−3) ≤ eff ≤ R, monotonic, and
+    status equals the reply);
+  - U1/U2 `smoke_v2` 347/0.
+- **Next:** U1 goes to the user for H2 once E3 phase 1 is approved (Track E, **not started** at 2026-12-08). U2 stays
+  on the laptop.
 
 ## 1. The project in 30 seconds
 - **swarm-pi** provisions a Raspberry Pi Zero 2W companion computer on each of 5 drones with Ansible. Each drone also

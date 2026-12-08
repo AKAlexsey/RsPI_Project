@@ -136,6 +136,11 @@ Then `make lint && make test`, and record the counts.
 4. **Recovery proof:** `esp32ctl flash --erase` with the release image → the board comes back; the role resets the id.
 5. **Pi reboot** (the user runs `sudo reboot`) → the ESP32 runs the app, not the ROM: `hello` arrives and
    `swarm-comm` is healthy. This proves GPIO24 doesn't hold IO0 low at Pi boot.
+   - **Why it can fail:** at Pi boot GPIO24 defaults to an input with the **internal pull-down** (BCM 9–27). Through
+     the 1 kΩ wire it fights the DevKitC's IO0 pull-up. Also measure IO0 at rest with the ESP32 running if you can.
+   - **If the ESP32 lands in the ROM after a Pi reboot:** set GPIO24 to input with pull-up (or no pull) at boot,
+     through the `boot_config` role (`gpio=24=ip,pu` in `config.txt`, a per-role block, spec rule). Repeat the
+     reboot test. That's a spec §1.2 change, so the architect records it.
 6. **`uart_ota` still works on board U:** `make flash HOST=drone1 METHOD=uart_ota FORCE=1`.
 7. Mesh both ways with a laptop board on `edad59c`; `make setup HOST=drone1` twice → `changed=0`; `make verify` →
    0 FAIL.
