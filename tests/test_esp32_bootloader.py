@@ -441,3 +441,36 @@ def test_settings_carry_the_flash_baud(run, monkeypatch):
 
 
 _ = (FAST, services)  # imported for the shared fixtures
+
+
+# ---- set-id --stop-services (the role sets the id independently of a flash) ----------------------------------------------------
+
+def test_set_id_stop_services_stops_stores_verifies_and_restarts(rig, run):
+    rc, out, _ = run(*boot(rig, "--json", "set-id", "--stop-services", "DRONE_1"))
+    doc = json.loads(out)
+    assert rc == 0 and doc["id"] == "DRONE_1" and "swarm-comm" in doc["services_stopped"]
+    assert rig.fake.id == "DRONE_1" and "info" in [c["cmd"] for c in rig.fake.commands[-2:]]
+    assert rig.events.index("require_free") > rig.events.index("stop swarm-comm") and rig.events[-1] == "start swarm-comm"
+
+
+def test_set_id_stop_services_restarts_the_services_when_it_fails(rig, run):
+    rc, _, err = run(*boot(rig, "set-id", "--stop-services", "DRONE_1", mode=Mode(silent=True)))
+    assert rc == 1 and err and rig.events[-1] == "start swarm-comm"
+
+
+def test_set_id_stop_services_reports_a_restart_failure(rig, run):
+    rig.ctl.fail_start = {"swarm-comm"}
+    rc, out, _ = run(*boot(rig, "--json", "set-id", "--stop-services", "DRONE_1"))
+    assert rc == 1 and json.loads(out)["services_restart_failed"].keys() == {"swarm-comm"}
+
+
+def test_set_id_stop_services_fails_when_the_id_is_not_stored(rig, run, monkeypatch):
+    rig.make_device(None)
+    monkeypatch.setattr(cli.link.Link, "set_id", lambda self, *_a, **_k: None)
+    rc, _, err = run("--port", rig.fake.port, "--services-file", rig.path, "set-id", "--stop-services", "DRONE_1")
+    assert rc == 1 and "was not stored" in err and rig.events[-1] == "start swarm-comm"
+
+
+def test_set_id_without_the_flag_does_not_touch_the_services(rig, run):
+    rc, _, _ = run(*boot(rig, "set-id", "DRONE_1"))
+    assert rc == 0 and rig.fake.id == "DRONE_1" and not any(e.startswith(("stop ", "start ")) for e in rig.events)

@@ -88,3 +88,5 @@ esp32_verify_uwb_script: "{{ swarm_app_dir }}/scripts/uwb_ranges.py"    # track 
 esp32_verify_gpioinfo_cmd: gpioinfo   # track E: N12: libgpiod v2 tool; the lines must not be requested by any process at rest
 esp32_verify_wait_retries: 5        # esp32.service is `starting` for a moment after a restart
 esp32_verify_wait_delay_s: 2
+esp32_id_wait_retries: 5            # track E: N12: esp32.service is `starting` for a moment after the flash restarted swarm-comm
+esp32_id_wait_delay_s: 2

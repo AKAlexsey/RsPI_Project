@@ -5,6 +5,8 @@ The flash task's `argv` expression is taken from roles/esp32/tasks/flash.yml and
 
 import json
 import pathlib
+import re
+import sys
 
 import yaml
 from test_comm_role import ANSIBLE_PLAYBOOK, pytestmark, render_env, run  # noqa: F401 (pytestmark skips without ansible)
@@ -52,3 +54,69 @@ def test_the_flash_baud_reaches_esp32_env_and_the_cli_settings(tmp_path):
     env.write_text(text)
     st = settings.resolve({}, {"ESP32_ENV_FILE": str(env), "SWARM_ENV_FILE": str(tmp_path / "none")})
     assert (st.method, st.flash_baud, st.boot_line, st.en_line) == ("bootloader", 230400, 24, 23)
+
+
+# ---- the id is set independently of a flash (tasks/set_id.yml) ------------------------------------------------------------------
+
+def run_set_id(tmp_path, link, drone_id="DRONE_1", check=False, bus_rc=0):
+    """Runs tasks/set_id.yml with a fake bus_cmd.py (prints the snapshot) and a fake esp32ctl that records its argv."""
+    topics = {"esp32.service": {"state": "running"}}
+    if link is not None:
+        topics["esp32.link"] = link
+    bus = tmp_path / "bus_cmd.py"
+    bus.write_text(f"import sys\nprint({json.dumps(json.dumps({'topics': topics}))})\nsys.exit({bus_rc})\n")
+    ctl = tmp_path / "esp32ctl"
+    ctl.write_text(f'#!/bin/sh\necho "$@" >> {tmp_path}/ctl.log\necho \'{{"result": "ok"}}\'\n')
+    ctl.chmod(0o755)
+    play = [{"hosts": "localhost", "connection": "local", "gather_facts": False,
+             "vars": {"esp32_ctl_ready": True, "esp32_wrapper_path": str(ctl), "esp32_verify_python": sys.executable,
+                      "esp32_verify_bus_cmd_script": str(bus), "esp32_id_wait_retries": 1, "esp32_id_wait_delay_s": 0, "drone_id": drone_id},
+             "tasks": [{"ansible.builtin.import_tasks": str(ROOT / "roles/esp32/tasks/set_id.yml")}]}]
+    (tmp_path / "play.yml").write_text(yaml.safe_dump(play))
+    done = run([ANSIBLE_PLAYBOOK, "-i", "localhost,", str(tmp_path / "play.yml"), *(["--check"] if check else [])], tmp_path)
+    log = tmp_path / "ctl.log"
+    return done, (log.read_text().splitlines() if log.exists() else [])
+
+
+def changed(done):
+    return int(re.search(r"changed=(\d+)", done.stdout).group(1))
+
+
+def test_a_different_id_runs_set_id_with_stop_services_and_is_changed(tmp_path):
+    done, calls = run_set_id(tmp_path, {"connected": True, "id": ""})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert calls == ["set-id DRONE_1 --stop-services --json"] and changed(done) == 1
+
+
+def test_a_matching_id_changes_nothing_and_runs_nothing(tmp_path):
+    done, calls = run_set_id(tmp_path, {"connected": True, "id": "DRONE_1"})
+    assert done.returncode == 0 and calls == [] and changed(done) == 0 and "id not checked: ESP32 link not up" not in done.stdout
+
+
+def test_a_link_that_is_down_is_a_notice_and_not_a_failure(tmp_path):
+    for link in ({"connected": False, "id": ""}, None):
+        done, calls = run_set_id(tmp_path, link)
+        assert done.returncode == 0 and calls == [] and changed(done) == 0 and "id not checked: ESP32 link not up" in done.stdout
+
+
+def test_no_answer_from_the_bus_is_a_notice_and_not_a_failure(tmp_path):
+    done, calls = run_set_id(tmp_path, {"connected": True, "id": ""}, bus_rc=1)
+    assert done.returncode == 0 and calls == [] and "id not checked: ESP32 link not up" in done.stdout
+
+
+def test_check_mode_only_says_what_it_would_do(tmp_path):
+    done, calls = run_set_id(tmp_path, {"connected": True, "id": ""}, check=True)
+    assert done.returncode == 0 and calls == [] and "Would set the ESP32 id to DRONE_1" in done.stdout and changed(done) == 0
+
+
+def test_an_empty_drone_id_skips_everything(tmp_path):
+    done, calls = run_set_id(tmp_path, {"connected": True, "id": ""}, drone_id="")
+    assert done.returncode == 0 and calls == [] and changed(done) == 0 and "id not checked: ESP32 link not up" not in done.stdout
+
+
+def test_a_failing_set_id_fails_the_play(tmp_path):
+    done, _ = run_set_id(tmp_path, {"connected": True, "id": ""})
+    assert done.returncode == 0
+    (tmp_path / "esp32ctl").write_text("#!/bin/sh\necho 'ERROR: boom' >&2\nexit 1\n")
+    done = run([ANSIBLE_PLAYBOOK, "-i", "localhost,", str(tmp_path / "play.yml")], tmp_path)
+    assert done.returncode != 0 and "boom" in done.stdout

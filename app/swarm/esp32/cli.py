@@ -184,9 +184,19 @@ def cmd_ping(_ns: argparse.Namespace, st: Settings, t: Timeouts) -> Report:
 def cmd_set_id(ns: argparse.Namespace, st: Settings, t: Timeouts) -> Report:
     if not protocol.valid_id(ns.id):
         raise UsageError(f"invalid id {ns.id!r}: expected {protocol.ID_PATTERN.pattern} (upper case letters, digits, underscore, 1-16 chars)")
-    with connect(st) as lk:
-        _silent_is_error(lambda: lk.set_id(ns.id, t), st)
-    return Report({"result": "ok", "id": ns.id}, [f"id set to {ns.id}"])
+    if not ns.stop_services:
+        with connect(st) as lk:
+            _silent_is_error(lambda: lk.set_id(ns.id, t), st)
+        return Report({"result": "ok", "id": ns.id}, [f"id set to {ns.id}"])
+    # track E: N12 - opt-in for the role: stop the services that own the UART, store the id, verify it with `info`, restart them
+    plan = services.Plan()
+    with stopped_services(st, plan):
+        with connect(st) as lk:
+            _silent_is_error(lambda: lk.set_id(ns.id, t), st)
+            stored = device_fields(_silent_is_error(lambda: lk.info(t), st)).get("id")
+        if stored != ns.id:
+            raise CliError(f"set-id {ns.id} was not stored: info says {stored!r}")
+    return _finish(Report({"result": "ok", "id": ns.id}, [f"id set to {ns.id}"]), plan)
 
 
 def cmd_mac(_ns: argparse.Namespace, st: Settings, t: Timeouts) -> Report:
@@ -538,6 +548,8 @@ def build_parser() -> argparse.ArgumentParser:
     add("ping", "ping the firmware")
     set_id = add("set-id", "store the drone id in the ESP32 (NVS)")
     set_id.add_argument("id", help="^[A-Z0-9_]{1,16}$, e.g. DRONE_1")
+    set_id.add_argument("--stop-services", action="store_true",
+                        help="stop the services that own the UART first, verify the id with info, restart them (what the esp32 role uses)")
     add("mac", "print the ESP32 MAC (from info)")
     flash = add("flash", "update the firmware: UART OTA (uart_ota, app image) or esptool through the ROM bootloader (bootloader, merged image at 0x0)")
     flash.add_argument("bin", help="app image (firmware.bin)")

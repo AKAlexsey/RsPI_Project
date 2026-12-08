@@ -1,0 +1,59 @@
+---
+# track E: N12 - sets the NVS id to drone_id when swarm-comm reports another one on `esp32.link`. A no-op when it matches.
+# The link is read from the bus (swarm-comm owns the port, so `esp32ctl info` would be refused); when it is not up the id is
+# not checked: a NOTICE, never a failure and never `changed`.
+- name: Decide whether the ESP32 id can be checked
+  ansible.builtin.set_fact:
+    esp32_id_check: "{{ (drone_id | default('') | length > 0) and (esp32_ctl_ready | default(false) | bool) }}"
+
+# `esp32.service` is `starting` for a moment after the flash restarted swarm-comm.
+- name: Read the ESP32 link from the bus
+  ansible.builtin.command:
+    argv: [env, PYTHONDONTWRITEBYTECODE=1, "{{ esp32_verify_python }}", "{{ esp32_verify_bus_cmd_script }}", esp32, snapshot]
+  register: esp32_id_snapshot
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  retries: "{{ esp32_id_wait_retries }}"
+  delay: "{{ esp32_id_wait_delay_s }}"
+  until: >-
+    esp32_id_snapshot.rc | default(1) != 0 or
+    (((esp32_id_snapshot.stdout | from_json).topics | default({}))['esp32.service'] | default({})).state | default('starting') != 'starting'
+  when: esp32_id_check | bool
+
+- name: Parse the ESP32 link
+  ansible.builtin.set_fact:
+    esp32_id_link: >-
+      {{ (((esp32_id_snapshot.stdout | from_json).topics | default({}))['esp32.link'] | default({}))
+         if (esp32_id_check | bool and esp32_id_snapshot.rc | default(1) == 0 and esp32_id_snapshot.stdout | default('') | length > 0) else {} }}
+
+- name: Work out whether the ESP32 id must be set
+  ansible.builtin.set_fact:
+    esp32_id_link_up: "{{ esp32_id_link.connected | default(false) | bool }}"
+    esp32_id_needs_set: "{{ esp32_id_link.connected | default(false) | bool and esp32_id_link.id | default('') != drone_id }}"
+  when: esp32_id_check | bool
+
+- name: "NOTICE: ESP32 id not checked (ESP32 link not up)"
+  ansible.builtin.debug:
+    msg: "id not checked: ESP32 link not up"
+  when:
+    - esp32_id_check | bool
+    - not (esp32_id_link_up | bool)
+
+- name: Say what a real run would set
+  ansible.builtin.debug:
+    msg: Would set the ESP32 id to {{ drone_id }} (the link reports {{ esp32_id_link.id | default('') | to_json }})
+  when:
+    - ansible_check_mode
+    - esp32_id_check | bool
+    - esp32_id_needs_set | bool
+
+# Stops the services that own the UART, stores the id, verifies it with `info` and restarts the services (also on failure).
+- name: Set the drone id in the ESP32
+  ansible.builtin.command:
+    argv: "{{ [esp32_wrapper_path, 'set-id', drone_id, '--stop-services', '--json'] }}"
+  register: esp32_set_id
+  changed_when: esp32_set_id.rc == 0
+  when:
+    - esp32_id_check | bool
+    - esp32_id_needs_set | bool

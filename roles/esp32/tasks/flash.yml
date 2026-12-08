@@ -142,5 +142,9 @@
     (esp32_flash_json | length == 0 and esp32_running_known | bool and esp32_running_sha == esp32_file_sha and
      not (esp32_running_pending | bool))
 
+# track E: N12 - the drone id is set independently of a flash (a hand-made `esp32ctl flash --erase` leaves the NVS empty)
+- name: Make sure the ESP32 stores the drone id
+  ansible.builtin.import_tasks: set_id.yml
+
 - name: Collect the ESP32 MAC and firmware version
   ansible.builtin.import_tasks: collect.yml
