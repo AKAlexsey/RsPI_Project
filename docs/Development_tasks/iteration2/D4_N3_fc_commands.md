@@ -216,3 +216,31 @@ Delivery: phase 1 in three developer passes, each reviewed by the architect:
 - **B**: `link.py` send methods + counters, `setpoint.py`, `altitude.py`, fake FC, never-send (§4.3–4.5, §4.10);
 - **C**: `gripper.py`, `commands.py`, `service.py` wiring, API compatibility, timing, coverage (§4.6–4.9).
 
+## 9. Progress and resume point (2026-12-08 13:05, paused by the user)
+**Done:**
+- Phase 1 (laptop), architect-approved. `track/D` head **`cb35064`** (rebased onto `RON_GEHECNC` `306dd30`; not merged,
+  not pushed). Commits: knobs `fc_control`; `safety.py` + `lease.py`; `link.py` sends + counters; `setpoint.py` +
+  `altitude.py` + service wiring; stream tests + never-send; `gripper.py` + `commands.py` + service wiring; command,
+  timing and API tests; `app/scripts/fc_cmd_check.py`. Last architect run (Pass C): lint 0, `make test` 2008 passed /
+  1 skipped, new modules 100 %; with the script: 2020 passed / 1 skipped (developer's run).
+- 4.7.3 source check: mask `0x05C7` (frame 9) cited in `link.py`; z-position + xy-velocity in one message is **not**
+  accepted (mask groups are all-or-nothing), so the Pi altitude controller stays.
+- Phase 2, steps §5.1–5.2 on drone1: before-state STABILIZE / disarmed / connected; setup pair run 2 `changed=0`,
+  verify 118 PASS 3 WARN 0 FAIL. drone1 runs the D4 `swarm-fc` (fc.env has the 5 new keys, `fc_cmd_check.py`
+  deployed, `fc.service.sent` 0 setpoints, 0 gripper). Evidence: `swarm-coord/handover/D4_20261208/` (`INDEX.txt`).
+- drone1.lock released, `DRONE1 FREE` on the board.
+
+**To resume (phase 2b):**
+1. Re-confirm with the user: propellers off, FC on its own power and disarmed, mode switch not GUIDED, ESP32 not
+   swapped yet (H2 comes after D4, user decision "option A").
+2. Developer: board tail, lock, `DRONE1 RESERVED`; `fc.status` STABILIZE/disarmed/connected; `git log -1` = `cb35064`
+   (rebase if `RON_GEHECNC` moved; if code changed, re-run lint/test and the user re-runs the setup pair).
+3. §5.3–5.5: `ssh akalexsey@drone1.local 'swarm-run fc_cmd_check.py'` → all PASS, exit 0 (covers lease, refusals,
+   expiry, bad args, the API step, the `sent` deltas).
+4. §5.6: shell 1 `swarm-run fc_cmd_check.py --restart-check`; at `READY:` shell 2
+   `ssh akalexsey@drone1.local 'kill -9 $(systemctl show -p MainPID --value swarm-fc)'` (no sudo: `User=akalexsey`).
+   Don't use `pkill -f "swarm.fc"` over ssh (the pattern matches the ssh shell).
+5. §5.7: the user runs `make verify HOST=drone1` from `swarm-wt-D` (0 FAIL); `fc.status` unchanged.
+6. Developer: evidence + `INDEX.txt`, `DRONE1 FREE`, `READY: track/D <sha> (D4 N3 commands)`. Architect review →
+   merge `--ff-only` into `RON_GEHECNC` with the user's OK. Then the user does H2.
+
