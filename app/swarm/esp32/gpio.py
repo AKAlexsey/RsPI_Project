@@ -5,20 +5,23 @@ Rules (spec 1.2, 4.8.1):
 - EN is only ever driven LOW (reset) and never high: the line goes from low straight to input;
 - on recent Raspberry Pi kernels an output line stays driven after the request is released, so every release
   first reconfigures the line to an input;
-- GPIO24 (IO0 strap, bootloader method) is touched only when the caller passes it in.
+- GPIO24 (IO0 strap, bootloader method) is touched only when the caller passes it in;
+- "EN high" of the bootloader entry is EN released to an input: the board's own pull-up raises it (the Pi never drives it high).
 
 `gpiod` is imported inside the functions: it is not installed on the laptop and the tests inject a fake.
 """
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 CONSUMER = "esp32ctl"
 EN_PULSE_S = 0.1
+BOOT_SETTLE_S = 0.05  # bootloader method: after EN is released, IO0 is still held low this long (the ROM samples the strap)
 
 
 class GpioError(Exception):
@@ -89,3 +92,31 @@ def release(chip: str, lines: Iterable[int], *, gpiod: Any = None) -> None:
     gpiod = gpiod or _import_gpiod()
     request = _request(gpiod, chip, {line: _input_settings(gpiod) for line in lines})
     request.release()
+
+
+@contextlib.contextmanager
+def bootloader(chip: str, en_line: int, boot_line: int, *, pulse_s: float = EN_PULSE_S, settle_s: float = BOOT_SETTLE_S,
+               sleep: Callable[[float], None] = time.sleep, gpiod: Any = None) -> Iterator[None]:
+    """Enter the ESP32 ROM bootloader and hold IO0 low for the body of the `with`.
+
+    IO0 low -> EN low `pulse_s` -> EN released (input; the board's pull-up raises it) -> wait `settle_s` -> body (IO0 still low)
+    -> IO0 reconfigured to an input and released. Both lines are inputs again on every path out: normal exit, an exception
+    in the body, a failed request, or a signal (BaseException) during a sleep.
+    """
+    gpiod = gpiod or _import_gpiod()
+    enums = _enums(gpiod)
+
+    def low() -> Any:
+        return gpiod.LineSettings(direction=enums.Direction.OUTPUT, output_value=enums.Value.INACTIVE)
+
+    boot_request = _request(gpiod, chip, {boot_line: low()})
+    try:
+        en_request = _request(gpiod, chip, {en_line: low()})
+        try:
+            sleep(pulse_s)
+        finally:
+            _to_input_and_release(gpiod, en_request, [en_line])
+        sleep(settle_s)
+        yield
+    finally:
+        _to_input_and_release(gpiod, boot_request, [boot_line])

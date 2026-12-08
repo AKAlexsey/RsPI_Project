@@ -1,4 +1,4 @@
-"""esp32ctl: reset / release / info / ping / set-id / mac / flash / bootloader for the ESP32 on the Pi (spec 4.8.1).
+"""esp32ctl: reset / release / info / ping / set-id / mac / flash / bootloader for the ESP32 on the Pi (spec 4.8.1, N12).
 
     python -m swarm.esp32.cli [--port P] [--no-gpio] [--json] <command> ...      (laptop: PYTHONPATH=app)
     esp32ctl <command> ...                                                     (on the drone: wrapper from the esp32 role)
@@ -25,14 +25,13 @@ from pathlib import Path
 from typing import Any
 
 from swarm import devices
-from swarm.esp32 import gpio, link, ota, protocol, services, settings
+from swarm.esp32 import gpio, link, ota, protocol, rom, services, settings
 from swarm.esp32.protocol import Timeouts
 from swarm.esp32.settings import Settings
 
 EXIT_OK, EXIT_DEVICE, EXIT_USAGE, EXIT_REFUSED = 0, 1, 2, devices.EXIT_DEVICE_BUSY
 TIMEOUTS = Timeouts()  # tests replace this with shortened values
 DEVICE_KEYS = ("id", "mac", "fw", "sha256", "partition", "ota_pending", "proto", "uptime_ms", "reset")
-NOT_IMPLEMENTED = "bootloader method not implemented yet"
 SHA256_PATTERN = re.compile(r"[0-9a-fA-F]{64}")
 
 
@@ -124,9 +123,9 @@ def _need_gpio(st: Settings, command: str) -> None:
                          "on a laptop reset the board with its EN button or re-plug the USB cable")
 
 
-def _need_uart_ota(st: Settings, command: str) -> None:
-    if st.method != "uart_ota":
-        raise UsageError(f"{command}: {NOT_IMPLEMENTED}")
+def _need_bootloader(st: Settings, command: str) -> None:
+    if st.method != "bootloader":
+        raise UsageError(f"{command}: only for esp32_flash_method=bootloader (needs GPIO{st.boot_line} -> IO0, DevKitC boards)")
 
 
 def _gpio_reset(st: Settings) -> None:
@@ -191,7 +190,8 @@ def cmd_set_id(ns: argparse.Namespace, st: Settings, t: Timeouts) -> Report:
 
 
 def cmd_mac(_ns: argparse.Namespace, st: Settings, t: Timeouts) -> Report:
-    _need_uart_ota(st, "mac")
+    if st.method == "bootloader":
+        return _mac_via_rom(st)
     with connect(st) as lk:
         event = _silent_is_error(lambda: lk.info(t), st)
     mac = event.get("mac")
@@ -200,14 +200,141 @@ def cmd_mac(_ns: argparse.Namespace, st: Settings, t: Timeouts) -> Report:
     return Report({"result": "ok", "mac": mac}, [mac])
 
 
+# ---- bootloader method (N12): IO0 + EN from GPIO, esptool against the ROM --------------------------------------
+
+def _rom_step(st: Settings, command: list[str], timeout: float, what: str, baud: int = rom.ROM_BAUD) -> rom.Result:
+    """One esptool command with the ROM bootloader entered for it: IO0 low, EN pulse, IO0 held until esptool exits, both released."""
+    try:
+        with gpio.bootloader(st.gpio_chip, st.en_line, st.boot_line):
+            return rom.run(rom.argv(st.port, baud, *command), timeout, what)
+    except gpio.GpioError as exc:
+        raise CliError(str(exc)) from None
+    except rom.RomError as exc:
+        raise CliError(str(exc), {"reason": "rom"}) from None
+
+
+def _rom_probe(st: Settings) -> str:
+    """`esptool chip-id` proves the ROM is listening. No answer (IO0 not wired, wrong port, no power) is a clear error, not a hang."""
+    try:
+        return _rom_step(st, ["chip-id"], rom.PROBE_TIMEOUT_S, "esptool chip-id").stdout
+    except CliError as exc:
+        raise CliError(f"no ROM response on {st.port}: {exc} (is GPIO{st.boot_line} wired to IO0 through 1 kOhm, GPIO{st.en_line} to EN, "
+                       "TX/RX crossed, the ESP32 powered?)", {"reason": "no_rom_response"}) from None
+
+
+def _in_rom_hint(st: Settings) -> str:
+    return f"the ESP32 is left in the ROM bootloader (GPIO{st.boot_line} and GPIO{st.en_line} are released); `esp32ctl reset` starts the application"
+
+
+@contextlib.contextmanager
+def stopped_services(st: Settings, plan: services.Plan) -> Iterator[None]:
+    """Stop the services that own the UART; start them again in a `finally`, even on failure or a signal (same rule as uart_ota)."""
+    systemctl = make_systemctl()
+    try:
+        try:
+            try:
+                services.stop_running(systemctl, services.using(services.load(st.services_file)), plan, log)
+            except services.ServicesError as exc:
+                raise CliError(str(exc)) from None
+            yield
+        finally:
+            with ignoring_signals():
+                if plan.stopped:
+                    services.restart_stopped(systemctl, plan, log)
+    except CliError as exc:
+        if plan.restart_failed:
+            exc.extra["services_restart_failed"] = plan.restart_failed
+        raise
+
+
+def _finish(report: Report, plan: services.Plan) -> Report:
+    if plan.stopped:
+        report.result["services_stopped"] = plan.stopped
+    if plan.restart_failed:
+        report.result["services_restart_failed"] = plan.restart_failed
+        report.result["error"] = "could not restart: " + ", ".join(plan.restart_failed)
+        report.code = EXIT_DEVICE
+    return report
+
+
+def _mac_via_rom(st: Settings) -> Report:
+    _need_gpio(st, "mac")
+    plan = services.Plan()
+    with stopped_services(st, plan):
+        _require_free(st.port)
+        output = _rom_step(st, ["read-mac"], rom.PROBE_TIMEOUT_S, "esptool read-mac").stdout
+        _gpio_reset(st)  # IO0 released, EN pulse: the application runs again
+    mac = rom.parse_mac(output)
+    if mac is None:
+        raise CliError("esptool read-mac printed no MAC")
+    return _finish(Report({"result": "ok", "mac": mac}, [mac]), plan)
+
+
 def cmd_bootloader(_ns: argparse.Namespace, st: Settings, _t: Timeouts) -> Report:
-    if st.method != "bootloader":
-        raise UsageError("bootloader: only for esp32_flash_method=bootloader (needs GPIO24 -> IO0, DevKitC V4 boards)")
-    raise UsageError(f"bootloader: {NOT_IMPLEMENTED}")
+    _need_bootloader(st, "bootloader")
+    _need_gpio(st, "bootloader")
+    _require_free(st.port)  # the services are not stopped here: run swarm-stop first; the ESP32 is left in the ROM
+    _rom_probe(st)
+    return Report({"result": "ok", "mode": "rom_bootloader"}, ["ROM bootloader answered esptool chip-id", _in_rom_hint(st)])
+
+
+def _rom_write(st: Settings, path: Path, size: int) -> int:
+    """write-flash at the flash baud; one retry at 115200 (a fresh bootloader entry) when that fails. Returns the baud that worked."""
+    bauds = [st.flash_baud] + ([rom.ROM_BAUD] if st.flash_baud != rom.ROM_BAUD else [])
+    for index, baud in enumerate(bauds):
+        try:
+            _rom_step(st, ["write-flash", "0x0", str(path)], rom.write_timeout(size), "esptool write-flash", baud)
+            return baud
+        except CliError as exc:
+            if index + 1 == len(bauds):
+                raise CliError(f"{exc} ({_in_rom_hint(st)})", exc.extra) from None
+            log(f"write-flash at {baud} baud failed ({exc}); retrying once at {bauds[index + 1]} baud")
+    raise AssertionError("unreachable")
+
+
+def _start_application(st: Settings, t: Timeouts, set_id: str | None) -> dict[str, Any]:
+    """Release IO0, EN pulse, wait for `hello`, read `info`; with `set_id`, store it when the device has a different one."""
+    with link.Link(open_serial(st.port, st.baud), st.baud) as lk:
+        lk.drain()  # the port is open before the pulse so the hello cannot be missed
+        _gpio_reset(st)
+        if lk.wait(lambda e: e.get("evt") == "hello", t.hello_after_reset_s) is None:
+            raise CliError(f"flashed, but no hello within {t.hello_after_reset_s:g} s after the reset: the application does not start")
+        event = _silent_is_error(lambda: lk.info(t), st)
+        if not event.get("fw"):
+            raise CliError(f"flashed, but info has no fw: {event!r}")
+        fields = device_fields(event)
+        if set_id is not None and fields.get("id") != set_id:
+            log(f"the ESP32 id is {fields.get('id')!r}, setting {set_id}")
+            _silent_is_error(lambda: lk.set_id(set_id, t), st)
+            fields = device_fields(_silent_is_error(lambda: lk.info(t), st))
+            if fields.get("id") != set_id:
+                raise CliError(f"set-id {set_id} was not stored: info says {fields.get('id')!r}")
+            fields["id_set"] = True
+    return fields
+
+
+def _flash_via_rom(ns: argparse.Namespace, st: Settings, t: Timeouts, path: Path, image: bytes) -> Report:
+    _need_gpio(st, "flash")
+    if ns.set_id is not None and not protocol.valid_id(ns.set_id):
+        raise UsageError(f"invalid --set-id {ns.set_id!r}: expected {protocol.ID_PATTERN.pattern}")
+    plan = services.Plan()
+    with stopped_services(st, plan):
+        _require_free(st.port)
+        started = time.monotonic()
+        _rom_probe(st)
+        if ns.erase:
+            log("erasing the whole flash (NVS and the drone id go with it)")
+            _rom_step(st, ["erase-flash"], rom.ERASE_TIMEOUT_S, "esptool erase-flash")
+        baud = _rom_write(st, path, len(image))
+        seconds = time.monotonic() - started
+        fields = _start_application(st, t, ns.set_id)
+    result = {"result": "flashed", **fields, "method": "bootloader", "erased": bool(ns.erase), "bytes": len(image),
+              "baud": baud, "seconds": round(seconds, 2), "sha256_file": hashlib.sha256(image).hexdigest(), "warnings": []}
+    lines = [f"flashed {len(image)} bytes through the ROM bootloader at {baud} baud (erased={bool(ns.erase)})", *_device_lines(fields)]
+    return _finish(Report(result, lines), plan)
 
 
 def cmd_flash(ns: argparse.Namespace, st: Settings, t: Timeouts) -> Report:
-    _need_uart_ota(st, "flash")
     path = Path(ns.bin)
     try:
         image = path.read_bytes()
@@ -215,6 +342,10 @@ def cmd_flash(ns: argparse.Namespace, st: Settings, t: Timeouts) -> Report:
         raise UsageError(f"cannot read {path}: {exc}") from None
     if not image:
         raise UsageError(f"{path} is empty")
+    if st.method == "bootloader":
+        return _flash_via_rom(ns, st, t, path, image)
+    if ns.erase or ns.set_id is not None:
+        raise UsageError("--erase and --set-id are only for esp32_flash_method=bootloader")
     sha = hashlib.sha256(image).hexdigest()
     announce = None
     if ns.sha256 is not None:  # before anything touches the port or the services
@@ -380,6 +511,7 @@ def _common() -> argparse.ArgumentParser:
     g.add_argument("--baud", type=int, default=s, help="normal baud (ESP32_BAUD, default 115200)")
     g.add_argument("--method", default=s, choices=settings.METHODS, help="flash method (ESP32_FLASH_METHOD, default uart_ota)")
     g.add_argument("--ota-baud", type=int, default=s, help="transfer baud (ESP32_OTA_BAUD, default 460800)")
+    g.add_argument("--flash-baud", type=int, default=s, help="esptool baud, bootloader method (ESP32_FLASH_BAUD, default 460800)")
     g.add_argument("--chunk", type=int, default=s, help="bytes per OTA frame (ESP32_OTA_CHUNK, default 1024)")
     g.add_argument("--gpio-chip", default=s, help="libgpiod chip (ESP32_GPIO_CHIP, default gpiochip0)")
     g.add_argument("--en-line", type=int, default=s, help="GPIO line wired to EN (ESP32_EN_GPIO, default 23)")
@@ -407,13 +539,15 @@ def build_parser() -> argparse.ArgumentParser:
     set_id = add("set-id", "store the drone id in the ESP32 (NVS)")
     set_id.add_argument("id", help="^[A-Z0-9_]{1,16}$, e.g. DRONE_1")
     add("mac", "print the ESP32 MAC (from info)")
-    flash = add("flash", "update the firmware over the UART (uart_ota)")
+    flash = add("flash", "update the firmware: UART OTA (uart_ota, app image) or esptool through the ROM bootloader (bootloader, merged image at 0x0)")
     flash.add_argument("bin", help="app image (firmware.bin)")
     flash.add_argument("--force", action="store_true", help="transfer the image even if it is already running (info is still read first)")
     flash.add_argument("--sha256", metavar="HEX", help="64 hex chars: announce this hash in ota_begin instead of the file's; the ESP32 "
                        "rejects an image that does not match it (e.g. the line from SHA256SUMS; M4 corrupted-image test)")
     flash.add_argument("--no-confirm", action="store_true", help="do not confirm the new image: the ESP32 rolls back after 30 s (test)")
-    add("bootloader", "enter the ROM bootloader (bootloader method; not implemented yet)")
+    flash.add_argument("--erase", action="store_true", help="bootloader method: erase-flash first (blank or bricked board; NVS and the id are lost)")
+    flash.add_argument("--set-id", metavar="ID", help="bootloader method: after the flash, store this drone id in the ESP32 when it differs")
+    add("bootloader", "enter the ROM bootloader and prove it answers (esptool chip-id); bootloader method only")
     return parser
 
 

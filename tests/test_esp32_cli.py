@@ -138,14 +138,11 @@ def test_invalid_value_from_the_environment_is_exit_2(run, monkeypatch):
     assert rc == 2 and "ESP32_BAUD" in err
 
 
-def test_bootloader_method_is_not_implemented_yet(fake_device, run, image):
+def test_bootloader_command_is_refused_on_the_uart_ota_method(fake_device, run):
     fake = fake_device()
-    for command in (["flash", image], ["mac"], ["bootloader"]):
-        rc, _, err = run("--port", fake.port, "--no-gpio", "--method", "bootloader", *command)
-        assert rc == 2 and "bootloader method not implemented yet" in err
-    assert fake.commands == []
     rc, _, err = run("--port", fake.port, "--no-gpio", "bootloader")  # uart_ota
-    assert rc == 2 and "bootloader" in err
+    assert rc == 2 and "bootloader" in err and "esp32_flash_method=bootloader" in err
+    assert fake.commands == []
 
 
 def test_flash_needs_a_readable_nonempty_file(fake_device, run, tmp_path):

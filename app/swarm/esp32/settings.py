@@ -27,6 +27,7 @@ class Settings:
     port: str
     baud: int
     ota_baud: int
+    flash_baud: int
     chunk: int
     method: str
     gpio_chip: str
@@ -42,6 +43,7 @@ FIELDS: tuple[tuple[str, str, Any], ...] = (
     ("port", "ESP32_PORT", "/dev/serial0"),
     ("baud", "ESP32_BAUD", protocol.BAUD_NORMAL),
     ("ota_baud", "ESP32_OTA_BAUD", 460800),
+    ("flash_baud", "ESP32_FLASH_BAUD", 460800),
     ("chunk", "ESP32_OTA_CHUNK", 1024),
     ("method", "ESP32_FLASH_METHOD", "uart_ota"),
     ("gpio_chip", "ESP32_GPIO_CHIP", "gpiochip0"),
@@ -71,6 +73,8 @@ def resolve(flags: Mapping[str, Any], environ: Mapping[str, str] | None = None) 
         raise SettingsError(f"method {values['method']!r}: expected one of {', '.join(METHODS)}")
     if values["ota_baud"] not in protocol.OTA_BAUDS:
         raise SettingsError(f"OTA baud {values['ota_baud']}: expected one of {', '.join(map(str, protocol.OTA_BAUDS))}")
+    if values["flash_baud"] <= 0:
+        raise SettingsError("ESP32_FLASH_BAUD must be > 0")
     if not protocol.CHUNK_MIN <= values["chunk"] <= protocol.CHUNK_MAX:
         raise SettingsError(f"chunk {values['chunk']}: expected {protocol.CHUNK_MIN}..{protocol.CHUNK_MAX}")
     for attr in ("en_line", "boot_line"):
