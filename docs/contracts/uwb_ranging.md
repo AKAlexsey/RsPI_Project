@@ -187,6 +187,17 @@ the DW3000 and the ESP-NOW air frame (UART contract §10). Then:
 - `caps` (in `hello`/`info`) contains `"uwb"` once DEV_ID has read correctly **since boot**.
 - `status` (every 5 s) gets the field `uwb`:
   `{"state": "absent"|"init"|"ready"|"ranging"|"error", "dev_id": "0xDECA0302"|null, "participants": n, "ok": n, "fail": n, "outlier": n, "sched_age_ms": n}`.
+- **Only in state `error`** (amendment 2026-12-09, G3a A4-diag; additive, receivers keep unknown fields in `raw`), two
+  more fields say why:
+  - `"err"`: the step that failed: `"dev_id"` (wrong DEV_ID, §2), `"idle_rc"` (the chip never reached IDLE_RC after the
+    reset), `"spi"` (DEV_ID read back wrong, or the rate change was refused, at the fast SPI rate), `"probe"` (the
+    vendored driver did not recognise the chip), `"config"` (`dwt_configure` failed: receiver calibration), `"pll"` (the
+    PLL is not locked after the configuration; `config`/`pll` also after a failed re-configuration at run time), `"run"`
+    (any other run-time failure after a good start-up);
+  - `"err_val"`: `"0x…"` (8 hex digits) or null, the raw register behind `err`: `dev_id` and `spi` → the DEV_ID value read;
+    `idle_rc`, `probe`, `config`, `pll` → SYS_STATUS, read once at the slow SPI rate just before the bus is released
+    (null if that read was refused); `run` → null. Diagnosis only: no receiver may act on these values.
+  Both fields are absent in every other state.
 - **A missing or dead module never stops the mesh or the UART link.** State `absent`: no `"uwb"` in `caps`,
   `uwb_config` replies `{"evt":"error","reason":"no_uwb"}`. Everything from v2 works unchanged.
 - While an OTA runs, UWB is paused like the mesh (v2 §8.2a).
