@@ -35,9 +35,16 @@ fc_control_lease_ttl_default_s: 1.0        # lease TTL when `acquire` gives no t
 fc_control_alt_kp: 0.8                     # gain of the Pi-side altitude controller, 1/s (> 0 and <= 5)
 fc_control_gripper_ack_timeout_s: 2.0      # wait for the gripper COMMAND_ACK, s (0.1-2.0)
 
+# ---- D6, N5: OBSTACLE_DISTANCE to the FC from tof.obstacles (swarm.fc.obstacles; checked ranges in tasks/main.yml) ----
+# The real gate on the FC is PRX1_TYPE (phase 2): while it is 0, ArduPilot ignores the message.
+fc_control_obstacles_enabled: true         # false: swarm-fc does not subscribe to swarm-tof and never sends OBSTACLE_DISTANCE
+fc_control_obstacle_rate_hz: 10            # send rate (1-20)
+fc_control_obstacle_stale_s: 0.5           # tof.obstacles older than this (since swarm-fc received it) is not sent (0.1-2.0); contract stale_after
+
 # ---- verify ----
 fc_control_verify_bus_namespace: fc
 fc_control_verify_python: "{{ swarm_venv }}/bin/python"
 fc_control_verify_bus_cmd: "{{ swarm_app_dir }}/scripts/bus_cmd.py"
 fc_control_verify_timeout_s: 2             # the reply time allowed to the bus commands
 fc_control_verify_client: verify
+fc_control_verify_obstacle_gap_s: 1.5      # between the two snapshots that compare the OBSTACLE_DISTANCE count (fc.service is published at 1 Hz)

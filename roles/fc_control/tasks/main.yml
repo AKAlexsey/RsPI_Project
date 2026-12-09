@@ -54,8 +54,17 @@
     - {name: fc_control_setpoint_rate_hz, min: 2, max: 50}
     - {name: fc_control_lease_ttl_default_s, min: 0.2, max: 2.0}
     - {name: fc_control_gripper_ack_timeout_s, min: 0.1, max: 2.0}
+    - {name: fc_control_obstacle_rate_hz, min: 1, max: 20}
+    - {name: fc_control_obstacle_stale_s, min: 0.1, max: 2.0}
   loop_control:
     label: "{{ item.name }}"
+
+- name: Check the obstacle switch
+  ansible.builtin.assert:
+    that:
+      - fc_control_obstacles_enabled is boolean
+    fail_msg: "fc_control_obstacles_enabled must be true or false, got {{ fc_control_obstacles_enabled | default('undefined') | to_json }}."
+    quiet: true
 
 - name: Check the altitude gain
   ansible.builtin.assert:

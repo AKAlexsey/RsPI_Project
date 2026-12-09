@@ -63,12 +63,43 @@
   failed_when: false
   check_mode: false
 
+# D6 (N5): the OBSTACLE_DISTANCE count of fc.service.sent, read twice. fc.service is published once a second, so the gap is longer.
+- name: Wait between the two snapshots
+  ansible.builtin.command:
+    argv: [sleep, "{{ fc_control_verify_obstacle_gap_s }}"]
+  when: fc_control_obstacles_enabled | bool and fc_control_verify_snapshot.rc | default(1) == 0
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Ask swarm-fc for its latest topics again
+  ansible.builtin.command:
+    argv:
+      - "{{ fc_control_verify_python }}"
+      - -B
+      - "{{ fc_control_verify_bus_cmd }}"
+      - "{{ fc_control_verify_bus_namespace }}"
+      - snapshot
+      - --timeout
+      - "{{ fc_control_verify_timeout_s }}"
+      - --client
+      - "{{ fc_control_verify_client }}"
+  environment:
+    PYTHONDONTWRITEBYTECODE: "1"
+  become: false
+  when: fc_control_obstacles_enabled | bool and fc_control_verify_snapshot.rc | default(1) == 0
+  register: fc_control_verify_snapshot_again
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
 - name: Derive the swarm-fc facts
   ansible.builtin.set_fact:
     fc_control_verify_props: "{{ dict(fc_control_verify_unit.stdout_lines | default([]) | select('match', '^[A-Za-z]+=') | map('split', '=', 1) | list) }}"
     fc_control_verify_ping_ok: "{{ fc_control_verify_ping.rc | default(1) == 0 }}"
     fc_control_verify_topics: {}
     fc_control_verify_snapshot_ok: false
+    fc_control_verify_obstacles_after: -1
     fc_control_verify_snapshot_error: >-
       {{ (fc_control_verify_snapshot.stderr | default('') | trim) or
          (fc_control_verify_snapshot.stdout | default('') | trim) or 'no snapshot output' }}
@@ -99,6 +130,19 @@
       ansible.builtin.set_fact:
         fc_control_verify_snapshot_ok: false
         fc_control_verify_topics: {}
+
+# The second snapshot only feeds the OBSTACLE_DISTANCE row: unreadable means -1, never a failed play.
+- name: Read the OBSTACLE_DISTANCE count of the second snapshot
+  when: fc_control_verify_snapshot_again.rc | default(1) | int == 0
+  block:
+    - name: Take the count from the second snapshot
+      ansible.builtin.set_fact:
+        fc_control_verify_obstacles_after: >-
+          {{ ((fc_control_verify_snapshot_again.stdout | from_json).topics['fc.service'].sent['OBSTACLE_DISTANCE']) | int(-1) }}
+  rescue:
+    - name: Record an unreadable second snapshot
+      ansible.builtin.set_fact:
+        fc_control_verify_obstacles_after: -1
 
 - name: Record the settings file check
   ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
@@ -207,3 +251,25 @@
       }] }}
   vars:
     health: "{{ fc_control_verify_topics['fc.service'] | default({}) }}"
+
+# D6 (N5): not FAIL, a missing ToF sensor must not fail the FC role. The count grows only while the FC is connected and swarm-tof
+# publishes fresh tof.obstacles (swarm-fc sends nothing otherwise, on purpose: the FC then sees stale proximity data).
+- name: Record the obstacle data check
+  ansible.builtin.set_fact:  # noqa: var-naming[no-role-prefix]
+    verify_results: >-
+      {{ verify_results | default([]) + [{
+        'role': 'fc_control',
+        'check': 'OBSTACLE_DISTANCE is being sent to the FC',
+        'status': 'PASS' if (not enabled | bool or grew | bool) else 'WARN',
+        'detail': 'disabled (fc_control_obstacles_enabled=false)' if not enabled | bool else
+                  ('count ' ~ before ~ ' -> ' ~ after if grew | bool else
+                   ('cannot read the OBSTACLE_DISTANCE count from fc.service (no snapshot, or an older swarm-fc)' if before | int < 0 or after | int < 0 else
+                    ('FC not connected, nothing is sent' if not connected | bool else
+                     'no obstacle data sent (is tof.obstacles fresh?)')))
+      }] }}
+  vars:
+    enabled: "{{ fc_control_obstacles_enabled | bool }}"
+    connected: "{{ (fc_control_verify_topics['fc.status'] | default({})).connected | default(false) | bool }}"
+    before: "{{ ((fc_control_verify_topics['fc.service'] | default({})).sent | default({})).OBSTACLE_DISTANCE | default(-1) | int(-1) }}"
+    after: "{{ fc_control_verify_obstacles_after | int(-1) }}"
+    grew: "{{ before | int >= 0 and after | int > before | int and connected | bool }}"

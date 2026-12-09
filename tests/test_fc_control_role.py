@@ -86,7 +86,7 @@ def test_fc_env_carries_the_inventory_values(tmp_path):
         "FC_RATE_STATUS_HZ": "2", "FC_RATE_ATTITUDE_HZ": "10", "FC_RATE_LOCAL_POSITION_HZ": "10", "FC_RATE_LIDAR_ALTITUDE_HZ": "10",
         "FC_RATE_FLOW_HZ": "5", "FC_RATE_BATTERY_HZ": "1", "FC_RATE_GPS_HZ": "1",
         "FC_SETPOINT_TIMEOUT_S": "0.5", "FC_SETPOINT_RATE_HZ": "10", "FC_LEASE_TTL_DEFAULT_S": "1.0", "FC_ALT_KP": "0.8",
-        "FC_GRIPPER_ACK_TIMEOUT_S": "2.0",
+        "FC_GRIPPER_ACK_TIMEOUT_S": "2.0", "FC_OBSTACLES_ENABLED": "true", "FC_OBSTACLE_RATE_HZ": "10", "FC_OBSTACLE_STALE_S": "0.5",
     }
 
 
@@ -103,7 +103,7 @@ def test_every_line_of_fc_env_is_a_setting_the_service_reads_and_the_values_roun
     out = _render_env(tmp_path, {"fc_max_speed_mps": 0.8, "fc_telemetry_rates_hz": {
         "status": 4, "attitude": 20, "local_position": 5, "lidar_altitude": 0, "flow": 2.5, "battery": 0.5, "gps": 1}})
     env = _env(out)
-    known = {name for _, name, _ in settings.SCALARS} | {settings.rate_env_name(t) for t in settings.RATE_TOPICS}
+    known = {name for _, name, _ in settings.SCALARS} | {settings.rate_env_name(t) for t in settings.RATE_TOPICS} | {settings.OBSTACLES_ENABLED_ENV}
     assert set(env) <= known and set(env) == known - {"FC_UDP_HOST", "FC_UDP_PORT"}
     st = settings.resolve({**env, "FC_SYSID": "1", "SWARM_ENV_FILE": "/nonexistent", "FC_ENV_FILE": "/nonexistent"})
     assert st.control_mode_file == f"{tmp_path}/fc_control.mode" and st.max_speed_mps == 0.8
@@ -143,6 +143,8 @@ def test_the_built_in_defaults_equal_the_inventory_and_the_role_defaults():
     assert (st.setpoint_timeout_s, st.setpoint_rate_hz, st.lease_ttl_default_s, st.alt_kp, st.gripper_ack_timeout_s) == (
         role["fc_control_setpoint_timeout_s"], role["fc_control_setpoint_rate_hz"], role["fc_control_lease_ttl_default_s"],
         role["fc_control_alt_kp"], role["fc_control_gripper_ack_timeout_s"])
+    assert (st.obstacles_enabled, st.obstacle_rate_hz, st.obstacle_stale_s) == (
+        role["fc_control_obstacles_enabled"], role["fc_control_obstacle_rate_hz"], role["fc_control_obstacle_stale_s"])      # D6, N5
     assert list(role["fc_control_rate_topics"]) == list(settings.RATE_TOPICS) and set(inventory["fc_telemetry_rates_hz"]) == set(settings.RATE_TOPICS)
     assert role["fc_control_modes"] == list(settings.CONTROL_MODES) and role["fc_control_rate_max_hz"] == settings.RATE_MAX_HZ
     # the contract defaults of §4.1
@@ -155,7 +157,7 @@ def test_the_built_in_defaults_equal_the_inventory_and_the_role_defaults():
 
 
 CHECKS = ["Check the control mode", "Check the flight limits and timeouts", "Check the EKF rate and flow quality",
-          "Check the setpoint, lease and gripper knobs", "Check the altitude gain", "Check the telemetry rates"]
+          "Check the setpoint, lease and gripper knobs", "Check the obstacle switch", "Check the altitude gain", "Check the telemetry rates"]
 
 
 def _checks(tmp_path, variables, expect_ok=True):
@@ -203,6 +205,15 @@ def test_a_bad_value_fails_the_checks_with_a_message(tmp_path, variables, messag
     ({"fc_control_setpoint_rate_hz": True}, "fc_control_setpoint_rate_hz must be a number"),
     ({"fc_control_lease_ttl_default_s": "1s"}, "fc_control_lease_ttl_default_s must be a number"),
     ({"fc_control_setpoint_timeout_s": None}, "fc_control_setpoint_timeout_s must be a number"),
+    ({"fc_control_obstacle_rate_hz": 0.5}, "fc_control_obstacle_rate_hz must be a number in 1..20"),
+    ({"fc_control_obstacle_rate_hz": 21}, "fc_control_obstacle_rate_hz must be a number in 1..20"),
+    ({"fc_control_obstacle_rate_hz": True}, "fc_control_obstacle_rate_hz must be a number"),
+    ({"fc_control_obstacle_stale_s": 0.05}, "fc_control_obstacle_stale_s must be a number in 0.1..2.0"),
+    ({"fc_control_obstacle_stale_s": 2.5}, "fc_control_obstacle_stale_s must be a number in 0.1..2.0"),
+    ({"fc_control_obstacle_stale_s": "soon"}, "fc_control_obstacle_stale_s must be a number"),
+    ({"fc_control_obstacles_enabled": "yes please"}, "fc_control_obstacles_enabled must be true or false"),
+    ({"fc_control_obstacles_enabled": 1}, "fc_control_obstacles_enabled must be true or false"),
+    ({"fc_control_obstacles_enabled": None}, "fc_control_obstacles_enabled must be true or false"),
     ({"fc_control_alt_kp": 0}, "fc_control_alt_kp must be a number > 0 and <= 5"),
     ({"fc_control_alt_kp": -1}, "fc_control_alt_kp must be a number > 0 and <= 5"),
     ({"fc_control_alt_kp": 5.1}, "fc_control_alt_kp must be a number > 0 and <= 5"),
@@ -217,7 +228,8 @@ def test_a_bad_d4_knob_fails_the_checks(tmp_path, variables, message):
     {"fc_control_setpoint_timeout_s": 0.2}, {"fc_control_setpoint_timeout_s": 1.0}, {"fc_control_setpoint_rate_hz": 2},
     {"fc_control_setpoint_rate_hz": 50}, {"fc_control_lease_ttl_default_s": 0.2}, {"fc_control_lease_ttl_default_s": 2.0},
     {"fc_control_gripper_ack_timeout_s": 0.1}, {"fc_control_gripper_ack_timeout_s": 2.0}, {"fc_control_alt_kp": 5},
-    {"fc_control_alt_kp": 0.01},
+    {"fc_control_alt_kp": 0.01}, {"fc_control_obstacle_rate_hz": 1}, {"fc_control_obstacle_rate_hz": 20},
+    {"fc_control_obstacle_stale_s": 0.1}, {"fc_control_obstacle_stale_s": 2.0}, {"fc_control_obstacles_enabled": False},
 ])
 def test_the_d4_knob_bounds_are_accepted(tmp_path, variables):
     assert _recap(_checks(tmp_path, variables))["failed"] == 0
@@ -419,14 +431,20 @@ def _mode_file(text="pilot\n"):
     return {"failed": True, "msg": "file not found"} if text is None else {"content": base64.b64encode(text.encode()).decode()}
 
 
-def _verify_case(env=True, active="active", ping=None, snapshot=None, mode_file="pilot\n"):
+def _service(sent, state="ok"):
+    return {"state": state, "detail": "FC connected", "sent": {"OBSTACLE_DISTANCE": sent}}
+
+
+def _verify_case(env=True, active="active", ping=None, snapshot=None, mode_file="pilot\n", again=None, enabled=True):
     return {
         "fc_control_verify_mode_file": _mode_file(mode_file),
         "fc_control_verify_env": {"stat": {"exists": env, "size": 411 if env else 0}},
         "fc_control_verify_unit": _probe(0, f"LoadState=loaded\nActiveState={active}\nNRestarts=1"),
         "fc_control_verify_ping": ping or _probe(0, '{"uptime_s": 12.5}'),
         "fc_control_verify_snapshot": snapshot or _snapshot({"connected": True, "mode": "STABILIZE", "armed": False, "control_mode": "pilot"},
-                                                            {"state": "ok", "detail": "FC connected"}),
+                                                            _service(100)),
+        "fc_control_verify_snapshot_again": again or _snapshot(None, _service(115)),
+        "fc_control_obstacles_enabled": enabled,
     }
 
 
@@ -437,10 +455,13 @@ def _verify(tmp_path, cases):
     decisions = tasks[first:]
     plays = []
     for index, (_label, facts) in enumerate(cases):
+        facts = dict(facts)
+        enabled = facts.pop("fc_control_obstacles_enabled")       # a set_fact: play vars lose against the role defaults in vars_files
         plays.append({"name": f"case {index}", "hosts": "localhost", "gather_facts": False,
                       "vars_files": [str(f) for f in DEFAULT_FILES], "vars": {**facts, "swarm_etc": "/etc/swarm", "swarm_venv": "/opt/swarm/venv",
                                                                              "swarm_app_dir": "/opt/swarm/app"},
-                      "tasks": [{"name": "Start a fresh result list", "ansible.builtin.set_fact": {"verify_results": []}}]
+                      "tasks": [{"name": "Start a fresh result list", "ansible.builtin.set_fact": {
+                          "verify_results": [], "fc_control_obstacles_enabled": enabled}}]
                       + copy.deepcopy(decisions) + [{"name": "Dump", "ansible.builtin.copy": {
                           "dest": str(tmp_path / f"rows-{index}.json"), "mode": "0600", "content": "{{ verify_results | to_json }}"}}]})
     (tmp_path / "verify.yml").write_text(yaml.safe_dump(plays, sort_keys=False))
@@ -467,28 +488,43 @@ def test_verify_decisions(tmp_path):
         ("runtime switch, swarm-fc did not follow", _verify_case(mode_file="follower\n")),
         ("mode file missing", _verify_case(mode_file=None)),
         ("mode file invalid", _verify_case(mode_file="auto\n")),
+        # D6 (N5): the obstacle row is a PASS or a WARN, never a FAIL
+        ("obstacles disabled", _verify_case(enabled=False, again=_probe(1))),
+        ("obstacle count did not grow", _verify_case(again=_snapshot(None, _service(100)))),
+        ("obstacle count flat, FC not connected", _verify_case(snapshot=_snapshot({**ok, "connected": False}, _service(100, "degraded")),
+                                                              again=_snapshot(None, _service(100)))),
+        ("second snapshot failed", _verify_case(again=_probe(2, "", "timeout"))),
+        ("second snapshot is not json", _verify_case(again=_probe(0, "not json"))),
+        ("an older swarm-fc without the counter", _verify_case(again=_snapshot(None, {"state": "ok", "detail": "x", "sent": {}}))),
     ]
     rows = _verify(tmp_path, cases)
     statuses = [[r["status"] for r in group] for group in rows]
     assert statuses == [
-        ["PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS"],
-        ["PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "WARN", "WARN"],
-        ["PASS", "PASS", "WARN", "PASS", "PASS", "PASS", "WARN", "WARN"],
-        ["PASS", "PASS", "FAIL", "PASS", "FAIL", "FAIL", "FAIL", "FAIL"],
-        ["FAIL", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS"],
-        ["PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "FAIL"],
-        ["PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "WARN"],
-        ["PASS", "PASS", "PASS", "WARN", "PASS", "PASS", "PASS", "PASS"],
-        ["PASS", "PASS", "FAIL", "WARN", "PASS", "PASS", "PASS", "PASS"],
-        ["PASS", "FAIL", "FAIL", "WARN", "PASS", "PASS", "PASS", "PASS"],
-        ["PASS", "FAIL", "FAIL", "WARN", "PASS", "PASS", "PASS", "PASS"],
+        ["PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS"],
+        ["PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "WARN", "WARN", "WARN"],
+        ["PASS", "PASS", "WARN", "PASS", "PASS", "PASS", "WARN", "WARN", "WARN"],
+        ["PASS", "PASS", "FAIL", "PASS", "FAIL", "FAIL", "FAIL", "FAIL", "WARN"],
+        ["FAIL", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS"],
+        ["PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "FAIL", "WARN"],
+        ["PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "WARN", "WARN"],
+        ["PASS", "PASS", "PASS", "WARN", "PASS", "PASS", "PASS", "PASS", "WARN"],
+        ["PASS", "PASS", "FAIL", "WARN", "PASS", "PASS", "PASS", "PASS", "PASS"],
+        ["PASS", "FAIL", "FAIL", "WARN", "PASS", "PASS", "PASS", "PASS", "PASS"],
+        ["PASS", "FAIL", "FAIL", "WARN", "PASS", "PASS", "PASS", "PASS", "PASS"],
+        ["PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS"],
+        ["PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "WARN"],
+        ["PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "WARN", "WARN", "WARN"],
+        ["PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "WARN"],
+        ["PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "WARN"],
+        ["PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "PASS", "WARN"],
     ]
     assert {r["role"] for group in rows for r in group} == {"fc_control"}
     checks = [r["check"] for r in rows[0]]
     assert checks == ["/etc/swarm/fc.env present", "/etc/swarm/fc_control.mode holds a valid control mode",
                       "fc.status.control_mode equals the mode file", "mode file equals the inventory fc_control_mode",
                       "swarm-fc.service active", "ping answers on the fc command channel",
-                      "snapshot has fc.status with connected=true", "fc.service state is ok"]
+                      "snapshot has fc.status with connected=true", "fc.service state is ok",
+                      "OBSTACLE_DISTANCE is being sent to the FC"]
     assert "uptime_s" in rows[0][5]["detail"] and "mode=STABILIZE" in rows[0][6]["detail"]
     assert "waiting for the FC heartbeat" in rows[1][7]["detail"] and "connected=false" in rows[1][6]["detail"]
     assert "no reply from 'fc'" in rows[3][5]["detail"] and "missing - run make setup" in rows[4][0]["detail"]
@@ -496,6 +532,9 @@ def test_verify_decisions(tmp_path):
     assert rows[0][1]["detail"] == "pilot" and rows[0][2]["detail"] == "control_mode=pilot" and rows[0][3]["detail"] == "both pilot"
     assert "runtime switch active (swarm-control): file follower, inventory pilot" in rows[7][3]["detail"]
     assert "fc.status says pilot but the file says follower (swarm-fc did not pick it up)" in rows[8][2]["detail"]
+    assert rows[0][8]["detail"] == "count 100 -> 115" and rows[11][8]["detail"].startswith("disabled")
+    assert rows[12][8]["detail"] == "no obstacle data sent (is tof.obstacles fresh?)" and "FC not connected" in rows[13][8]["detail"]
+    assert all("cannot read the OBSTACLE_DISTANCE count" in rows[i][8]["detail"] for i in (14, 15, 16))
     assert "missing or unreadable" in rows[9][1]["detail"] and 'invalid value "auto"' in rows[10][1]["detail"]
 
 
