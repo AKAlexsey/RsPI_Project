@@ -57,6 +57,9 @@ class Settings:
     lease_ttl_default_s: float          # lease TTL when `acquire` has no ttl_s
     alt_kp: float                       # gain of the Pi-side altitude controller (1/s)
     gripper_ack_timeout_s: float        # wait for the gripper COMMAND_ACK
+    obstacle_rate_hz: float             # track D: N5 - OBSTACLE_DISTANCE send rate (swarm.fc.obstacles)
+    obstacle_stale_s: float             # tof.obstacles older than this (since swarm-fc received it) is not sent
+    obstacles_enabled: bool             # false: no tof subscriber and never an OBSTACLE_DISTANCE
 
     def limits(self) -> dict[str, float]:
         """The `limits` object of `fc.status` (contract §4.1)."""
@@ -85,7 +88,12 @@ SCALARS: tuple[tuple[str, str, object], ...] = (
     ("lease_ttl_default_s", "FC_LEASE_TTL_DEFAULT_S", 1.0),
     ("alt_kp", "FC_ALT_KP", 0.8),
     ("gripper_ack_timeout_s", "FC_GRIPPER_ACK_TIMEOUT_S", 2.0),
+    ("obstacle_rate_hz", "FC_OBSTACLE_RATE_HZ", 10.0),             # track D: N5
+    ("obstacle_stale_s", "FC_OBSTACLE_STALE_S", 0.5),              # the contract's `stale_after` of tof.obstacles
 )
+OBSTACLES_ENABLED_ENV = "FC_OBSTACLES_ENABLED"      # a bool is not in SCALARS: bool("false") would be True
+OBSTACLES_ENABLED_DEFAULT = True
+BOOLEANS = {"true": True, "1": True, "yes": True, "on": True, "false": False, "0": False, "no": False, "off": False}
 
 # Checked ranges of the D4 knobs, inclusive: attribute -> (low, high). Same numbers as the asserts of the `fc_control` role.
 # `alt_kp` is the exception: it must be > 0 (see `resolve`), the low bound here is only used for the message.
@@ -95,6 +103,8 @@ RANGES = MappingProxyType({
     "lease_ttl_default_s": (0.2, 2.0),
     "alt_kp": (0.0, 5.0),
     "gripper_ack_timeout_s": (0.1, 2.0),
+    "obstacle_rate_hz": (1.0, 20.0),
+    "obstacle_stale_s": (0.1, 2.0),
 })
 
 
@@ -118,6 +128,11 @@ def resolve(environ: Mapping[str, str] | None = None) -> Settings:
             values[attr] = type(default)(raw)
         except (TypeError, ValueError):
             raise SettingsError(f"{name}: {raw!r} is not a valid {type(default).__name__}") from None
+
+    raw_enabled = str(lookup(OBSTACLES_ENABLED_ENV, OBSTACLES_ENABLED_DEFAULT)).lower()
+    if raw_enabled not in BOOLEANS:
+        raise SettingsError(f"{OBSTACLES_ENABLED_ENV}: {raw_enabled!r} is not true or false")
+    values["obstacles_enabled"] = BOOLEANS[raw_enabled]
 
     rates: dict[str, float] = {}
     for topic in RATE_TOPICS:

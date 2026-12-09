@@ -5,7 +5,9 @@ message (journald volume matters on the Zero 2W): one line per state change (FC 
 COMMAND_ACK result, and the rate-limited errors.
 
 What goes to the FC is the onboard-computer heartbeat (1 Hz), SET_MESSAGE_INTERVAL / REQUEST_MESSAGE, and (D4) the setpoint stream of
-`swarm.fc.setpoint`, only while the FC is GUIDED and armed (see `swarm.fc.link`). All sends are counted in `self.sent`.
+`swarm.fc.setpoint`, only while the FC is GUIDED and armed (see `swarm.fc.link`), and (D6, N5) OBSTACLE_DISTANCE built from
+`tof.obstacles` at 10 Hz while the FC is connected and the newest payload is fresh (`swarm.fc.obstacles`; it needs no arm, mode or
+lease). All sends are counted in `self.sent`.
 
 **Publishing rule:** a topic is published at most at its rate and only when a new message arrived since the last publication,
 so a silent FC makes its topics go quiet (a subscriber sees them stale) instead of repeating old values with a fresh `ts_ms`.
@@ -29,6 +31,7 @@ from swarm.fc.control_mode import ModeWatcher
 from swarm.fc.commands import Commands
 from swarm.fc.gripper import MAV_RESULT, Gripper
 from swarm.fc.lease import EXPIRED, Lease
+from swarm.fc.obstacles import ObstacleError, ObstacleFeed
 from swarm.fc.link import AUTOPILOT_COMPONENT, COUNT_KEYS, Link, open_link
 from swarm.fc.settings import Settings, SettingsError, resolve
 from swarm.fc.setpoint import FcState, Stream
@@ -54,6 +57,9 @@ TOPIC_OF = {                      # the MAVLink message type behind each rate-li
 GRIPPER_COMMAND = 211
 CLAMP_LOG_INTERVAL_S = 5.0       # clamp journal lines: at most one per this long, with a count
 OUR_COMMANDS = {511: "SET_MESSAGE_INTERVAL", 512: "REQUEST_MESSAGE"}
+TOF_BUS = "tof"                  # track D: N5
+OBSTACLES_TOPIC = "tof.obstacles"
+OBSTACLE_DRAIN_MAX = 200         # queued tof.obstacles payloads read per step (only the newest is kept)
 
 
 class FcService:
@@ -66,6 +72,7 @@ class FcService:
         clock: Callable[[], float] = time.monotonic,
         now_ms: Callable[[], int] = bus.now_ms,
         log: logging.Logger | None = None,
+        subscriber_fn: Callable[[], Any] | None = None,
     ) -> None:
         self.st = st
         self._publish = publish
@@ -86,6 +93,11 @@ class FcService:
         self._link_retry_at = 0.0
         self._link_error = ""
         self._error_logged: dict[str, float] = {}
+
+        # N5: tof.obstacles in, OBSTACLE_DISTANCE out. ZeroMQ connects lazily, so swarm-tof may start later or restart.
+        self.obstacles = ObstacleFeed(st.obstacle_stale_s, st.obstacle_rate_hz, clock)
+        self._obstacle_sub = (subscriber_fn or (lambda: bus.Subscriber(TOF_BUS, [OBSTACLES_TOPIC])))() if st.obstacles_enabled else None
+        self._obstacles_sending = False
 
         t0 = clock()
         self.started = t0
@@ -128,6 +140,8 @@ class FcService:
         stream_due = self.stream.next_due(now)
         if stream_due is not None:
             due.append(stream_due)
+        if self._obstacles_sending:
+            due.append(self.obstacles.next_due())
         return max(0.0, min(MAX_WAIT_S, min(due) - now))
 
     def step(self, wait_s: float = 0.0) -> None:
@@ -147,6 +161,7 @@ class FcService:
         self._check_connection(now)
         self._check_control_mode(now)
         self._drive_stream(now)
+        self._drive_obstacles(now)
         self._publish_due(now)
 
     def run(self, stop: threading.Event, poll: Callable[[int], object] | None = None) -> None:
@@ -161,6 +176,12 @@ class FcService:
 
     def close(self) -> None:
         self._close_link()
+        sub, self._obstacle_sub = self._obstacle_sub, None
+        if sub is not None:
+            try:
+                sub.close()
+            except Exception:  # noqa: BLE001 - closing must not raise
+                pass
 
     # ---- link ------------------------------------------------------------------------------------------------------
 
@@ -367,6 +388,50 @@ class FcService:
             self._log_lease(event)
         self.stream.tick(now, state)
         self.gripper.poll(state.connected)
+
+    def _drive_obstacles(self, now: float) -> None:
+        """N5: keep the newest tof.obstacles (non-blocking), send OBSTACLE_DISTANCE on its own schedule while connected and fresh.
+
+        Not tied to armed, mode, lease or control_mode: it is sensor data for the FC's proximity driver, not a movement command.
+        Stale or never received sends nothing, so the FC's driver times out and reports no data. One journal line per transition."""
+        if self._obstacle_sub is None:
+            return
+        self._drain_obstacles(now)
+        fresh = self.obstacles.fresh(now)
+        sending = self.connected and self.link is not None and fresh
+        if sending != self._obstacles_sending:
+            self._obstacles_sending = sending
+            if sending:
+                self.log.info("obstacles: sending to the FC")
+            else:
+                self.log.info("obstacles: stopped (%s)", "no fresh tof.obstacles" if not fresh else "FC not connected")
+        if sending and self.obstacles.due(now):
+            self._send_obstacles(self.obstacles.frame)
+
+    def _drain_obstacles(self, now: float) -> None:
+        for _ in range(OBSTACLE_DRAIN_MAX):
+            try:
+                item = self._obstacle_sub.recv(0) if self._obstacle_sub is not None else None
+            except Exception as exc:  # noqa: BLE001 - an undecodable message must not stop the loop
+                self._log_limited(now, "obstacles", logging.WARNING, f"cannot read tof.obstacles: {exc!r}")
+                return
+            if item is None:
+                return
+            topic, payload = item
+            if topic != OBSTACLES_TOPIC:
+                continue
+            try:
+                self.obstacles.offer(payload, now)
+            except ObstacleError as exc:
+                self._log_limited(now, "obstacles", logging.WARNING, f"tof.obstacles not used: {exc}")
+
+    def _send_obstacles(self, frame: Any) -> None:
+        if self.link is None or frame is None:
+            return
+        try:
+            self.link.send_obstacle_distance(frame.distances, frame.min_cm, frame.max_cm, frame.time_usec)
+        except Exception as exc:  # noqa: BLE001
+            self._link_failed(self.clock(), f"MAVLink send failed: {exc}")
 
     def _log_lease(self, event: Any) -> None:
         if event.kind == EXPIRED:

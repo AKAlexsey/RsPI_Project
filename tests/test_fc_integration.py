@@ -10,7 +10,7 @@ import threading
 import time
 
 import pytest
-from fake_fc_stream import GUIDED_MODE, STABILIZE_MODE, Rig, SimFC, make_settings
+from fake_fc_stream import GUIDED_MODE, STABILIZE_MODE, Rig, SimFC, make_settings, tof_payload
 from fake_services import run_dir  # noqa: F401
 
 from swarm import bus
@@ -32,7 +32,7 @@ class RealClock:
 class Live:
     """swarm-fc as `main()` builds it (publisher, command server, service), looped in a thread; the FC is a `SimFC`."""
 
-    def __init__(self, mode=GUIDED_MODE, armed=True, alt=0.5):
+    def __init__(self, mode=GUIDED_MODE, armed=True, alt=0.5, obstacles=False):
         clock = RealClock()
         self.sim = SimFC(clock)
         self.sim.custom_mode, self.sim.armed, self.sim.system_status = mode, armed, 4 if armed else 3
@@ -49,6 +49,7 @@ class Live:
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self._loop, name="live-fc", daemon=True)
         self.errors = []
+        self.feeder = threading.Thread(target=self._feed, name="live-tof", daemon=True) if obstacles else None   # track D: N5
 
     def _loop(self):
         try:
@@ -59,8 +60,15 @@ class Live:
         except Exception as exc:  # noqa: BLE001 - a crash must fail the test, not hang it
             self.errors.append(exc)
 
+    def _feed(self):
+        while not self.stop.is_set():                           # swarm-tof's tof.obstacles at 10 Hz
+            self.rig.tof.push(tof_payload(self.rig.clock))
+            time.sleep(0.1)
+
     def __enter__(self):
         self.thread.start()
+        if self.feeder is not None:
+            self.feeder.start()
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline and not (self.service.connected and self.service.altitude_m() is not None):
             time.sleep(0.02)
@@ -70,6 +78,8 @@ class Live:
     def __exit__(self, *exc):
         self.stop.set()
         self.thread.join(3)
+        if self.feeder is not None:
+            self.feeder.join(3)
         self.service.close()
         self.server.close()
         self.publisher.close()
@@ -105,6 +115,25 @@ def test_every_reply_is_under_200_ms_with_the_stream_running(run_dir, capsys):  
     with capsys.disabled():
         print(f"\nTIMING: {len(times)} commands, median {median:.2f} ms, max {worst:.2f} ms, {sent} setpoints streamed meanwhile")
     assert len(times) == 200 and worst < 200 and sent >= 20
+
+
+def test_every_reply_is_still_under_200_ms_with_obstacles_flowing_and_the_stream_keeps_its_rate(run_dir):  # noqa: F811
+    with Live(obstacles=True) as live:
+        client = bus.CommandClient("fc", "timing", timeout_s=1.0)
+        lease = client.call("acquire", {"client": "timing", "ttl_s": 2.0})["lease"]
+        times = []
+        started_at, setpoints_at = time.monotonic(), live.service.sent["SET_POSITION_TARGET_LOCAL_NED"]
+        for n in range(100):
+            started = time.perf_counter()
+            client.call("set_velocity", {"forward": 0.3, "right": 0.0, "up": 0.0, "yaw_rate": 5.0}, lease=lease)
+            times.append(time.perf_counter() - started)
+            time.sleep(0.02)
+        elapsed = time.monotonic() - started_at
+        stream_hz = (live.service.sent["SET_POSITION_TARGET_LOCAL_NED"] - setpoints_at) / elapsed
+        client.call("release", lease=lease)
+        client.close()
+        obstacle_hz = live.service.sent["OBSTACLE_DISTANCE"] / (time.monotonic() - started_at + 0.5)
+    assert max(times) * 1000 < 200 and 7 <= stream_hz <= 12 and obstacle_hz >= 5
 
 
 def make_drone(client="api_test"):

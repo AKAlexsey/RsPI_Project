@@ -76,6 +76,8 @@ class FakeMav:
 
     def __getattr__(self, name: str) -> Any:
         def call(*args: Any, **kwargs: Any) -> None:
+            if kwargs:
+                self._conn.kwargs.append((name, kwargs))       # track D: N5 - the keyword names are part of what is tested
             self._conn.record(name, args + tuple(kwargs.values()))
 
         return call
@@ -86,6 +88,7 @@ class FakeConn:
         self.sim = sim
         self.mav = FakeMav(self)
         self.sent: list[tuple[str, tuple]] = []
+        self.kwargs: list[tuple[str, dict[str, Any]]] = []
         self.unexpected: list[str] = []
         self.closed = False
         self.fail_recv: Exception | None = None
@@ -285,6 +288,42 @@ def make_settings(**env: str) -> fc_settings.Settings:
     return fc_settings.resolve({**base, **env})
 
 
+class FakeTofSub:
+    """A stand-in for `swarm.bus.Subscriber` on `tof`: `push(payload)` queues a `tof.obstacles` message, `recv(0)` never blocks."""
+
+    def __init__(self) -> None:
+        self.queue: deque[tuple[str, Any]] = deque()
+        self.closed = False
+        self.reads = 0
+        self.fail: Exception | None = None
+
+    def push(self, payload: Any, topic: str = "tof.obstacles") -> None:
+        self.queue.append((topic, payload))
+
+    def recv(self, timeout_ms: int | None = None) -> tuple[str, Any] | None:
+        assert timeout_ms == 0, "swarm-fc must never block on the tof subscriber"
+        self.reads += 1
+        if self.fail is not None:
+            raise self.fail
+        return self.queue.popleft() if self.queue else None
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def tof_payload(clock: FakeClock, sectors: list[dict[str, Any]] | None = None, **fields: Any) -> dict[str, Any]:
+    """A `tof.obstacles` payload like drone1's four 60-degree sensors (front 0.80 m, right 1.20 m, back and left unusable)."""
+    if sectors is None:
+        sectors = [
+            {"sensor": 0, "yaw_deg": 0, "width_deg": 60.0, "min_m": 0.8, "valid": True, "max_m": 3.5},
+            {"sensor": 1, "yaw_deg": 90, "width_deg": 60.0, "min_m": 1.2, "valid": True, "max_m": 3.5},
+            {"sensor": 2, "yaw_deg": 180, "width_deg": 60.0, "min_m": None, "valid": False, "max_m": 3.5},
+            {"sensor": 3, "yaw_deg": -90, "width_deg": 60.0, "min_m": None, "valid": False, "max_m": 3.5},
+        ]
+    return {"v": 1, "ts_ms": int(clock.t * 1000), "sectors": sectors, "min_range_m": 0.1, "max_range_m": 3.5, "band_m": 0.1,
+            "up_min_m": None, "down_min_m": None, **fields}
+
+
 class Rig:
     """The service on a fake link: `run(seconds)` advances the fake clock in 10 ms steps, ticking the sim and the service."""
 
@@ -297,8 +336,15 @@ class Rig:
         self.settings = settings or make_settings()
         self.pub = Recorder()
         self.opened: list[FakeConn] = []
+        self.tof = FakeTofSub()
+        self.tof_created = 0
         self.service = FcService(self.settings, self.pub, open_link_fn=self._open, clock=clock,
-                                 now_ms=lambda: int(clock.t * 1000), log=log or logging.getLogger("test.fc"))
+                                 now_ms=lambda: int(clock.t * 1000), log=log or logging.getLogger("test.fc"),
+                                 subscriber_fn=self._subscriber)
+
+    def _subscriber(self) -> FakeTofSub:
+        self.tof_created += 1
+        return self.tof
 
     def _open(self, st: fc_settings.Settings) -> Link:
         conn = FakeConn(self.sim)

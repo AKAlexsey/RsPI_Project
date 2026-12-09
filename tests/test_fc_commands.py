@@ -402,10 +402,10 @@ def test_status_carries_the_lease_and_the_limits_and_publishes_a_change_at_once(
     assert h.rig.pub.last("fc.status")["lease"] is None
 
 
-def test_fc_service_has_the_sent_counters_with_all_five_keys():
+def test_fc_service_has_the_sent_counters_with_all_six_keys():
     h = Harness()
     assert set(h.rig.pub.last("fc.service")["sent"]) == {"HEARTBEAT", "COMMAND_LONG/511", "COMMAND_LONG/512", "COMMAND_LONG/211",
-                                                         "SET_POSITION_TARGET_LOCAL_NED"}
+                                                         "SET_POSITION_TARGET_LOCAL_NED", "OBSTACLE_DISTANCE"}
     assert h.rig.pub.last("fc.service")["sent"]["SET_POSITION_TARGET_LOCAL_NED"] == 0
     h.acquire()
     h.call("set_velocity", VEL)

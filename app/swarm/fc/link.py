@@ -5,8 +5,8 @@ sysid as the source system, and the helpers `send_heartbeat` / `is_autopilot_hea
 venv has none.
 
 **What may leave this process (hard limit):** the onboard-computer HEARTBEAT; COMMAND_LONG with MAV_CMD_SET_MESSAGE_INTERVAL (511),
-MAV_CMD_REQUEST_MESSAGE (512) or MAV_CMD_DO_GRIPPER (211, D4); and SET_POSITION_TARGET_LOCAL_NED (D4, velocity + yaw rate only). There
-is deliberately no other send method here: nothing that arms, changes the mode, overrides the RC, writes a parameter, tests a motor
+MAV_CMD_REQUEST_MESSAGE (512) or MAV_CMD_DO_GRIPPER (211, D4); SET_POSITION_TARGET_LOCAL_NED (D4, velocity + yaw rate only); and
+OBSTACLE_DISTANCE (D6, sensor data for the FC's proximity driver, not a command). There is deliberately no other send method here: nothing that arms, changes the mode, overrides the RC, writes a parameter, tests a motor
 or reboots the FC.
 
 Every send is counted in `Link.counters` (a `collections.Counter` the service owns, so the numbers survive a reconnect).
@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
+from collections.abc import Sequence
 from typing import Any
 
 from swarm.fc.settings import Settings
@@ -27,6 +28,9 @@ MAV_CMD_DO_GRIPPER = 211
 ALLOWED_COMMANDS = frozenset({MAV_CMD_SET_MESSAGE_INTERVAL, MAV_CMD_REQUEST_MESSAGE, MAV_CMD_DO_GRIPPER})
 GRIPPER_ACTIONS = {"open": 0.0, "close": 1.0}      # DO_GRIPPER param2: 0 = release, 1 = grab; param1 = gripper instance 1
 MAV_FRAME_BODY_OFFSET_NED = 9
+MAV_FRAME_BODY_FRD = 12                  # track D: N5 - OBSTACLE_DISTANCE: bin angles are measured from the drone's nose
+MAV_DISTANCE_SENSOR_LASER = 0
+OBSTACLE_INCREMENT_DEG = 5               # 72 bins of 5 degrees
 # SET_POSITION_TARGET_LOCAL_NED type_mask bits (MAVLink POSITION_TARGET_TYPEMASK): 1 X, 2 Y, 4 Z, 8 VX,
 # 16 VY, 32 VZ, 64 AX, 128 AY, 256 AZ, 512 FORCE_SET, 1024 YAW, 2048 YAW_RATE. A set bit means "ignore". Ignored here: position
 # (1+2+4), acceleration (64+128+256) and yaw (1024) = 0x05C7. Velocity stays used and so does yaw rate.
@@ -34,7 +38,8 @@ MAV_FRAME_BODY_OFFSET_NED = 9
 # BODY_OFFSET_NED accepted (1010-1013), type_mask groups tested with `&` (1019-1023: ONE ignore bit ignores its whole group), horizontal
 # velocity rotated by the heading (1066-1068), `pos_ignore && !vel_ignore` -> set_vel_accel_NED_m with the yaw rate (1097-1098).
 SETPOINT_TYPE_MASK = 0x05C7
-COUNT_KEYS = ("HEARTBEAT", "COMMAND_LONG/511", "COMMAND_LONG/512", "COMMAND_LONG/211", "SET_POSITION_TARGET_LOCAL_NED")
+COUNT_KEYS = ("HEARTBEAT", "COMMAND_LONG/511", "COMMAND_LONG/512", "COMMAND_LONG/211", "SET_POSITION_TARGET_LOCAL_NED",
+              "OBSTACLE_DISTANCE")                       # track D: N5
 INTERVAL_DISABLE_US = -1                # SET_MESSAGE_INTERVAL: -1 disables the message (never used by swarm-fc)
 
 # The message types the service reads; recv_match drops the rest.
@@ -83,6 +88,14 @@ class Link:
             0, self.sysid, AUTOPILOT_COMPONENT, MAV_FRAME_BODY_OFFSET_NED, SETPOINT_TYPE_MASK,
             0.0, 0.0, 0.0, float(forward), float(right), -float(up), 0.0, 0.0, 0.0, 0.0, math.radians(yaw_rate_dps))
         self.counters["SET_POSITION_TARGET_LOCAL_NED"] += 1
+
+    def send_obstacle_distance(self, distances: Sequence[int], min_cm: int, max_cm: int, time_usec: int) -> None:
+        """OBSTACLE_DISTANCE (N5): 72 bins of 5 degrees, body frame (FRD), bin i at i*5 degrees clockwise from forward. Keywords only: the
+        names are pymavlink's (`obstacle_distance_send`), so the order of the generated signature cannot matter."""
+        self.conn.mav.obstacle_distance_send(
+            time_usec=time_usec, sensor_type=MAV_DISTANCE_SENSOR_LASER, distances=list(distances), increment=OBSTACLE_INCREMENT_DEG,
+            min_distance=min_cm, max_distance=max_cm, increment_f=float(OBSTACLE_INCREMENT_DEG), angle_offset=0.0, frame=MAV_FRAME_BODY_FRD)
+        self.counters["OBSTACLE_DISTANCE"] += 1
 
     def _command(self, command: int, param1: float, param2: float) -> None:
         if command not in ALLOWED_COMMANDS:  # a programming error, never reachable from the outside

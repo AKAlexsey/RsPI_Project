@@ -1,7 +1,9 @@
 """swarm-fc must never act on the FC beyond the D4 allow-list.
 
 Only these may leave the process: the onboard-computer HEARTBEAT; COMMAND_LONG 511 (SET_MESSAGE_INTERVAL), 512 (REQUEST_MESSAGE) and
-211 (DO_GRIPPER); and SET_POSITION_TARGET_LOCAL_NED, only while the last FC HEARTBEAT said GUIDED and armed. Never: arm/disarm (400),
+211 (DO_GRIPPER); SET_POSITION_TARGET_LOCAL_NED, only while the last FC HEARTBEAT said GUIDED and armed; and (D6, N5) OBSTACLE_DISTANCE
+(sensor data: allowed in any FC state, but only while `fc_control_obstacles_enabled` and with fresh tof.obstacles; on a disarmed FC it makes
+nothing act, on an armed one with avoidance configured by the phase 2 parameters it can slow or stop the drone, which is its purpose). Never: arm/disarm (400),
 a mode change (SET_MODE, DO_SET_MODE 176), RC_CHANNELS_OVERRIDE, MANUAL_CONTROL, PARAM_SET, a motor test (209), a reboot (246),
 SET_POSITION_TARGET_GLOBAL_INT, SET_ATTITUDE_TARGET. The proof has parts: every send of every simulated scenario is on the allowed
 list (and the checker is shown to fail on each forbidden one); the link class offers no other way to send; the package source contains
@@ -13,7 +15,7 @@ import logging
 from pathlib import Path
 
 import pytest
-from fake_fc_stream import ID, FakeClock, FakeConn, Rig, SimFC, make_settings, rad, write_mode
+from fake_fc_stream import ID, FakeClock, FakeConn, Rig, SimFC, make_settings, rad, tof_payload, write_mode
 
 from swarm.fc import link as fc_link
 from swarm.fc import telemetry
@@ -24,6 +26,7 @@ HEARTBEAT = ("heartbeat_send", (18, 8, 0, 0, 4))             # MAV_TYPE_ONBOARD_
 
 
 SETPOINT = "set_position_target_local_ned_send"
+OBSTACLE = "obstacle_distance_send"
 GUIDED_MODE = 4
 
 
@@ -37,6 +40,13 @@ def assert_only_allowed(rig):
             _time, target, component, frame, mask, *rest = args
             assert (target, component, frame, mask) == (rig.settings.sysid, 1, 9, 0x05C7)
             assert rest[:3] == [0.0, 0.0, 0.0] and rest[6:9] == [0.0, 0.0, 0.0] and rest[9] == 0.0     # no position, accel or yaw
+            continue
+        if name == OBSTACLE:
+            assert rig.settings.obstacles_enabled, "OBSTACLE_DISTANCE sent while disabled"
+            time_usec, sensor_type, distances, increment, min_cm, max_cm, increment_f, angle_offset, frame = args
+            assert (sensor_type, increment, increment_f, angle_offset, frame) == (0, 5, 5.0, 0.0, 12)
+            assert len(distances) == 72 and all(isinstance(d, int) and 1 <= d <= 65535 for d in distances)
+            assert 0 <= min_cm < max_cm <= 65534 and all(d == 65535 or min_cm <= d <= max_cm for d in distances)
             continue
         assert name == "command_long_send", f"{name} must never be sent"
         target_system, target_component, command, confirmation, p1, p2, *rest = args
@@ -229,9 +239,32 @@ def scenario_commands_and_gripper(rig):
     assert rig.sim.setpoints and any(c == 211 for c, *_ in rig.sim.commands), "the scenario must really fly and grip"
 
 
+def scenario_obstacles_flowing(rig):
+    """tof.obstacles at 10 Hz in every FC state: disarmed, GUIDED armed with a flying stream, FC silent, back again, then the data stops."""
+    def feed(seconds):
+        for _ in range(round(seconds / 0.1)):
+            rig.tof.push(tof_payload(rig.clock))
+            rig.run(0.1)
+
+    feed(2)
+    rig.sim.custom_mode, rig.sim.armed, rig.sim.system_status = GUIDED_MODE, True, 4
+    rig.sim.give_position(0.5)
+    rig.sim.next_beat = rig.clock.t
+    rig.service.lease.acquire("t", 2.0)
+    rig.service.stream.set_velocity({"forward": 0.2, "right": 0.0, "up": 0.0, "yaw_rate": 0.0}, rig.clock.t)
+    feed(2)
+    rig.sim.alive = False
+    feed(4)
+    rig.sim.alive = True
+    rig.sim.next_beat = rig.clock.t
+    feed(2)
+    rig.run(2)                                                  # the data stops
+    assert any(name == OBSTACLE for name, _ in rig.sent()), "the scenario must really send obstacle data"
+
+
 SCENARIOS = [scenario_normal, scenario_armed_in_guided, scenario_every_mode_and_unknown_modes, scenario_fc_loss_and_reboot,
              scenario_refused_acks, scenario_statustext_flood, scenario_link_failure, scenario_other_systems_and_garbage, scenario_stream_running,
-             scenario_commands_and_gripper]
+             scenario_commands_and_gripper, scenario_obstacles_flowing]
 
 
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda f: f.__name__.removeprefix("scenario_"))
@@ -286,6 +319,11 @@ FORBIDDEN_SENDS = [
     ("param_set_send", (1, 1, b"ARMING_CHECK", 0.0, 9)),
     ("set_position_target_global_int_send", (0, 1, 1, 6, 0x05C7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)),
     ("set_attitude_target_send", (0, 1, 1, 0, [1, 0, 0, 0], 0, 0, 0, 0.5)),
+    ("obstacle_distance_send", (0, 0, [65535] * 71, 5, 10, 350, 5.0, 0.0, 12)),         # a bin missing
+    ("obstacle_distance_send", (0, 0, [0] * 72, 5, 10, 350, 5.0, 0.0, 12)),             # a 0 bin (ArduPilot drops it)
+    ("obstacle_distance_send", (0, 0, [100] * 72, 5, 10, 350, 5.0, 0.0, 1)),            # the wrong frame
+    ("obstacle_distance_send", (0, 1, [100] * 72, 5, 10, 350, 5.0, 0.0, 12)),           # the wrong sensor type
+    ("obstacle_distance_send", (0, 0, [500] * 72, 5, 10, 350, 5.0, 0.0, 12)),           # a bin above max_distance
 ]
 
 
@@ -313,6 +351,16 @@ def test_the_checker_fails_on_a_setpoint_sent_when_the_last_heartbeat_was_not_gu
         assert_only_allowed(rig)
 
 
+def test_the_checker_fails_on_obstacle_data_sent_while_the_feature_is_disabled():
+    clock = FakeClock()
+    rig = Rig(clock, SimFC(clock), make_settings(FC_OBSTACLES_ENABLED="false"))
+    rig.run(3)
+    assert_only_allowed(rig)
+    rig.conn.sent.append(("obstacle_distance_send", (0, 0, [100] * 72, 5, 10, 350, 5.0, 0.0, 12)))
+    with pytest.raises(AssertionError, match="while disabled"):
+        assert_only_allowed(rig)
+
+
 def test_the_stream_scenario_really_exercises_setpoints_and_the_gripper():
     clock = FakeClock()
     rig = Rig(clock, SimFC(clock))
@@ -334,7 +382,8 @@ def test_the_requested_streams_are_exactly_the_telemetry_ones():
 
 def test_the_link_class_has_no_method_that_could_send_anything_else():
     public = {name for name in vars(fc_link.Link) if not name.startswith("_")}
-    assert public == {"recv", "send_heartbeat", "set_message_interval", "request_message", "send_gripper", "send_setpoint", "close"}
+    assert public == {"recv", "send_heartbeat", "set_message_interval", "request_message", "send_gripper", "send_setpoint",
+                      "send_obstacle_distance", "close"}
     assert fc_link.ALLOWED_COMMANDS == {511, 512, 211}
 
 
@@ -378,7 +427,7 @@ def _code_tokens(path):
 def test_the_package_source_has_no_forbidden_message_or_command():
     files = sorted(PACKAGE.glob("*.py"))
     assert {f.name for f in files} == {"__init__.py", "__main__.py", "altitude.py", "commands.py", "control_cli.py", "control_mode.py", "gripper.py", "lease.py", "link.py",
-                                       "safety.py", "service.py", "settings.py", "setpoint.py", "telemetry.py"}
+                                       "obstacles.py", "safety.py", "service.py", "settings.py", "setpoint.py", "telemetry.py"}
     for path in files:
         for token in _code_tokens(path):
             lowered = token.lower()
@@ -386,13 +435,13 @@ def test_the_package_source_has_no_forbidden_message_or_command():
                 assert word not in lowered, f"{path.name}: {token!r} contains {word!r}"
 
 
-def test_the_only_mavlink_sends_in_the_package_are_command_long_and_the_local_setpoint_in_link_py():
+def test_the_only_mavlink_sends_in_the_package_are_command_long_the_local_setpoint_and_obstacle_distance_in_link_py():
     sends = {}
     for path in sorted(PACKAGE.glob("*.py")):
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.Attribute) and (node.attr.endswith("_send") or node.attr in ("send", "write")):
                 sends.setdefault(path.name, set()).add(node.attr)
-    assert sends == {"link.py": {"command_long_send", "set_position_target_local_ned_send"}}
+    assert sends == {"link.py": {"command_long_send", "set_position_target_local_ned_send", "obstacle_distance_send"}}
 
 
 def test_the_heartbeat_comes_from_the_shared_onboard_helper_not_from_this_package():
