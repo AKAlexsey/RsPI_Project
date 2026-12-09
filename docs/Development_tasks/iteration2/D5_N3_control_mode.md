@@ -134,3 +134,20 @@ Evidence to `swarm-coord/handover/D5_<date>/` with `INDEX.txt`.
   the exact phase-2 command lines.
 - After phase 2: `READY: track/D <sha> (D5 N3 control mode)` + 3 evidence lines. The architect reviews and merges with
   the user's OK. N3 is then complete.
+
+## 8. Result (2026-12-09): DONE, merged
+- **Merged:** `track/D` → `RON_GEHECNC` fast-forward at `74908ca` (`8ee15b7` app, `f784c2b` role/wrapper/verify/Makefile,
+  `74908ca` `.coverage` untracked). Not pushed.
+- **Laptop:** lint 0, `make test` 2145 passed / 1 skipped (pymavlink import test).
+- **drone1** (FC connected, propellers off, user ran every `sudo` step):
+  - `make setup EXTRA="--skip-tags esp32"`: run 1 changed=7 (FC unplugged then: 4 `mavlink_router` UDP rows FAIL only
+    because `/dev/fc` was missing); run 2 changed=0.
+  - `sudo swarm-control follower` / `status` / `pilot`: confirmed via `fc.status.control_mode`, `swarm-fc` MainPID unchanged.
+  - `make services CONTROL=follower` then plain `make services`: changed=1 each, mode follows, MainPID 1662 unchanged.
+  - The mode file survived a reboot (battery swap); after the reboot mode file = `fc.status` = `pilot`.
+  - `make verify`: 121 PASS, 4 WARN, 0 FAIL, changed=0. WARNs not from D5: ESP32 fw 80224d1 (Track G) vs recorded
+    edad59c, two UWB rows (uwb error/config, no peers), one not named (needs the verify output).
+  - D4 regression `fc_cmd_check.py`: 16/16, RC=0; 0 setpoints, 0 gripper commands; FC STABILIZE, disarmed throughout.
+- **Incident:** a `make services` from the main tree (no D5 yet) at 11:16 put the pre-D5 `fc.env` back and restarted
+  `swarm-fc`; a run from `swarm-wt-D` restored it. Lesson: before a merge, drone runs come only from the track worktree.
+- **Evidence:** `swarm-coord/handover/D5_20261208/INDEX.txt`. Known issues: README "Known Issues" (D5 rows).
