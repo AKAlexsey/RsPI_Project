@@ -1,4 +1,4 @@
 # ANSIBLE MANAGED: esp32 (merged by the esp32 role; other keys are kept)
 ---
-esp32_fw: edad59c
+esp32_fw: 24abd7a
 esp32_mac: 90:15:06:94:C4:BC

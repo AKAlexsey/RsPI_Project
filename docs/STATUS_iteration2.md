@@ -1,6 +1,6 @@
 # swarm-pi iteration 2: status
 
-Last updated: **2026-12-09 afternoon** (N3 complete: D5 merged `74908ca`; U2 and U5 merged). **Start with [HANDOVER_2026-12-07.md](HANDOVER_2026-12-07.md).** Iteration 1 handover: [STATUS.md](STATUS.md).
+Last updated: **2026-12-09 evening** (N3 complete: D5 merged `74908ca`; U2 and U5 merged; drone1's ESP32 on firmware `main` `24abd7a`, flashed by the user 18:03, second run changed=0; everything pushed to GitHub). **Start with [HANDOVER_2026-12-07.md](HANDOVER_2026-12-07.md).** Iteration 1 handover: [STATUS.md](STATUS.md).
 
 - Binding plan: [02_Iteration2_plan.md](Development_tasks/02_Iteration2_plan.md). It holds the goal, the decisions
   D1–D9 and every milestone's acceptance.
@@ -42,7 +42,7 @@ Integrate all systems and build the basic functions:
 | U0 | UWB contract + pin decision G-P1 | architect + user | – | **Done** (user, 2026-12-06): [uwb_ranging.md](contracts/uwb_ranging.md) v1 approved, merged as UART v2.1 §12 and bus §8. G-P1: CS GPIO4, IRQ GPIO34. Drones only, pairwise slots, 5 Hz, information only |
 | U1 | UWB ranging core, pure C + simulator (the only 3–5-node proof for now) | G | U0 | **APPROVED 2026-12-07** on `track/G` `d77f891`, merged into firmware `main`. S1–S6 pass (S1 max 5.2 mm, S2/S5 RMS 33 mm, S3/S4 0 collisions); coverage ≥ 99 %; pio 0 warnings. [G1_U1_ranging_core.md](Development_tasks/iteration2/G1_U1_ranging_core.md) §9 |
 | U2 | DW3000 driver + HAL; boards without a module behave like `edad59c` | G | U1 | **APPROVED 2026-12-07** on `track/G` `292b134` (boards A/B and drone1, no module; drone1 restored to `edad59c`). Merged into firmware `main` 2026-12-07 (user OK), not pushed. [Results](Development_tasks/iteration2/G2_U2_dw3000_driver.md) §8–§12 |
-| UH | Solder the 2 modules to laptop boards A/B | **user** | – | **Changed by the user:** module 1 is on **drone1's ESP32 (U1)**: 3.3 V checked, CS IO4/IRQ IO34. Detected (`0xDECA0302`) on 1 of 3 boots: marginal wiring, so shorten the SPI wires to 5–8 cm with GND beside CLK. Module 2 is being soldered for G3b |
+| UH | Solder the 2 modules to laptop boards A/B | **user** | – | **Changed by the user:** module 1 is on **drone1's ESP32 (U1)**: 3.3 V checked, CS IO4/IRQ IO34. Detected (`0xDECA0302`) on 1 of 3 boots: marginal wiring, so shorten the SPI wires to 5–8 cm with GND beside CLK. On `24abd7a` (18:13): DEV_ID read, then `err spi` (`0x782B0F04`) in a later step: still marginal. Module 2 is being soldered for G3b |
 | U3 | Bring-up + calibration (1/3/5 m) | G + user | U2, UH | **G3a done 2026-12-09**, merged into firmware `main` `24abd7a` (not pushed): TX gate on (Qorvo reference power), `dbg_uwb_*` test commands, receive-only test image, `uwb_calibrate.py`, `--uwb` for the smoke/pair tools; A5 skipped. **G3b waits for the user:** 2 soldered modules on laptop ESP32 boards. [Task](Development_tasks/iteration2/G3_U3_bringup_calibration.md) |
 | U4 | Two-node ranging + phantom-slot test, UART v2.1, `FW READY` | G | U3 | Waiting for UH |
 | U5 | Pi side: `esp32.ranges`, `drone.esp32.ranges`, `uwb_config`, verify | E | U0, N7 (U4 for hardware) | **Done** (merged `7fe35c1`, 2026-12-07): fakes + drone1 back-compat with `edad59c` (setup 2nd run changed=0, verify 0 FAIL / 3 UWB WARN). Real ranges are checked in U6 |
