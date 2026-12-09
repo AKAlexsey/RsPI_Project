@@ -135,3 +135,24 @@ stop `swarm-tof` → the FC reports the proximity data as stale.
 - Final report: commits and files; counts before/after; coverage; the ArduPilot findings (file:line); the pymavlink
   parameter names; deviations; "Improvements / known issues".
 - The architect reviews against this file. Phase 2 gets its own task.
+
+## 8. Review of phase 1 (2026-12-09): ACCEPTED (laptop), not merged
+- `track/D` `4fa3012` (`387e1c0` app + tests, `4fa3012` role + verify row) on `RON_GEHECNC` `de67718`.
+- Architect rerun: `make lint` 0 failures (310 files); `make test` 2249 passed / 1 skipped (+104). `obstacles.py` 100 %
+  (developer's pytest-cov run).
+- ArduPilot Copter-4.7.3 findings (developer, `libraries/AP_Proximity/`): bin *j* at `j·increment + PRX_YAW_CORR +
+  angle_offset` (`AP_Proximity_MAV.cpp:146-169`); bins of 0, 65535, `< min`, `> max` skipped, `== min/max` kept
+  (:171-172), also `PRXn_MIN/MAX` (`AP_Proximity_Backend.cpp:56-72`); each message replaces the picture
+  (`boundary.reset()` :163); NoData after 500 ms without a message (:27, :34-36), but stored faces expire only after
+  1 s, checked every 750 ms (`AP_Proximity_Boundary_3D`), so up to about 1.75 s; `frame` is not read; no sysid/compid
+  filter (`GCS_Common.cpp:4295-4313`). Decisions 2 and 3 hold.
+- Accepted deviations: fixed-grid send schedule; separate "FC not connected" stop reason; 1 cm floor; verify gap 1.5 s.
+- **Phase 2 must check:** (a) does avoidance stop within about 0.5 s or about 1.75 s after the data stops (does `AC_Avoid`
+  gate on the proximity status?); (b) set `PRX1_MIN`/`PRX1_MAX` deliberately (they drop bins silently);
+  (c) `AVOID_BACKUP_SPD` 0.
+- **Why not merged yet:** a merge puts the sender on drone1 with the next `make setup`. It's harmless while
+  `PRX1_TYPE` = 0, but per the project rule code reaches the main branch after hardware evidence. Phase 2 deploys
+  from `track/D` and merges after it.
+- Nit (not D6): one `PytestUnhandledThreadExceptionWarning` in Track E's `tests/test_api_esp32.py::
+  test_the_size_limit_counts_utf8_bytes_not_characters` (thread exception, test passed). Not seen in earlier runs: a
+  likely flaky thread teardown. For Track E.
