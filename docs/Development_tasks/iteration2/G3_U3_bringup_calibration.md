@@ -155,3 +155,28 @@ separate task.
 - Never flash drone1's ESP32 in G3.
 - Never push. Don't edit `docs/**` in the main repo or the contracts; propose changes with a `Q:`.
 - Shared firmware files take small `/* track G: U3 */` blocks only.
+
+## Review of G3a (architect, 2026-12-09): passed, one gap before G3b
+User decisions 2026-12-09: TX gate on with Qorvo's reference values (API Guide v4.9 §5.2.7 accepted as the source),
+README states the power follows Qorvo's recommendations; **A5 skipped**; two developers in parallel (`track/G` for
+A2/A4, `track/G-tools` for A1/A6/A7), merged by rebase + fast-forward.
+
+`track/G` **`83a664d`** (base `f313575`; `wip/G3a-A4` kept). Architect rerun on a clean clone: `make test`
+9,071,410 checks / 0 failures (gate binary 22/0); `make fuzz` 31,962,386 / 0; `make sim-check` 23 PASS (the `FAIL`
+line is the passing negative test); `make tools-test` all OK (120 tests); pio `esp32dev` 0 warnings (RAM 84,228 B,
+flash 693,167 B), `esp32dev_meshtest` 0 warnings (RAM 78,892 B, flash 694,923 B); `SW_UWB_TX_VALUES_CONFIRMED=y` in
+both generated sdkconfigs; `dbg_uwb` strings: release 0, meshtest 12.
+
+Developer evidence: `swarm-coord/handover/U3_prep_20261209/dev1/`, `dev2/`. Not read by the architect: the
+`dbg_uwb_*` code and `uwb_calibrate.py` (their tests and the developers' mutation runs were relied on).
+
+**Should-fix before G3b:**
+1. No recipe for the **RX-only meshtest image** that runbook step 1 needs: the gate is now `y` in
+   `sdkconfig.defaults`, and the README explains only how to keep it on.
+
+**Nits:** `sw_uwb_ts.h:40` comment says 0.0046901 m per unit (exact 0.0046904; code uses the constants).
+
+**Assumptions for G3b:** `uwb_calibrate.py` assumes Qorvo's antenna-delay convention; `--verify` would show the bias
+doubling if that is wrong (README: stop and report). Only the responder of a pair prints `dbg_uwb_raw` lines.
+
+Not merged into firmware `main`: waits for the user's OK.
