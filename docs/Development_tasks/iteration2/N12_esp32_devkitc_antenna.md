@@ -1,5 +1,18 @@
 # N12: ESP32-DevKitC with external antenna, and flashing through the ROM bootloader
 
+> **Status 2026-12-09: E3 DONE, merged into `RON_GEHECNC` `372ca0c`** (not pushed). drone1's ESP32 is **U1**
+> (`90:15:06:94:C4:BC`, id `DRONE_1`); **U2** (`90:15:06:94:C0:C4`, id `SMOKE_U2`) stays on the laptop.
+> Phase 2 evidence (`swarm-coord/handover/E3_20261208/rerun_*`):
+> - ROM-bootloader flash from the Pi (about 40 s), the next flash run skipped;
+> - erase recovery: the id came back empty, and the role restored `DRONE_1`;
+> - `uart_ota` works on the board;
+> - mesh both ways with U2;
+> - setup 2nd run `changed=0`; verify 119 PASS / 3 WARN (UWB) / 0 FAIL.
+>
+> Step 5: a power-on of Pi + ESP32 (2026-12-09) booted the ESP32 into its app (`link up` 1 s after `swarm-comm`
+> started); GPIO23/24 are inputs, high. The `gpio=24=ip,pu` fallback is **not needed**. A warm `sudo reboot` doesn't
+> reset the ESP32, so the power-on is the stronger case. Open items are in README "Known Issues".
+
 Architect plan, 2026-12-08. Binding:
 - plan [02_Iteration2_plan.md](../02_Iteration2_plan.md) §4 N12;
 - spec [01_Ansible_automation.md](../01_Ansible_automation.md) §1.1, §1.2, §4.8 (`esp32ctl`, the flash sequence), and

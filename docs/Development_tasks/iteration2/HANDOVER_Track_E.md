@@ -1,6 +1,20 @@
 # Track E handover (ToF, ESP32 link, API)
 
-## Update 2026-12-08 17:10: E3 (N12, bootloader flash method)
+## Update 2026-12-09: E3 DONE and merged (`RON_GEHECNC` `372ca0c`, not pushed)
+- track/E rebased onto `bdb69c8` (docs-only moves; code identical to the reviewed `19cd0e5`). make test 2077 passed /
+  2 skipped, lint 0. Fast-forward merge with the user's OK.
+- Phase 2 rerun (2026-12-08) passed steps 2–4, 6, 7; step 5 passed on a power-on (2026-12-09). Details: the status
+  note at the top of [N12_esp32_devkitc_antenna.md](N12_esp32_devkitc_antenna.md).
+- Board naming final: **U1 = drone1** (`…C4:BC`, `DRONE_1`), **U2 = laptop** (`…C0:C4`, `SMOKE_U2`). This supersedes the
+  2026-12-08 17:10 note below.
+- drone1 now: Pi app = E3 code; ESP32 runs Track G's `80224d1` (Track G owes the restore of `edad59c`).
+  `inventory/collected/drone1.yml` in the main tree has an uncommitted `esp32_fw: 80224d1` written by Track G's flash;
+  left as is.
+- Known issues from E3 are in README "Known Issues" (6 rows).
+- Next for Track E: none planned. Optional: the `drone.fc.control()` refusal check on drone1 (FC disarmed, propellers
+  off); align `FakeFc` lease re-acquire (Known Issues).
+
+## Update 2026-12-08 17:10: E3 (N12, bootloader flash method) — superseded, see 2026-12-09
 - **Phase 1** (laptop): DONE and approved. track/E `753bc61`, rebased on RON_GEHECNC (includes D4), plus `7deaa21` (host_vars
   drone1 `esp32_flash_method: bootloader`). Dev full run 2077 passed / 2 skipped, lint 0. **Not merged** (merge after phase 2).
 - **H2** done by the user. drone1's ESP32 is a DevKitC-32U, most likely **U2** (90:15:06:94:C0:C4). The laptop board at
