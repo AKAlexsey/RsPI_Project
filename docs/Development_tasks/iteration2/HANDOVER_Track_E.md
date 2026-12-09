@@ -11,8 +11,9 @@
   `inventory/collected/drone1.yml` in the main tree has an uncommitted `esp32_fw: 80224d1` written by Track G's flash;
   left as is.
 - Known issues from E3 are in README "Known Issues" (6 rows).
-- Next for Track E: none planned. Optional: the `drone.fc.control()` refusal check on drone1 (FC disarmed, propellers
-  off); align `FakeFc` lease re-acquire (Known Issues).
+- **Track E is complete for now** (E0, N4, N7, N8a/b, U5, E3). The `drone.fc.control()` check on drone1 was already
+  done in D4 (`fc_cmd_check.py` step 10). Next Track E work: **U6** (end to end with real ranges) after Track G's U4
+  `FW READY`, and the N11 end-to-end check. Small items stay in README "Known Issues" (user rule 2026-12-08).
 
 ## Update 2026-12-08 17:10: E3 (N12, bootloader flash method) — superseded, see 2026-12-09
 - **Phase 1** (laptop): DONE and approved. track/E `753bc61`, rebased on RON_GEHECNC (includes D4), plus `7deaa21` (host_vars
