@@ -80,9 +80,9 @@ on the board.
   - EKF3 sources: flow for horizontal velocity indoors;
   - `PRX1_TYPE=2`, `AVOID_ENABLE`, `AVOID_MARGIN`, `AVOID_BEHAVE`;
   - `FENCE_*` with altitude 1.5 m;
-  - guided speed;
+  - guided speed (`WP_SPD`, m/s, on ArduCopter 4.7; `WPNAV_SPEED`, cm/s, before);
   - `GRIP_ENABLE=1`, `GRIP_TYPE=1`, `SERVOx_FUNCTION=28`;
-  - `SYSID_THISMAV` = `fc_sysid` per drone.
+  - `MAV_SYSID` = `fc_sysid` per drone (`SYSID_THISMAV` before ArduCopter 4.7).
 - **Role behaviour:**
   - check mode = diff only;
   - backups fetched to the laptop in a gitignored folder (tell the architect which path, so the `.gitignore` can be updated);

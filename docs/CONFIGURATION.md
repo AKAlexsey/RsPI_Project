@@ -56,13 +56,14 @@ Add them to any target, for example `make setup HOST=drone1 FORCE=1`.
 |---|---|---|
 | `HOST` | `drone1` … `drone5` | Limit the run to one drone (`-l`). Without it, every drone in `inventory/hosts.yml` |
 | `FORCE` | `1` | `make flash`: reflash the ESP32 even if the firmware hash is unchanged (`esp32_force_flash=true`) |
-| `METHOD` | `uart_ota`, `bootloader` | ESP32 flash method for this run (`esp32_flash_method`). Only `uart_ota` is implemented |
+| `METHOD` | `uart_ota`, `bootloader` | ESP32 flash method for this run (`esp32_flash_method`). Both are implemented; drone1 uses `bootloader` (N12) |
+| `CONTROL` | `pilot`, `follower` | `swarm-fc` control mode for this run (`fc_control_mode`, §6.9). The next plain run restores the inventory value **(after D5)** |
 | `WIFI_GUARD` | `off`, `monitor`, `enforce` | Wi-Fi guard mode for this run (`wifi_guard_mode`) **(after M7)** |
 | `EXTRA` | any `ansible-playbook` arguments | For example `EXTRA='-e fc_usb_host_driver=dwc_otg'`, `EXTRA='--tags i2c'` |
 | `VAULT_PASS_FILE` | a path | Vault key file. Default `~/.config/swarm-pi/vault-pass` |
 
-`EXTRA=…` on the command line **replaces** the Makefile's own `EXTRA`. So `FORCE`, `METHOD` and `WIFI_GUARD` are
-ignored in the same call. Combine them by hand, for example `EXTRA='-e esp32_force_flash=true -e esp32_flash_method=uart_ota'`.
+`EXTRA=…` on the command line **replaces** the Makefile's own `EXTRA`. So `FORCE`, `METHOD`, `WIFI_GUARD` and
+`CONTROL` are ignored in the same call. Combine them by hand, for example `EXTRA='-e esp32_force_flash=true -e esp32_flash_method=uart_ota'`.
 
 ## 4. Inventory: drones and identity
 
@@ -137,6 +138,8 @@ Every role after `common`/`boot_config` runs only if its flag is `true`.
 | `app_deploy` | `true` | Copy `app/` to the Pi | Role skipped |
 | `services` | `true` | systemd units, `swarm.target` | Role skipped; existing units stay and keep running |
 | `wifi_guard` | `true` | Wi-Fi flight guard **(after M7)**. Installing it changes nothing on its own: behaviour comes from `wifi_guard_mode` | Role skipped |
+| `fc_params` | `true` | `fc-params` tool + ArduPilot parameters from the inventory (§6.10) **(after N2)** | Role skipped; the FC keeps its parameters |
+| `fc_control` | `true` | `/etc/swarm/fc.env` and the control mode file for `swarm-fc`, `swarm-control` (§6.9) **(after N3)** | Role skipped; the files stay |
 | `servo_bench_pwm` | `false` | Optional bench servo on GPIO18 (spec §4.12) | Not implemented |
 
 Only the three boot-file roles undo their change when switched off. For the other roles, `false` means
@@ -245,6 +248,7 @@ file with the service's own validator (`tof_config.py`), and `swarm-tof` reads i
 | `fc_usb_product_id` | `"5741"` | 4 hex digits, quoted | USB product id (ArduPilot application on the GEPRC Taker H743; check with `lsusb`). The bootloader uses a different id |
 | `fc_baud` | `115200` | baud | Serial speed for mavlink-router **(after A2)**. USB CDC ignores it in practice |
 | `fc_require` | `false` | `true`, `false` | `false`: no FC plugged in is WARN. `true`: FAIL |
+| `fc_sysid` | `1` | 1–254, unique per drone | The vehicle's MAVLink system id. The `fc_params` role writes it to the FC as `MAV_SYSID` (called `SYSID_THISMAV` before ArduCopter 4.7); Pi clients send it as their source system. Set it per drone in `host_vars`. A duplicate in the same play fails the run |
 
 ### 6.6 MAVLink router endpoints **(after A2)**
 
@@ -253,9 +257,10 @@ mavlink_router_endpoints:
   - { name: swarm, port: 14551 }   # swarm-fc service; also FC_UDP_PORT in drone.env
   - { name: guard, port: 14552 }   # Wi-Fi guard
   - { name: tools, port: 14553 }   # ad-hoc scripts (fc_heartbeat.py), mavproxy
+  - { name: params, port: 14554 }  # fc-params and its verify probe (N2)
 ```
 - Each item becomes one UDP server endpoint on `127.0.0.1`. Clients must send first.
-- The `swarm` and `guard` names are looked up by other roles, so keep those names.
+- The `swarm`, `guard` and `params` names are looked up by other roles, so keep those names.
 - Add one item per new long-running FC client. Don't share an endpoint between two services.
 
 ### 6.7 Wi-Fi flight guard **(after M7)**
@@ -308,6 +313,45 @@ Today's list:
 - **Disable it but keep it:** set `enabled: false`.
 - Every field is checked before any change. A wrong type fails the run and names the item and the field.
 
+### 6.9 Flight limits and `swarm-fc` (`fc_control`) **(after N3)**
+
+The indoor limits have one source: these values. The FC parameter set `limits_indoor` (§6.10) and the clamps of
+`swarm-fc` are derived from them, and `fc.status` reports them.
+
+| Variable | Default | Values | What it configures |
+|---|---|---|---|
+| `fc_max_speed_mps` | `0.5` | m/s | Horizontal speed limit: `swarm-fc` clamps `set_velocity`; the FC gets `WP_SPD` |
+| `fc_max_alt_m` | `1.5` | m | Altitude ceiling: `swarm-fc` stops a climb at it (it can pass it by a few cm, see README known issues); the FC gets `FENCE_ALT_MAX` |
+| `fc_max_climb_mps` | `0.3` | m/s | Vertical speed limit of `set_velocity` and of the altitude controller |
+| `fc_max_yaw_rate_dps` | `45` | deg/s | Yaw rate limit |
+| `fc_control_mode` | `pilot` | `pilot`, `follower` | Control mode, written to `/etc/swarm/fc_control.mode` and reported in `fc.status`. No behaviour in contract v1 |
+| `fc_telemetry_rates_hz` | status 2, attitude 10, local_position 10, lidar_altitude 10, flow 5, battery 1, gps 1 | Hz per topic, 0–50 | Publish rate of each `fc.*` topic; the FC streams are requested at the same rates. `0` turns a topic off; `status` must be > 0 |
+| `fc_control_env_path` | `/etc/swarm/fc.env` | path | The file the role renders and the `swarm-fc` unit loads |
+
+- A change in `fc.env` restarts `swarm-fc` (only if it is running). A change of the control mode does not: `swarm-fc`
+  re-reads the mode file while running.
+- **Switch the mode at runtime:** `swarm-control pilot|follower|status` on the drone. It lasts until the next
+  `make setup`/`make services`, which writes `fc_control_mode` back (the same pattern as `wifi-guard`).
+
+### 6.10 FC parameters (`inventory/group_vars/drones/fc_params.yml`) **(after N2)**
+
+`make setup` compares the wanted ArduPilot parameters with the FC and writes only the ones that differ: a backup
+first, then the write, then a read-back. The FC must be disarmed. It **never reboots the FC**: parameters that need a
+reboot are listed in a warning. The backups are fetched to `backups/fc_params/<drone>/` on the laptop (gitignored).
+
+| Variable | Default | Values | What it configures |
+|---|---|---|---|
+| `fc_params_sets` | `base`, `limits_indoor`, `flow_matek` | name → `{PARAM: value}` | Named parameter sets. Values may be Jinja, for example `"{{ fc_max_alt_m }}"`; don't repeat a limit as a literal number |
+| `fc_params_enabled_sets` | `[base, limits_indoor]` | list of set names | Applied in this order; a later set wins |
+| `fc_params_host` | `{}` | `{PARAM: value}` | Per-drone overrides, in `host_vars`. Wins over every set |
+| `fc_params_matek_serial` | `null` | FC UART number | The `SERIALn` the Matek 3901-L0X is wired to. Enabling `flow_matek` while it is `null` fails the run |
+
+- `MAV_SYSID` comes only from `fc_sysid` (§6.5). A set or an override that gives it another value fails the run.
+- Every name is checked against the FC's own parameter list: `fc-params apply` refuses a name the FC doesn't have.
+  ArduCopter 4.7 renamed some parameters (`SYSID_THISMAV` → `MAV_SYSID`, `WPNAV_SPEED` in cm/s → `WP_SPD` in m/s).
+- `flow_matek` (optical flow and rangefinder over MSP) is defined but not enabled until the Matek is wired.
+- On the drone, `fc-params dump|get|set|diff|apply` does the same by hand (`fc-params --help`).
+
 ## 7. Role knobs you may want to tune
 
 Override them in `group_vars` or `host_vars` with the same name. Everything else is in `roles/<role>/defaults/main.yml`,
@@ -354,6 +398,33 @@ with comments.
 | `services_restart_sec_default` | `2` | Restart delay for items without `restart_sec` |
 | `services_start_limit_interval_sec` | `0` | `0` = never stop restarting a crashing service |
 
+### 7.6 `fc_params`
+
+| Variable | Default | What it configures |
+|---|---|---|
+| `fc_params_require_fc` | `false` | `false`: an FC that doesn't answer is a WARN and the run goes on. `true`: FAIL |
+| `fc_params_connect_timeout_s` | `5` | Wait for the first FC heartbeat |
+| `fc_params_heartbeat_max_age_s` | `3` | A write needs a heartbeat at most this old (checked before every write) |
+| `fc_params_dump_timeout_s` | `90` | A complete parameter dump |
+| `fc_params_retries` | `5` | Retries of one parameter read or write |
+| `fc_params_backup_keep` | `20` | Newest backups kept on the drone (the laptop keeps all of them) |
+| `fc_params_reboot_patterns` | `SERIAL*_PROTOCOL`, `FLOW_TYPE`, `MAV_SYSID`, … | Parameters reported as "needs an FC reboot" |
+
+### 7.7 `fc_control` (`swarm-fc`)
+
+The role checks the ranges before writing `fc.env`. `swarm.fc.settings` has the same defaults (a test keeps them equal).
+
+| Variable | Default | Range | What it configures |
+|---|---|---|---|
+| `fc_control_heartbeat_timeout_s` | `3` | s | No FC heartbeat for this long → `fc.status.connected = false` |
+| `fc_control_setpoint_timeout_s` | `0.5` | 0.2–1.0 s | No `set_velocity`/`set_altitude` refresh for this long → one `hold`, then nothing is sent |
+| `fc_control_setpoint_rate_hz` | `10` | 2–50 Hz | Rate of the setpoint stream to the FC |
+| `fc_control_lease_ttl_default_s` | `1.0` | 0.2–2.0 s | Lease lifetime when `acquire` gives no `ttl_s` |
+| `fc_control_alt_kp` | `0.8` | > 0, ≤ 5 (1/s) | Gain of the Pi-side altitude controller |
+| `fc_control_gripper_ack_timeout_s` | `2.0` | 0.1–2.0 s | Wait for the FC's answer to a gripper command |
+| `fc_control_flow_min_quality` | `1` | 0–255 | `fc.flow.valid` needs at least this quality |
+| `fc_control_confirm_timeout_s` | `3` | s | `swarm-control` waits this long for `fc.status` to show the new mode |
+
 ## 8. Recipes
 
 **Add a new drone (droneN):**
@@ -379,6 +450,16 @@ To go back: `make setup HOST=drone1`. Each switch is one reboot.
 **Add a service.** Add an item to `swarm_services` (§6.8), then `make deploy HOST=drone1 && make services HOST=drone1`.
 
 **Change the sudo password of the drones.** Change it on every Pi (`passwd`), then run `make vault-edit`.
+
+**Change an FC parameter (FC disarmed).** Add it to a set in `fc_params.yml`, or to `fc_params_host` in
+`host_vars` for one drone, then `make setup HOST=drone1 EXTRA='--tags fc_params'`. Read the warnings: a parameter that
+needs an FC reboot takes effect only after you reboot the FC yourself.
+
+**Change the indoor limits.** Change `fc_max_speed_mps` / `fc_max_alt_m` in `group_vars`, then `make setup HOST=drone1`.
+Both the FC parameters and `swarm-fc` follow.
+
+**Switch the control mode.** For one run: `make services HOST=drone1 CONTROL=follower`. Without Ansible:
+`swarm-control follower` on the drone. Lasting: `fc_control_mode` in `host_vars`.
 
 **Change the Wi-Fi guard mode (after M7).** `make services HOST=drone1 WIFI_GUARD=monitor` for one run. For a
 lasting change, put `wifi_guard_mode` in `host_vars`.

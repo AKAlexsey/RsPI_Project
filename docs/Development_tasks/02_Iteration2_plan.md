@@ -121,11 +121,11 @@ Track D's N3 command part uses it.
   - the second run shows `changed=0`;
   - the backups are fetched to the laptop (gitignored).
 - **First parameter sets.** Their names and values must be checked against this FC's own dump before use:
-  - `SYSID_THISMAV` per drone (equal to `fc_sysid`);
+  - `MAV_SYSID` per drone (equal to `fc_sysid`; called `SYSID_THISMAV` before ArduCopter 4.7);
   - Matek 3901-L0X: the UART protocol MSP, the flow type, the rangefinder type;
   - the indoor position source (optical flow + rangefinder, EKF3 sources);
   - the geofence altitude 1.5 m;
-  - the `GUIDED` speed limits;
+  - the `GUIDED` speed limits (`WP_SPD` in m/s; `WPNAV_SPEED` in cm/s before ArduCopter 4.7);
   - proximity from MAVLink (`PRX1_TYPE=2`) and `AVOID_*`;
   - the gripper (`GRIP_*`, `SERVOx_FUNCTION=28`).
 - **Acceptance:**

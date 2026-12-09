@@ -181,6 +181,8 @@ the device: `swarm-stop` first, `swarm-start` after.
 | `bus_cmd.py <ns> <cmd> ['<json>']` | One command reply (exit 0 ok, 1 error reply, 2 timeout) | `bus_cmd.py esp32 ping`, `bus_cmd.py tof snapshot`. `snapshot` = the latest payload of every topic except frames |
 | `api_read.py [--watch --seconds N]` | Every `fc`, `tof` and `esp32` value through `swarm.api`, with `age_s` and `stale` | First check that the services and the API agree |
 | `api_fc_check.py` | FC mode, armed, guided and yaw with their ages | FC telemetry alive? |
+| `fc_bus_rates.py [--seconds N] [--sample] [--json]` | Count, rate and longest gap of every `fc.*` topic (default 60 s). `absent` for a sensor the FC doesn't have | A topic slower than `fc_telemetry_rates_hz`, a stalled FC stream |
+| `fc_cmd_check.py [--restart-check] [--json]` | **Not read-only: it sends bus commands** (lease, `hold`, refused setpoints), never MAVLink. Stops with exit 3 unless the FC is connected, disarmed and not in GUIDED. Checks the lease rules, `not_guided`, `bad_arg`, and that 0 setpoints and 0 gripper commands went to the FC | The D4 acceptance; after a `swarm-fc` change |
 | `tof_watch.py [--grid NAME] [--once]` | `tof.health`, `tof.obstacles` per second, and optionally one sensor's zone grid | Hand test, a sensor that stops |
 | `tof_config.py [-f FILE]` | Validates `tof.yaml` and prints the effective values | After editing `/etc/swarm/tof.yaml` on the Pi |
 | `uwb_ranges.py [--seconds N] [--json]` | UWB state and live ranges (`UWB: not available` without a module) | UWB bring-up (U6) |

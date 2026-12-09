@@ -261,10 +261,11 @@ Split it into small developer tasks (laptop with a fake FC first, then drone1 wi
 
 ### 5.3 Small open items
 - **nit:** the role shows the apply summary (`written`, `backup`, `reboot_required`) only at `-v`. Add a short `debug`.
-- **docs (architect):**
-  - say `MAV_SYSID`/`WP_SPD` where the plan N2, `Track_D_FC.md` and the spec still say `SYSID_THISMAV`/`WPNAV_SPEED`;
-  - the `fc_sysid` comments in `group_vars` and `mavlink_link.py`;
-  - `CONFIGURATION.md`: add the `fc_params_*` knobs and `fc_max_*`.
+- **docs (architect): DONE 2026-12-09.** `MAV_SYSID`/`WP_SPD` in the plan N2 and `Track_D_FC.md` (the spec already had
+  them); `CONFIGURATION.md` §3 `CONTROL`, §6.2 flags, §6.5 `fc_sysid`, §6.6 `params` endpoint, §6.9 limits and `swarm-fc`,
+  §6.10 FC parameters, §7.6–7.7 role knobs, recipes.
+- **nit (developer, code comments):** the `fc_sysid` comment in `inventory/group_vars/drones/main.yml:82` and the
+  docstring in `app/swarm/mavlink_link.py:9` still say `SYSID_THISMAV`; say `MAV_SYSID` (`SYSID_THISMAV` before 4.7).
 - **nit (from the B4 review):** the mavlink_router verify probe doesn't pass `FC_SYSID` (it always uses sysid 1).
 
 ## 6. Rules for Track D (full text in `Track_D_FC.md` §6 and `CLAUDE.md`)

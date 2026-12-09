@@ -4,10 +4,12 @@ How a Python program on the Pi reads its own drone and, later, moves it. The con
 [swarm_bus.md](../contracts/swarm_bus.md) §10, with UWB in [uwb_ranging.md](../contracts/uwb_ranging.md) §7.
 The code is in `app/swarm/api/`; every module docstring there has the full reference.
 
-**Status (2026-12-07):**
+**Status (2026-12-09):**
 - The reads (`fc`, `tof`, `esp32`, UWB) are verified on drone1.
-- The `fc` writes (`control()`) are implemented and unit-tested against a fake `swarm-fc`. Their check on hardware
-  waits for Track D's D4 (commands and the safety layer). **Remove the propellers before any test that can arm.**
+- The `fc` writes (`control()`) run against the real `swarm-fc` since D4 (2026-12-08). On drone1 only the refusals
+  are proven (lease rules, `not_guided`, bad arguments): drone1 has no position estimate yet, so GUIDED can't be used.
+  The GUIDED path itself (setpoints reaching the FC, altitude control, gripper) is proven with the fake FC only, until
+  N10. **Remove the propellers before any test that can arm.**
 
 ## 1. Run a program
 
@@ -47,7 +49,7 @@ with Drone(client="hello") as drone:                       # one subscriber thre
 
 | Read | Type | Notes |
 |---|---|---|
-| `status` | `FcStatus` | `connected`, `mode`, `armed`, `guided`, `lease`, limits. When `connected` is False, `armed`/`mode` may be `None` |
+| `status` | `FcStatus` | `connected`, `mode`, `armed`, `guided`, `lease`, `control_mode` (`pilot`/`follower`), limits. When `connected` is False, `armed`/`mode` may be `None` |
 | `attitude` | `Attitude` | `roll`, `pitch`, `yaw` in degrees |
 | `position` | `Position` | Local NED position and velocity, `alt_m`, `valid`. **Not valid indoors without the flow sensor** |
 | `lidar_altitude`, `flow` | | `None` until the Matek 3901-L0X is installed |
@@ -66,9 +68,21 @@ with drone.fc.control(ttl_s=1.0) as ctl:          # takes the lease; a backgroun
         time.sleep(0.1)                           # each setpoint lasts 0.5 s inside swarm-fc: keep sending
 # leaving the block (also on an exception or Ctrl-C) releases the lease; swarm-fc then holds
 ```
+The commands inside the block:
+
+| Call | What it does |
+|---|---|
+| `ctl.set_velocity(forward, right, up, yaw_rate=0)` | Body-frame velocity in m/s (`up` positive = climb) and yaw rate in deg/s (positive = clockwise). Lasts 0.5 s: repeat it |
+| `ctl.set_altitude(alt_m, climb_mps=None)` | Climb or descend to `alt_m` above the EKF origin. A controller in `swarm-fc` drives the vertical speed until the next `up` value or `hold`. Lasts 0.5 s like `set_velocity`: repeat it |
+| `ctl.hold()` | Zero velocity, keep the altitude. Accepted in any mode (a no-op outside GUIDED) |
+| `ctl.gripper("open" \| "close")` | The gripper on the FC. Any mode, waits up to 3 s for the FC's answer. Bench tests need the propellers off |
+
 - **The API never repeats a setpoint.** If your loop stops or crashes, the drone holds after 0.5 s. That is intended.
 - `LeaseHeld`: another program has control. `NotGuided` / `NotArmed`: the pilot hasn't handed over.
-- A speed above the limits is clamped (`Applied.clamped`), not refused.
+- A speed above the limits, or an altitude above `max_alt_m`, is clamped (`Applied.clamped`), not refused. The
+  limits are in `drone.fc.status` and in the inventory ([CONFIGURATION.md](../CONFIGURATION.md) §6.9).
+- Refusals raise typed errors: `BadArg` first, then `LeaseRequired`/`LeaseHeld`, then `FcUnavailable`, then
+  `NotGuided`, then `NotArmed`.
 - If a renew fails, `ctl.lost` becomes True and every later call raises `LeaseRequired`. Leave the block and enter a
   new one on purpose.
 
